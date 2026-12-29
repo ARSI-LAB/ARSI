@@ -10,6 +10,7 @@ application:
     harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
+policyExecution: { trust: strategy }
 policy:
   id: policy.skill-terminalbench
   config:

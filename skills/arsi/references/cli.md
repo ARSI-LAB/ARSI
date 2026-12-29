@@ -37,7 +37,7 @@ arsi reflection show <revisionID> [--to <directory>]
 arsi reflection apply <revisionID> [--to <directory>]
 ```
 
-`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy.ts --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
+`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
 
 Filter catalog JSON with local tools. For example, this prints the Agent plugins and their default commands, if declared. Check the execution host yourself using the [conversation guide](conversation.md#choose-how-to-run).
 
@@ -49,7 +49,7 @@ arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 
-Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
+Use `arsi policy check policy --recipe recipe.yaml` to verify selection, bindings, configuration and trust. Standalone inspection requires `--trust-strategy`. Review code before granting trust. See [TypeScript Policy authoring](typescript-policy.md).
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
@@ -80,7 +80,7 @@ After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run 
 
 ## Resume an existing experiment
 
-Use `--resume --id <experiment-id>` with the current Recipe from the original working directory. TS resumes the locked source and replays recorded deliveries. Preserve the original bindings and execution trust. For YAML, Runtime compares the ordered Policy step IDs, types, nesting, and required contract IDs. A compatible Recipe can replace plugin implementations, model endpoints, configuration, and code. Runtime reuses completed-step outputs and committed calls, then executes unfinished steps with the supplied configuration.
+Use `--resume --id <experiment-id>` from the original working directory. Keep the same Recipe and execution trust. The Runtime resumes the active Strategy and committed state. Calls after the last checkpoint can repeat and existing charges remain.
 
 Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. TS Policy replay stops if the outcome of a recorded operation is unknown. Investigate the operation before retrying. Other resume paths can retry calls with unknown outcomes and archive unresolved cleanup from the previous attempt.
 

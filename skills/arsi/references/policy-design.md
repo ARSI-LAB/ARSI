@@ -1,6 +1,6 @@
 # Design a Policy for the experiment
 
-Choose the search procedure from the problem. Read only examples whose mechanisms help. You can invent a new algorithm, combine pieces, or use a simple rule when it makes the best use of the budget. No registered Policy or YAML starter is required.
+Choose the search procedure from the problem. Read only examples whose mechanisms help. You can invent a new algorithm, combine pieces, or use a simple rule when it makes the best use of the budget. No registered Policy or starter is required.
 
 Use the [target selection rules](../SKILL.md#choose-the-optimization-target) to pick [Harness](harness-optimization.md) or [Infra](infra-optimization.md) guidance where applicable. The principles below also apply to custom experiments.
 

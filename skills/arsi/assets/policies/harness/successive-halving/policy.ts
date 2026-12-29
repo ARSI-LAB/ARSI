@@ -76,7 +76,9 @@ export default definePolicy({
       throw new Error(
         'Use at least four development tasks in representative prefix order',
       );
-    const baseline = await measure(ctx.application.initialCandidate);
+    const baseline = await ctx.once('baseline', () =>
+      measure(ctx.application.initialCandidate),
+    );
     let survivors: string[] = [];
     for (const direction of [
       'Improve planning.',
@@ -84,7 +86,7 @@ export default definePolicy({
       'Improve error recovery.',
       'Improve verification.',
     ]) {
-      const ref = await propose(baseline, direction);
+      const ref = await ctx.once(direction, () => propose(baseline, direction));
       if (ref && ref !== baseline.candidateRef && !survivors.includes(ref))
         survivors.push(ref);
     }
@@ -95,7 +97,11 @@ export default definePolicy({
       if (survivors.length <= 1) break;
       const points: Point[] = [];
       for (const ref of survivors)
-        points.push(await measure(ref, tasks.slice(0, size)));
+        points.push(
+          await ctx.once(size + '/' + ref, () =>
+            measure(ref, tasks.slice(0, size)),
+          ),
+        );
       survivors = points
         .sort((a, b) => b.score - a.score)
         .slice(0, Math.ceil(points.length / 2))

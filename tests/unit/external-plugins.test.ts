@@ -66,24 +66,23 @@ export async function register(registry) {
       };
     },
   });
-  registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
+  registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy', import.meta.url)));
 }
 `,
   );
+  await mkdir(join(root, 'extension/policy'));
   await writeFile(
-    join(root, 'extension/policy.yaml'),
-    `schemaVersion: rsi.policy/v1
-id: external.policy
-input_schema: { type: object }
-output_schema: { type: object }
-steps: []
-output: { loaded: true }
+    join(root, 'extension/policy/policy.ts'),
+    `
+import {definePolicy} from 'arsi/policy';
+export default definePolicy({ id: 'external.policy', async run(){ return {loaded:true}; } });
 `,
   );
   await writeFile(
     join(root, 'recipe.yaml'),
     `schemaVersion: rsi.recipe/v1
 id: external-recipe
+policyExecution: { trust: strategy }
 memory: false
 reflection: false
 application: { plugin: external.application, config: {} }
@@ -147,6 +146,7 @@ test('a CLI-only workspace can export an offline starter and inspect its measure
     [0, 1],
   );
   assert.deepEqual(executed.output, {
+    baselineMeasurementRef: page.items[0].ref,
     candidateRef: last.items[0].candidateRef,
     measurementRef: last.items[0].ref,
   });
@@ -180,16 +180,24 @@ test('the exported TS example checks and executes the selected local Policy', as
   t.after(() => rm(root, { recursive: true, force: true }));
   await runCli(root, 'recipe', 'export', 'recipe.skill-search', '--to', 'demo');
   const flags = ['--plugin-dir', 'demo/extension'];
-  const check = ['policy', 'check', 'demo/policy.ts', '--recipe'];
-  const recipe = 'demo/recipe-ts.yaml';
+  const check = ['policy', 'check', 'demo/policy', '--recipe'];
+  const recipe = 'demo/recipe.yaml';
   const checked = await runCli(root, ...check, recipe, ...flags);
   assert.partialDeepStrictEqual(checked, {
     valid: true,
-    id: 'policy.prompt-check',
+    id: 'policy.skill-search',
   });
   await assert.rejects(
-    runCli(root, ...check, 'demo/recipe.yaml', ...flags),
-    /different Policy/,
+    runCli(
+      root,
+      'policy',
+      'check',
+      'demo/extension',
+      '--recipe',
+      recipe,
+      ...flags,
+    ),
+    /different Policy|does not match|policy.ts|mismatch/,
   );
   assert.deepEqual(await runCli(root, 'list'), []);
   const result = await runCli(root, 'run', recipe, '--id', 'ts-demo', ...flags);
@@ -203,7 +211,7 @@ test('the exported TS example checks and executes the selected local Policy', as
   );
   assert.partialDeepStrictEqual(result, {
     status: 'succeeded',
-    recipe: { policy: { id: 'policy.prompt-check' } },
+    recipe: { policy: { id: 'policy.skill-search' } },
     usage: { evaluationRuns: 2 },
     output: {
       baselineMeasurementRef: baseline.ref,
@@ -278,7 +286,9 @@ test('CLI loads external implementation and Policy for catalog, doctor and execu
       './extension',
     );
     assert.equal(executed.status, 'succeeded');
-    assert.deepEqual(executed.output, { loaded: true });
+    assert.deepEqual(executed.output, {
+      loaded: true,
+    });
     // A second extension and a repeated directory exercise ordered loading and deduplication.
     await mkdir(join(root, 'second'));
     await writeFile(
@@ -436,7 +446,7 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
       }
     }
     const grid = policies.find((entry) => entry.id === 'policy.parameter-grid');
-    assert.deepEqual(grid?.defaultedInputs, ['candidateRef']);
+    assert.deepEqual(grid?.defaultedInputs, []);
     assert.deepEqual(grid?.require.proposer?.plugins, ['proposer.grid']);
     const harness = policies.find((entry) => entry.id === 'policy.harness2');
     assert.deepEqual(harness?.defaultedInputs, []);

@@ -22,7 +22,7 @@ Distinguish the assistant in this conversation, an optional Agent that proposes 
 - Recommend one method and ask for a choice in plain words. For example, “I found Codex and Claude Code here. I suggest comparing two known templates locally, with no extra charge. Either tool could also draft new versions, which may send sample text to a provider and use paid quota. Which approach do you prefer? If you want drafts, which tool may I use?” Use actual findings. For strictly offline work skip incompatible options. If nothing suitable is available, offer a feasible smaller test or explain what is missing.
 - Honor the choice in the saved configuration. Verify the selected binding and route within authorization before use. An unavailable selection is a reason to stop and offer options. Never silently substitute another backend, send data elsewhere or increase the budget.
 
-Use the [plugin selection guide](plugin-selection.md) before adapting the [offline starter](quickstart.md). Its fixed edit and phrase check only demonstrate the interface. Keep any existing real scorer, proposal method and selection logic that fit. Treat plugins and cooperative TS as trusted executable code, including during loading. Identify and review new code before running it.
+Use the [plugin selection guide](plugin-selection.md) before adapting the [offline starter](quickstart.md). Its fixed edit and phrase check only demonstrate the interface. Keep any existing real scorer, proposal method and selection logic that fit. Treat plugins and Strategy modules as trusted executable code, including during loading. Identify and review new code before running it.
 
 ## Launch and verify
 

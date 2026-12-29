@@ -22,6 +22,6 @@ export function register(registry, contracts) {
   registry.registerOperation(createEvaluator(contracts));
   registry.registerPolicy(
     'policy.skill-search',
-    fileURLToPath(new URL('../policy.yaml', import.meta.url)),
+    fileURLToPath(new URL('../policy', import.meta.url)),
   );
 }

@@ -72,7 +72,9 @@ export default definePolicy({
       return edit.candidateRef;
     };
 
-    const baseline = await measure(ctx.application.initialCandidate);
+    const baseline = await ctx.once('baseline', () =>
+      measure(ctx.application.initialCandidate),
+    );
     let best = baseline;
     const gains: { direction: string; point: Point }[] = [];
     for (const direction of [
@@ -80,9 +82,9 @@ export default definePolicy({
       'Change only tool choice and recovery.',
       'Change only final verification and repair.',
     ]) {
-      const ref = await propose(baseline, direction);
+      const ref = await ctx.once(direction, () => propose(baseline, direction));
       if (!ref) continue;
-      const point = await measure(ref);
+      const point = await ctx.once('measure/' + direction, () => measure(ref));
       if (point.score > baseline.score) gains.push({ direction, point });
       if (point.score > best.score) best = point;
     }

@@ -12,22 +12,22 @@ Start with a symptom, such as “Our support staff keep reassigning tickets. Can
 
 When another Agent could help, the assistant checks supported `contract.agent` plugins with `arsi list plugins` and uses its own tools to check the execution host. Finding an executable only establishes its presence. The assistant explains alternatives, data access, possible costs and remaining checks. Choose a tool or delegate the choice. Local comparisons can often avoid extra model calls.
 
-For a new experiment your Agent writes two files by default. The [TypeScript Policy](../../../skills/arsi/references/typescript-policy.md) (`policy.ts`) determines what to measure first, what to reject, when to stop and which result to deliver. The Recipe (`recipe.yaml`) references it via `policy.file` and supplies data, plugin bindings and budgets. Before starting, review the actual baseline, alternatives, sample split, acceptance rules, execution method, model, time and usage limits, concurrency, side effects and outstanding checks. You can change these settings and review the updated plan. Confirm launch and optional monitoring separately. The Skill guides this conversation. Direct CLI commands do not prompt for approval.
+For a new experiment your Agent writes two files by default. The [TypeScript Policy](../../../skills/arsi/references/typescript-policy.md) (`policy.ts`) determines what to measure first, what to reject, when to stop and which result to deliver. The Recipe (`recipe.yaml`) selects the directory via `policy.path`, declares `policyExecution: { trust: strategy }` and supplies data, plugin bindings and budgets. Before starting, review the actual baseline, alternatives, sample split, acceptance rules, execution method, model, time and usage limits, concurrency, side effects and outstanding checks. You can change these settings and review the updated plan. Confirm launch and optional monitoring separately. The Skill guides this conversation. Direct CLI commands do not prompt for approval.
 
 The assistant [selects components](../../../skills/arsi/references/plugin-selection.md) from the installed catalog, including trusted team extensions. Even when a built-in Policy covers a similar workflow, the assistant writes the agreed rules in the local TS file. If only business scoring is missing, it adds just that [local plugin](writing-plugins.md). Requests to use a specific Policy, reproduce a starter, adjust settings only or resume preserve the chosen workflow.
 
 ### Try the offline starter
 
-In a new working directory, inspect the installed capabilities and export into a new directory. This example needs no model or network access. The export includes YAML and TypeScript examples. The commands below select `recipe-ts.yaml`. TypeScript and extensions execute inside ARSI. Review and trust the files before loading them.
+In a new working directory, inspect the installed capabilities and export into a new directory. This example needs no model or network access. The export includes `policy/policy.ts` and a matching `recipe.yaml`. TypeScript and extensions execute inside ARSI. Review and trust the files before loading them.
 
 ```sh
 arsi list recipes
 arsi recipe schema
 arsi recipe export recipe.skill-search --to demo
-arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
-arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
-arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
-arsi run demo/recipe-ts.yaml --plugin-dir demo/extension --id demo-01
+arsi policy check demo/policy --recipe demo/recipe.yaml --plugin-dir demo/extension
+arsi recipe inspect demo/recipe.yaml --plugin-dir demo/extension
+arsi doctor demo/recipe.yaml --plugin-dir demo/extension --json
+arsi run demo/recipe.yaml --plugin-dir demo/extension --id demo-01
 arsi show demo-01 --summary
 arsi measurements demo-01
 ```

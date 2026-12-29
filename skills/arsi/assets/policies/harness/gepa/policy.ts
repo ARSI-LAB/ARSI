@@ -32,7 +32,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', goal: '', rounds: 3 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const tasks = ctx.config.tasks.split(',').map((id) => id.trim());
     if (
       !ctx.config.goal.trim() ||
@@ -80,45 +81,51 @@ export default definePolicy({
         throw new Error('Expected a single proposal');
       return edit.candidateRef;
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const baseline = await measure(ctx.application.initialCandidate);
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         baseline,
         best: baseline,
         round: 0,
         champions: [],
         recent: [],
-      });
+      };
+      await ctx.checkpoint('measured-base');
     }
-    if (state.round >= ctx.config.rounds)
-      return { baseline: state.baseline, ...state.best };
-
-    // GEPA-inspired task champions. Each specialist keeps its own single-task evidence.
-    if (!state.champions.length) {
-      for (const task of tasks)
-        state.champions.push(
-          await measure(state.baseline.candidateRef, [task]),
+    const state = ctx.state.progress;
+    while (state.round < ctx.config.rounds) {
+      const stop = await ctx.session.run('search', async () => {
+        // GEPA-inspired task champions. Each specialist keeps its own single-task evidence.
+        if (!state.champions.length) {
+          for (const task of tasks)
+            state.champions.push(
+              await measure(state.baseline.candidateRef, [task]),
+            );
+        }
+        const index = state.round % tasks.length;
+        const parent = state.champions[index];
+        const ref = await propose(
+          parent,
+          'Reflect on the task traces. Preserve the selected specialist’s strength on ' +
+            tasks[index] +
+            ' and generalize a prompt change to address its weaknesses elsewhere.',
+          [state.best, ...state.champions, ...state.recent],
         );
+        if (ref) {
+          const trial = await measure(ref);
+          if (trial.score > state.best.score) state.best = trial;
+          state.recent = [trial];
+          for (const [i, task] of tasks.entries()) {
+            const point = await measure(ref, [task]);
+            if (point.score > state.champions[i].score)
+              state.champions[i] = point;
+          }
+        }
+        state.round++;
+        return false;
+      });
+      if (stop) break;
     }
-    const index = state.round % tasks.length;
-    const parent = state.champions[index];
-    const ref = await propose(
-      parent,
-      'Reflect on the task traces. Preserve the selected specialist’s strength on ' +
-        tasks[index] +
-        ' and generalize a prompt change to address its weaknesses elsewhere.',
-      [state.best, ...state.champions, ...state.recent],
-    );
-    if (ref) {
-      const trial = await measure(ref);
-      if (trial.score > state.best.score) state.best = trial;
-      state.recent = [trial];
-      for (const [i, task] of tasks.entries()) {
-        const point = await measure(ref, [task]);
-        if (point.score > state.champions[i].score) state.champions[i] = point;
-      }
-    }
-    state.round++;
-    return ctx.checkpoint('round-end', state);
+    return { baseline: state.baseline, ...state.best };
   },
 });

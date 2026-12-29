@@ -120,7 +120,7 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 | `input`               | Supply input defaults, which can reference the Application's initial candidate.                                                 |
 | `require`             | Declare binding names and their public contracts, such as `evaluator` requiring `contract.agentbench`.                          |
 | `defaults.bindings`   | Supply default plugins and configuration that the Recipe can override.                                                          |
-| `defaults.memory` | Enabled by default with a tool-capable Agent. Inline settings such as `evidence` and `targets`, or use `configFile`. Set `false` to disable. Use `arsi memory init` to choose project categories. |
+| `defaults.memory` | Enabled by default with a tool-capable Agent. Inline settings such as `evidence` and `targets`, or use `configFile`. Set `false` to disable. Supply `categories` for initial project headings or let Dreaming derive them from findings. |
 | `defaults.reflection` | Supply an optional preset with `{ configFile: ./reflection.yaml }`. Only a Recipe can enable Reflection. |
 | `state_schema`        | Define shared-state fields and types when the flow needs state.                                                                 |
 | `state`               | Set initial shared-state values; expressions can read `input`, `application`, and `config`.                                     |

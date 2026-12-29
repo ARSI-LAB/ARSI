@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import type { NativeOptions } from '../../runtime/loaders/native-inputs.js';
-import { registerMemoryInit } from './memory-init.js';
 import {
   installationOptions,
   registerNativeDelivery,
@@ -356,7 +355,6 @@ export async function runCommand(
   ).description(
     'Consolidate experiment calls and transfer local experience libraries',
   );
-  registerMemoryInit(memory, runJson);
   memory
     .command('backfill <experiment-id>')
     .description('Review selected Sessions from a saved experiment')

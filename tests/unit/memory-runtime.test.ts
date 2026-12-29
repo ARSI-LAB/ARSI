@@ -21,7 +21,6 @@ import {
   managerFixture,
   measurementFixture,
 } from '../helpers/manager-fixture.js';
-import { runCommand } from '../../src/entries/cli/commands.js';
 import { GlobalReader } from '../../src/runtime/evolution/global-reader.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { memoryFixture } from '../helpers/memory-runtime.js';
@@ -41,6 +40,7 @@ import type {
 import { AgentSessionUnavailableError } from '../../src/contracts/runtime/errors.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 
 const readTools = [
@@ -182,7 +182,9 @@ for (const [route, expected, count] of [
     assert.equal(run.findingCount, count);
     assert.ok(run.sourceSnapshot);
     assert.equal(run.processedRefs, undefined);
-    assert.equal(f.lib.snapshot().topics[0]?.observations.length ?? 0, count);
+    const snapshot = f.lib.snapshot();
+    assert.deepEqual(snapshot.categories, count ? ['Evaluation'] : []);
+    assert.equal(snapshot.topics[0]?.observations.length ?? 0, count);
     if (count) {
       const root = join(
         f.lib.root,
@@ -235,66 +237,47 @@ test('Lead sees the experiment goal but receives no bulk Policy inputs or long d
   assert.equal(run.status, 'no-change', String(run.reason));
 });
 
-test('memory init seeds one local index, preserves edits and only exposes authorized headings', async (t) => {
-  let index = '';
-  const f = await memoryFixture(
-    t,
-    business,
-    async (_input, ctx) => {
-      index = string(object(await ctx.callAgentTool('global_index', {})).index);
-      return { text: 'done' };
-    },
-    { dreaming: false, evidence: { view: 'execution' } },
-    1,
-  );
-  const { manager, lib } = f;
-  const init = async (...args: string[]) => {
-    const result = await runCommand(['memory', 'init', ...args], {
-      signal: t.signal,
-      async openRuntime() {
-        return {
-          manager,
-          registry: manager.options.registry,
-          context: manager.context,
-          dispose: f.dispose,
-        };
+test('downstream Policy categories seed an empty library once and respect restricted views', async (t) => {
+  const indexes: string[] = [];
+  const f = await managerFixture(business, {
+    register: registerMemory,
+    plugins: [
+      scriptedAgent(async (_input, ctx) => {
+        indexes.push(
+          string(object(await ctx.callAgentTool('global_index', {})).index),
+        );
+        return { text: 'done' };
+      }),
+    ],
+    bindings: { backend: { plugin: 'test.backend', config: {} } },
+    policy: {
+      defaults: {
+        memory: {
+          categories: ['Local checks', 'Review'],
+          evidence: { view: 'execution' },
+          dreaming: false,
+        },
       },
-      async releaseRuntime() {},
-    });
-    assert.equal(result.exitCode, 0);
-    return object(JSON.parse(string(result.stdout)));
-  };
-  await assert.rejects(init(), /--preset.*--category/);
-  await assert.rejects(
-    init('--category', 'A', '--category', 'A'),
-    /duplicate Memory category/,
-  );
-  assert.equal(lib.head().version, null);
-
-  const first = await init('--preset', 'harness', '--category', 'Local checks');
-  assert.equal(first.status, 'initialized');
-  assert.equal(first.library, 'default');
-  const initial = lib.snapshot();
-  assert.equal(initial.categories.length, 7);
-  assert.ok(initial.categories.includes('Troubleshooting & Recovery'));
-  assert.deepEqual(initial.topics, []);
+    },
+  });
+  t.after(f.dispose);
+  const lib = new ExperienceLibrary(f.manager.directory);
+  assert.equal((await f.run()).status, 'succeeded');
+  assert.deepEqual(lib.snapshot(), {
+    categories: ['Local checks', 'Review'],
+    topics: [],
+  });
+  assert.match(indexes[0], /Local checks[\s\S]*Review/);
   lib.write((state) => {
     state.categories = ['Local checks', 'Restricted heading'];
   });
   const edited = lib.head().version;
-  const repeat = await init('--preset', 'infra');
-  assert.equal(repeat.status, 'unchanged');
-  assert.equal(repeat.version, edited);
-  assert.deepEqual(lib.snapshot(string(first.version)), initial);
-  const separate = await init('--library', 'another', '--preset', 'infra');
-  assert.ok(
-    Array.isArray(separate.categories) &&
-      separate.categories.includes('Operator & Kernel'),
-  );
+  await f.manager.run(join(f.manager.rootDirectory, 'recipe.yaml'), {
+    id: 'later',
+  });
   assert.equal(lib.head().version, edited);
-  assert.equal((await f.run()).status, 'succeeded');
-  assert.match(index, /Local checks/);
-  assert.doesNotMatch(index, /Restricted heading|Task Understanding/);
+  assert.match(indexes[1], /Local checks/);
+  assert.doesNotMatch(indexes[1], /Review|Restricted heading/);
 });
 
 test('disabled Memory leaves a business tool with the same name and the task untouched', async (t) => {

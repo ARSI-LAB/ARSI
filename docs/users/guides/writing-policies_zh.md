@@ -120,7 +120,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 | `input`               | 提供输入默认值，如：可引用 Application 创建的初始候选。                        |
 | `require`             | 声明流程使用的绑定名及其公共契约，如 `evaluator` 需要 `contract.agentbench`。  |
 | `defaults.bindings`   | 为绑定提供默认插件和配置，Recipe 可以覆盖。                                    |
-| `defaults.memory` | 有支持工具的 Agent 时默认开启。直接内联 `evidence`、`targets` 等约束，或使用 `configFile`。设为 `false` 可关闭。用 `arsi memory init` 初始化项目分类。 |
+| `defaults.memory` | 有支持工具的 Agent 时默认开启。直接内联 `evidence`、`targets` 等约束，或使用 `configFile`。设为 `false` 可关闭。项目可用 `categories` 指定初始分类，省略时由 Dreaming 根据发现生成。 |
 | `defaults.reflection` | 通过 `{ configFile: ./reflection.yaml }` 提供可选预设。只有 Recipe 可以开启 Reflection。 |
 | `state_schema`        | 使用共享状态时，定义状态字段和类型。                                           |
 | `state`               | 设置共享状态的初始值；可用表达式读取 `input`、`application` 和 `config`。      |

@@ -14,19 +14,19 @@ Text-only Pi workers never receive Memory tools or guidance, even alongside anot
 
 By default, Dreaming checks for material at normal completion and may incur model costs. Set `memory: false` in the Recipe to turn off Memory entirely.
 
-### Initialize project categories (optional)
+### How categories are chosen
 
-Experiments in one working directory use `.rsi/memory/default/` without a `library` setting. To choose the initial headings, run one of these commands before the first experiment. You can also start with an empty library.
+Experiments in the same working directory use `.rsi/memory/default/`. You can omit both `library` and `categories`. A new library starts empty. When Dreaming first publishes verified findings, the Organizer derives categories from them. If there is nothing to publish, the directory stays unchanged.
 
-```sh
-arsi memory init --preset harness
-arsi memory init --preset infra
-arsi memory init --category "Scheduling" --category "Diagnostics"
+A downstream project can supply its own initial headings in its Policy.
+
+```yaml
+defaults:
+  memory:
+    categories: [Diagnostics, Validation]
 ```
 
-Repeat `--category` to supply your own headings or extend a preset. Initialization creates no findings and makes no model calls. If a version already exists, it returns `unchanged` and preserves edits by the Organizer or a person. Restricted views can display project-provided headings. Topic and evidence permissions still apply.
-
-Demos and regular experiments in the same directory use the same default library. Use separate project directories or an explicit `library` for isolation. Previous `Harness` and `skill-demo` libraries stay in place without an automatic merge.
+`categories` takes effect only before the library has a version. Later experiments preserve changes by the Organizer or a person. To isolate demos from regular experiments, use separate project directories or an explicit `library`. Existing named libraries stay separate from the default library.
 
 ### Run the experiment
 
@@ -148,7 +148,7 @@ defaults:
 
 A Policy can also use `memory: { configFile: ./memory.yaml }`. Choose either inline settings or a file. Resource paths resolve relative to the declaring file. A Recipe accepts a boolean or `configFile` only. A Recipe file replaces the entire Policy Memory configuration, so retain any necessary evidence filters and access restrictions.
 
-- The Organizer may revise categories and summaries, move findings or merge topics. Group findings by problem and record models and hardware in the conditions. Existing files with `categories` can still seed an uninitialized library.
+- The Organizer may revise categories and summaries, move findings or merge topics. Group findings by problem and record models and hardware in the conditions.
 - `targets.include` and `targets.exclude` select business bindings that get tools. `include: []` selects none. Scope the source material separately with `evidence.includeBindings`, `excludeBindings`, `includeSteps` and `excludeSteps`. Step filters apply to YAML only. `training-summary` restricts the candidate and feedback surface. `execution` restricts training feedback.
 - All writers are off by default. Only an authorized caller gets `write_session_note` and a short optional writing instruction. Business callers append `AgentMemory`. Reflection and Watchdog can add notes separately when permitted. The Runtime records only an activated change as a Reflection decision. It records Watchdog incidents and updates the recovery outcome from replay receipts even without a writing Agent. A hypothesis never overwrites those records.
 - The built-in plugin `memory.experience` uses `policy.memory.dreaming`. Set `implementation.config.agentRef` to select a declared Agent. Otherwise it reuses the sole Agent binding or falls back to the default Pi Agent. Replacement operations must implement [the Memory contract](../../../src/contracts/plugin-types/memory.ts).
@@ -179,7 +179,7 @@ Preview `sources` and the selected Agent before running. Actual backfill can mak
 
 ## Enable sharing
 
-To bring findings from a previous `Harness` library into the project default, export with `arsi memory export ./harness.json --library Harness`, review the contents and run `arsi memory import ./harness.json`. The named library is preserved. For an older SQLite library, export with the previous CLI first, retain a backup and import the bundle into a fresh library. The importer discards legacy relation edges. `--replace` replaces a local library and is refused on a Git-bound library.
+To bring findings from a named library such as `team` into the project default, export with `arsi memory export ./team.json --library team`, review the contents and run `arsi memory import ./team.json`. The named library is preserved. For an older SQLite library, export with the previous CLI first, retain a backup and import the bundle into a fresh library. The importer discards legacy relation edges. `--replace` replaces a local library and is refused on a Git-bound library.
 
 For Git sharing, use `shared: git@github.com:my-team/my-project.git` and a dedicated `sharedBranch: memory/team`. The default branch is `arsi-memory`. Use the same library and branch on each machine. Review the topics and evidence before the first push. Shared content includes `catalog/index.json`, topics and their referenced evidence. Conflicts retain local work and require reconciliation before publication. Use a fresh branch when transferring from an older layout.
 

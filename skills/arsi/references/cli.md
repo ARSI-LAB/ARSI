@@ -29,7 +29,6 @@ Use `doctor agents` for registered Agents and local executable discovery before 
 Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
 
 ```sh
-arsi memory init [--preset harness|infra] [--category <name>]... [--library <name>]
 arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
 arsi memory export <file> [--library <name>]
 arsi memory import <file> [--library <name>] [--replace]

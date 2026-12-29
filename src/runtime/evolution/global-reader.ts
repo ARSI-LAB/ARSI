@@ -25,7 +25,7 @@ import type {
   Observation,
 } from '../../contracts/models/experience.js';
 import { validateMeasurement } from '../../contracts/models/measurement.js';
-import { digest, object, string, strings } from '../../shared/json.js';
+import { digest, object, string } from '../../shared/json.js';
 import { sameCandidate, topicKey } from '../../shared/experience.js';
 import {
   ExperienceLibrary,
@@ -159,7 +159,7 @@ export async function pinMemory(
       if (!state.categories.length && !state.topics.length)
         state.categories = [...(config.categories ?? [])];
     });
-  const { version, initialCategories } = lib.head();
+  const version = lib.head().version;
   lib.snapshot(version);
   const history: JsonObject = {};
   for (const id of config.history ?? []) {
@@ -170,7 +170,6 @@ export async function pinMemory(
     library: config.library,
     experimentId: context.experimentId,
     version,
-    ...(initialCategories ? { initialCategories } : {}),
     history,
   };
   await atomic(path, pin);
@@ -291,13 +290,11 @@ export class GlobalReader {
   }
   index(input: JsonObject): JsonObject {
     const { items, nextPage } = page(this.select(input), input, 20);
-    const initialCategories = strings(this.pin.initialCategories ?? []);
     const categories = this.state.categories.filter(
       (c) =>
         (!input.category || topicKey(c) === topicKey(string(input.category))) &&
         memoryProjection(c, this.config.evidenceView) === c &&
         (this.config.evidenceView === 'training' ||
-          initialCategories.includes(c) ||
           this.config.categories?.includes(c) ||
           items.some((t) => t.category === c)),
     );

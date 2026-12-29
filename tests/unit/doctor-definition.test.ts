@@ -51,7 +51,7 @@ test('an extension exports and registers its own doctor with effective config an
     `
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { proposerContract } from ${JSON.stringify(contracts)};
+import { applicationContract, proposerContract } from ${JSON.stringify(contracts)};
 export const calls = { doctor: 0, create: 0, execute: 0, dispose: 0 };
 export const customDefinition = {
   id: 'proposer.custom', contract: proposerContract,
@@ -78,7 +78,7 @@ const inactive = { async execute() { throw Error('unexpected business call'); },
 export function register(registry) {
   registry.registerOperation(customDefinition);
   registry.registerOperation({...customDefinition,id:'proposer.no-doctor', async create(){return inactive;}});
-  registry.registerApplication({id:'application.custom',configSchema:{type:'object'}, actions:{initialize:inactive.execute, validate:inactive.execute, commit:inactive.execute, acquire:inactive.execute, release:inactive.execute}});
+  registry.registerOperation({id:'application.custom',contract:applicationContract,configSchema:{type:'object'},async create(){return inactive;}});
   registry.registerPolicy('policy.custom-doctor', ${JSON.stringify(join(root, 'policy.json'))});
 }
 `,

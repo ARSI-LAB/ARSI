@@ -16,9 +16,12 @@ import { chmod, lstat, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 
 /** Remove a private work tree after its writer has finished, including read-only directories. */
-export async function removePrivateTree(path: string): Promise<void> {
+export async function removePrivateTree(
+  path: string,
+  maxRetries = 2,
+): Promise<void> {
   try {
-    await rm(path, { recursive: true, force: true, maxRetries: 2 });
+    await rm(path, { recursive: true, force: true, maxRetries });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EACCES'))
       throw error;

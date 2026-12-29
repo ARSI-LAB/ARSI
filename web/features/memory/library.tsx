@@ -16,6 +16,7 @@ import React, { useState } from 'react';
 import { memoryPageSize } from '../../../src/shared/experience.js';
 import type {
   ExperienceDetail,
+  MemoryCandidateLink,
   Observation,
 } from '../../../src/contracts/models/experience.js';
 import { route } from '../../app/routing';
@@ -67,21 +68,60 @@ function Highlight({
     .map((part, index) => (index % 2 ? <mark key={index}>{part}</mark> : part));
 }
 
+function CandidateText({
+  text,
+  query,
+  links,
+  open,
+}: {
+  text: string;
+  query: string;
+  links: MemoryCandidateLink[];
+  open: (links: MemoryCandidateLink[]) => void;
+}): React.ReactNode {
+  if (!links.length) return <Highlight text={text} query={query} />;
+  return text.split(/(\bC[1-9]\d*\b)/g).map((part, index) => {
+    const matches = links.filter((link) => link.candidateId === part);
+    return matches.length ? (
+      <button
+        key={index}
+        type="button"
+        className="text-link memory-candidate"
+        title={'View evidence for ' + part}
+        onClick={() => open(matches)}
+      >
+        {part}
+      </button>
+    ) : (
+      <Highlight key={index} text={part} query={query} />
+    );
+  });
+}
+
 function FindingText({
   item,
   query = '',
   names,
   show,
+  links,
+  open,
 }: {
   item: Observation;
   query?: string;
   names: Record<string, string>;
   show?: (ref: string) => void;
+  links: MemoryCandidateLink[];
+  open: (links: MemoryCandidateLink[]) => void;
 }): React.JSX.Element {
   return (
     <div className="memory-finding-body">
       <h4>
-        <Highlight text={item.finding} query={query} />
+        <CandidateText
+          text={item.finding}
+          query={query}
+          links={links}
+          open={open}
+        />
       </h4>
       {item.conditions ? (
         <dl className="memory-conditions" aria-label="Conditions">
@@ -89,7 +129,14 @@ function FindingText({
             <div key={name}>
               <dt>{name}</dt>
               <dd>
-                {typeof value === 'string' ? value : JSON.stringify(value)}
+                <CandidateText
+                  text={
+                    typeof value === 'string' ? value : JSON.stringify(value)
+                  }
+                  query={query}
+                  links={links}
+                  open={open}
+                />
               </dd>
             </div>
           ))}
@@ -97,7 +144,13 @@ function FindingText({
       ) : null}
       {item.advice ? (
         <p className="memory-advice">
-          <span>Advice</span> <Highlight text={item.advice} query={query} />
+          <span>Advice</span>{' '}
+          <CandidateText
+            text={item.advice}
+            query={query}
+            links={links}
+            open={open}
+          />
         </p>
       ) : null}
       <time dateTime={item.updatedAt} title={item.updatedAt}>
@@ -134,7 +187,6 @@ function TopicDetail({
   topic,
   matchedIds,
   library,
-  offset,
   local,
   query,
   edit,
@@ -142,14 +194,13 @@ function TopicDetail({
   topic: ExperienceDetail;
   matchedIds: string[];
   library: string;
-  offset: number;
   local: boolean;
   query: string;
   edit?: (target: Target) => void;
 }): React.JSX.Element {
   const [matchesOnly, setMatchesOnly] = useState(false);
   const [recent, setRecent] = useState(false);
-  const [material, setMaterial] = useState<string>();
+  const [material, setMaterial] = useState<string | MemoryCandidateLink[]>();
   const matches = new Set(matchedIds);
   const canFilter = !!query && matches.size > 0;
   const findings = recent
@@ -161,9 +212,18 @@ function TopicDetail({
     <>
       <header className="memory-topic-heading">
         <div>
+          <small className="muted">
+            {topic.id}
+            {topic.category ? ' · ' + topic.category : ''}
+          </small>
           <h2>
             <Highlight text={topic.topic} query={query} />
           </h2>
+          {topic.summary ? (
+            <p>
+              <Highlight text={topic.summary} query={query} />
+            </p>
+          ) : null}
           {topic.keywords?.map((keyword) => (
             <span key={keyword} className="memory-alias">
               <Highlight text={keyword} query={query} />
@@ -226,6 +286,14 @@ function TopicDetail({
                   query={query}
                   names={topic.materialNames}
                   show={local ? setMaterial : undefined}
+                  links={
+                    local
+                      ? (topic.candidateLinks ?? []).filter((link) =>
+                          item.evidence?.includes(link.evidenceId),
+                        )
+                      : []
+                  }
+                  open={setMaterial}
                 />
                 {edit ? (
                   <button
@@ -242,73 +310,11 @@ function TopicDetail({
           )}
         </ol>
       </section>
-      <section aria-label="Related topics" className="memory-related">
-        <div className="memory-section-title">
-          <h3>Related topics</h3>
-          {edit ? (
-            <button
-              className="memory-action"
-              onClick={() => edit({ kind: 'link', topic })}
-            >
-              <Icon name="add" />
-              Add link
-            </button>
-          ) : null}
-        </div>
-        {topic.relations.length ? (
-          <h4 className="memory-direction">Outgoing</h4>
-        ) : null}
-        {topic.relations.map((link) => (
-          <div key={link.to} className="memory-link">
-            <div>
-              <a href={memoryRoute(library, link.to, query, offset)}>
-                <Icon name="arrow" />
-                {link.topic}
-              </a>
-              <p>{link.reason}</p>
-            </div>
-            {edit ? (
-              <button
-                className="memory-action"
-                aria-label={`Edit link to ${link.topic}`}
-                onClick={() => edit({ kind: 'link', topic, link })}
-              >
-                <Icon name="edit" />
-                Edit
-              </button>
-            ) : null}
-          </div>
-        ))}
-        {topic.incoming.length ? (
-          <h4 className="memory-direction">Incoming</h4>
-        ) : null}
-        {topic.incoming.map((link) => (
-          <div key={link.sourceId} className="memory-link">
-            <div>
-              <a href={memoryRoute(library, link.sourceId, query, offset)}>
-                <Icon name="arrow" />
-                {link.topic}
-              </a>
-              <p>{link.reason}</p>
-            </div>
-            {edit ? (
-              <a
-                className="memory-action"
-                href={memoryRoute(library, link.sourceId, query, offset)}
-              >
-                Edit at source
-              </a>
-            ) : null}
-          </div>
-        ))}
-        {!topic.incoming.length && !topic.relations.length ? (
-          <p className="muted">No linked topics.</p>
-        ) : null}
-      </section>
       {material ? (
         <Material
           library={library}
-          reference={material}
+          selection={material}
+          names={topic.materialNames}
           close={() => setMaterial(undefined)}
         />
       ) : null}
@@ -455,6 +461,9 @@ export default function Library(): React.JSX.Element {
                   >
                     <div>
                       <strong>
+                        {item.category ? (
+                          <small className="muted">{item.category} · </small>
+                        ) : null}
                         <Highlight text={item.topic} query={query} />
                       </strong>
                       <small>{plural(item.count, 'finding')}</small>
@@ -523,7 +532,6 @@ export default function Library(): React.JSX.Element {
                 key={JSON.stringify([library, data.detail.id, query])}
                 matchedIds={data.matchedIds}
                 library={library}
-                offset={offset}
                 local={data.writable}
                 topic={data.detail}
                 query={query}

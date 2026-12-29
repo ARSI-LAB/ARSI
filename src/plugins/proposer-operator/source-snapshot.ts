@@ -20,7 +20,10 @@ import {
   type RuntimeContext,
 } from '../../contracts/index.js';
 import { type OperatorProposerConfig } from './schema.js';
-import { readOperatorSource } from '../shared/operator-attempt/service.js';
+import {
+  readOperatorSource,
+  readCaseMetrics,
+} from '../shared/operator-attempt/service.js';
 import {
   operatorTaskDir,
   sourceSnapshot,
@@ -46,6 +49,13 @@ export async function operatorSnapshot(
     files[operatorTaskDir + name] = await readFile(
       join(config.task.directory, name),
       'utf8',
+    );
+  const cases = await readCaseMetrics(assessment, context);
+  if (cases)
+    files[operatorTaskDir + 'case-metrics.json'] = JSON.stringify(
+      cases,
+      null,
+      2,
     );
   return {
     sourcePath: source.sourcePath,

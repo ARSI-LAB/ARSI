@@ -17,7 +17,7 @@ import {
   harnessCredentials,
   harnessEvaluator,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
-import { validateHarnessInputs } from '../builtins.js';
+import { lockCodexHome, validateHarnessInputs } from '../builtins.js';
 import {
   harnessBinding,
   lockHarnessRuntime,
@@ -111,13 +111,13 @@ export async function lockDefinition(
       harnessBinding(declaration)?.name,
       signal,
     );
-  const program = await lockHarnessRuntime(
+  const runtimeLock = await lockHarnessRuntime(
     declaration,
     attemptDirectory,
     previous,
     signal,
     dirname(recipe.sourcePath),
-    recipe.programSelector,
+    recipe.requestedRuntime,
   );
   const capture = async (
     id: string,
@@ -285,6 +285,7 @@ export async function lockDefinition(
     schemaVersion: definitionLockVersion,
     ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
+    ...lockCodexHome(plugins, previous),
     ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
     policy: recipe.policy.toJSON(),
@@ -302,9 +303,15 @@ export async function lockDefinition(
     recipeSourcePath: recipe.sourcePath,
     policySourcePath: recipe.policy.sourcePath,
     plugins,
+    pluginDescriptions: Object.fromEntries(
+      Object.keys(plugins).flatMap((id) => {
+        const description = registry.get(id).description;
+        return description?.trim() ? [[id, description]] : [];
+      }),
+    ),
     bindingVersions,
     resources,
-    ...(program ? { program } : {}),
+    ...(runtimeLock ? { runtimeLock } : {}),
     ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,

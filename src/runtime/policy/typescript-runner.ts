@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isDeepStrictEqual } from 'node:util';
 import { createContext, Script } from 'node:vm';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import { definePolicy } from '../../contracts/typescript-policy.js';
@@ -25,6 +26,7 @@ import {
   type SegmentOperations,
   type Invocation,
 } from './typescript-operations.js';
+import { PolicySessions, sessionCommand } from './session.js';
 import { loopGuard } from './typescript-compiler.js';
 
 const computationMs = 1000;
@@ -141,6 +143,12 @@ function* segmentTurns(
       }, ...args);
       return promise;
     };
+    const control = (name, input) => ctx.invoke(name, input).then(() => undefined);
+    ctx.session = Object.freeze({
+      start: id => control('@session.start', id),
+      end: () => control('@session.end', null),
+    });
+    ctx.memory = Object.freeze({write: note => control('@memory.write', note)});
     Promise.resolve(exports.default.run(ctx, ctx.resume?.state)).then(value => complete(value)).catch(error => fail(error));
   `,
     { filename: 'policy.ts' },
@@ -209,6 +217,11 @@ export function checkRevisionStart(policy: Policy, context: JsonObject): void {
   ).next();
   if (!first.done) {
     for (const { request } of first.value) {
+      if (sessionCommand(request.binding, request.input)) {
+        if (first.value.length !== 1)
+          throw new Error('Await all calls before Session operations');
+        continue;
+      }
       const contract = checkRequest(policy, request);
       validate(
         contract.input_schema,
@@ -228,6 +241,7 @@ export async function runSegments(
   host: PolicyRuntime,
 ): Promise<{ kind: 'completed'; output: JsonValue }> {
   const { journal, signal } = host;
+  const sessions = host.options.sessions ?? new PolicySessions();
   let resume: JsonObject | undefined;
   const sources = host.options.traceSources
     ? { added: new Array<string>() }
@@ -254,6 +268,7 @@ export async function runSegments(
       path,
       sources,
       unconsumed,
+      sessions,
       saved,
       save,
     );
@@ -267,6 +282,15 @@ export async function runSegments(
       );
       if (unconsumed.size)
         throw new Error('TS Policy replay omitted a recorded operation');
+      // A terminal reply and identical state would repeat the same operation.
+      if (
+        operations.onlyCallExhausted &&
+        resume &&
+        isDeepStrictEqual(result.checkpoint, resume)
+      )
+        throw new Error(
+          'TS Policy returned an unchanged checkpoint after its only operation was exhausted',
+        );
       entry = { version, protocol: 2, count: operations.count, ...result };
     } else {
       if (
@@ -278,7 +302,7 @@ export async function runSegments(
         entry.count < 0
       )
         throw new Error('Corrupt TS segment ' + path);
-      operations.restore(entry.count, entry.protocol === undefined);
+      await operations.restore(entry.count, entry.protocol === undefined);
     }
     if (entry.checkpoint === undefined) {
       if (unconsumed.size || entry.output === undefined)

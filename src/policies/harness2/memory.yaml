@@ -1,2 +1,0 @@
-evidence: { view: execution }
-targets: { exclude: [selector] }

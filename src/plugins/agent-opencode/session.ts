@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { nativeTask } from '../../shared/agent-memory.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {
   AgentOutputError,
@@ -112,7 +111,7 @@ export async function runSession(options: {
   await runNativeJsonProcess(
     config.executable ?? 'opencode',
     args,
-    nativeTask(request),
+    request.message,
     (line) => {
       let event: JsonObject;
       try {

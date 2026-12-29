@@ -35,6 +35,9 @@ import {
   bodyKeys,
   delta,
   candidateLinks,
+  decisionPreview,
+  selectionAccepted,
+  memoryInputRefs,
   ExperimentHistory,
   missingRecord,
   readHead,
@@ -303,6 +306,11 @@ export class ExperimentFiles implements ScopedStore {
   index(): Promise<HistoryIndex> {
     return this.history.snapshot();
   }
+  /** Resolve an incident file from the selected journal prefix, even after a later recovery. */
+  async watchdogAt(index: HistoryIndex): Promise<JsonObject | undefined> {
+    const entry = index.state.get('watchdog');
+    if (entry) return this.readStateFile('watchdog', string(entry.file));
+  }
   async charge(
     metric: string,
     amount: number,
@@ -371,6 +379,9 @@ export class ExperimentFiles implements ScopedStore {
       }
     }
     delete value.outputLinks;
+    delete value.inputLinks;
+    delete value.selectionAccepted;
+    delete value.decisionPreview;
     delete value.errorPreview;
     delete value.memoryVersion;
     return value;
@@ -391,7 +402,14 @@ export class ExperimentFiles implements ScopedStore {
         continue;
       if (key === 'error' && typeof body === 'string')
         data.errorPreview = redactText(body, secretValues()).slice(0, 1024);
-      if (key === 'output') data.outputLinks = candidateLinks(body);
+      if (key === 'input') data.inputLinks = memoryInputRefs(body);
+      if (key === 'output') {
+        data.outputLinks = candidateLinks(body);
+        const preview = decisionPreview(body);
+        if (preview) data.decisionPreview = preview;
+        const accepted = selectionAccepted(body);
+        if (accepted !== undefined) data.selectionAccepted = accepted;
+      }
       if (
         key === 'metadata' &&
         body &&
@@ -475,7 +493,8 @@ export class ExperimentFiles implements ScopedStore {
         ? 'experiment.finished'
         : !index.experiment
           ? 'experiment.started'
-          : index.experiment.status === 'running'
+          : index.experiment.status === 'running' &&
+              index.experiment.definitionFile === data.definitionFile
             ? 'experiment.initialized'
             : 'experiment.resumed';
     const policy = recipe ? object(recipe).policy : null;
@@ -980,6 +999,11 @@ export class ExperimentFiles implements ScopedStore {
             ? {
                 candidateRef: record.candidateRef ?? null,
                 startedAt: record.startedAt ?? null,
+                ...(typeof record.status === 'string' &&
+                  typeof record.coverage === 'string' && {
+                    status: record.status,
+                    coverage: record.coverage,
+                  }),
                 ...(links?.itemCount !== undefined
                   ? {
                       itemCount: links.itemCount,

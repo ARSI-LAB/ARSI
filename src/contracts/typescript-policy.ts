@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import type { JsonObject, JsonSchema, JsonValue } from './json.js';
+import type {
+  GridProposerInput,
+  GridProposerOutput,
+} from './plugin-types/proposer-grid.js';
 import type { ProposerInput, ProposerOutput } from './plugin-types/proposer.js';
 import type {
   MetricSelectorInput,
@@ -31,10 +35,13 @@ import type {
   OperatorbenchOutput,
 } from './plugin-types/operatorbench.js';
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
+import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
 
 type Contracts = {
+  'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
+  'contract.proposer-grid': [GridProposerInput, GridProposerOutput];
   'contract.selector-metrics': [MetricSelectorInput, MetricSelectorOutput];
   'contract.inferencebench': [InferencebenchInput, InferencebenchOutput];
   'contract.operatorbench': [OperatorbenchInput, OperatorbenchOutput];
@@ -87,6 +94,19 @@ export interface PolicyContext<
   readonly application: { readonly initialCandidate: string };
   readonly signal: AbortSignal;
   readonly resume?: { readonly name: Name; readonly state: Readonly<State> };
+  /** Group subsequent managed calls. Await all operations before changing groups. */
+  readonly session: {
+    start(id: string): Promise<void>;
+    end(): Promise<void>;
+  };
+  /** Journal a deterministic note. Only candidate and measurement references from this experiment are accepted. */
+  readonly memory: {
+    write(note: {
+      id: string;
+      text: string;
+      refs?: readonly string[];
+    }): Promise<void>;
+  };
   /** Calls settle independently. Join all outstanding calls before checkpoint or return. */
   invoke<K extends keyof R & string>(
     binding: K,

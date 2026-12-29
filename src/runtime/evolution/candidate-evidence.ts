@@ -19,13 +19,16 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
+import { diffIndices } from 'node-diff3';
 import { canonical, object, string } from '../../shared/json.js';
 import { secretValues, redactText } from '../../shared/secrets.js';
 import { excerpt } from '../../shared/excerpt.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
+import { evidenceReadLimit } from '../services/facts/evidence.js';
+import { ArtifactSizeError } from '../storage/index.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-/** A single exact hunk per changed region; avoids a runtime dependency on Git or quadratic LCS. */
+/** Keep distant edits separate. Bound the LCS work for very large or repetitive inputs. */
 function patch(
   path: string,
   before: string | null,
@@ -44,29 +47,59 @@ function patch(
     a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
   )
     suffix++;
-  const start = Math.max(0, prefix - 3),
-    endA = Math.min(a.length, a.length - suffix + 3),
-    endB = Math.min(b.length, b.length - suffix + 3);
+  const left = a.length - prefix - suffix,
+    right = b.length - prefix - suffix;
+  const changes =
+    left * right <= 4_000_000 && left && right
+      ? diffIndices(
+          a.slice(prefix, a.length - suffix),
+          b.slice(prefix, b.length - suffix),
+        ).map(({ buffer1: [i, n], buffer2: [j, m] }) => ({
+          i: i + prefix,
+          j: j + prefix,
+          n,
+          m,
+        }))
+      : [{ i: prefix, j: prefix, n: left, m: right }];
   const render = (mark: string, value: string): string =>
     mark +
     value +
     (value.endsWith('\n') ? '' : '\n\\ No newline at end of file\n');
   const header = (name: string): string =>
     /[\t\n"\\ ]/.test(name) ? JSON.stringify(name) : name;
-  let result = `--- ${before === null ? '/dev/null' : header('a/' + path)}\n+++ ${after === null ? '/dev/null' : header('b/' + path)}\n@@ -${endA === start ? start : start + 1},${endA - start} +${endB === start ? start : start + 1},${endB - start} @@\n`;
-  for (const value of a.slice(start, prefix)) result += render(' ', value);
-  for (const value of a.slice(prefix, a.length - suffix))
-    result += render('-', value);
-  for (const value of b.slice(prefix, b.length - suffix))
-    result += render('+', value);
-  for (const value of a.slice(a.length - suffix, endA))
-    result += render(' ', value);
+  let result = `--- ${before === null ? '/dev/null' : header('a/' + path)}\n+++ ${after === null ? '/dev/null' : header('b/' + path)}\n`;
+  const range = (start: number, end: number) =>
+    `${start === end ? start : start + 1},${end - start}`;
+  for (let k = 0; k < changes.length; ) {
+    const start = changes[k]!;
+    let last = k;
+    while (
+      last + 1 < changes.length &&
+      changes[last + 1]!.i - changes[last]!.i - changes[last]!.n <= 6
+    )
+      last++;
+    const stop = changes[last]!;
+    const x = Math.max(0, start.i - 3),
+      y = Math.max(0, start.j - 3);
+    const endA = Math.min(a.length, stop.i + stop.n + 3),
+      endB = Math.min(b.length, stop.j + stop.m + 3);
+    result += `@@ -${range(x, endA)} +${range(y, endB)} @@\n`;
+    let pos = x;
+    for (; k <= last; k++) {
+      const { i, j, n, m } = changes[k]!;
+      while (pos < i) result += render(' ', a[pos++]!);
+      for (const line of a.slice(i, i + n)) result += render('-', line);
+      for (const line of b.slice(j, j + m)) result += render('+', line);
+      pos = i + n;
+    }
+    while (pos < endA) result += render(' ', a[pos++]!);
+  }
   return result;
 }
 
 type Snapshot = { candidate: Candidate; files: Map<string, FileTreeFile> };
 
-function textFile(file: FileTreeFile): string | null {
+export function textFile(file: FileTreeFile): string | null {
   const bytes = Buffer.from(file.base64, 'base64');
   if (bytes.includes(0)) return null;
   try {
@@ -76,7 +109,11 @@ function textFile(file: FileTreeFile): string | null {
   }
 }
 
-function diffTrees(before: Snapshot, after: Snapshot): string {
+function diffTrees(
+  before: Snapshot,
+  after: Snapshot,
+  files?: string[],
+): string {
   let result = '';
   for (const path of [
     ...new Set([...before.files.keys(), ...after.files.keys()]),
@@ -84,6 +121,7 @@ function diffTrees(before: Snapshot, after: Snapshot): string {
     const a = before.files.get(path);
     const b = after.files.get(path);
     if (a?.base64 === b?.base64 && a?.mode === b?.mode) continue;
+    files?.push(path);
     result += `diff --git ${JSON.stringify('a/' + path)} ${JSON.stringify('b/' + path)}\n`;
     const mode = (file: FileTreeFile) =>
       `100${(file.mode & 0o777).toString(8).padStart(3, '0')}`;
@@ -163,17 +201,42 @@ async function artifactDecision(
   };
 }
 
-function candidateReader(
+type CandidateEvidence =
+  | Snapshot
+  | { candidate: Candidate; omission: JsonObject };
+export function candidateReader(
   context: RuntimeContext,
-): (ref: string) => Promise<Snapshot> {
-  const snapshots = new Map<string, Snapshot>();
-  async function snapshot(ref: string): Promise<Snapshot> {
+  budget: { remaining: number },
+): (ref: string) => Promise<CandidateEvidence> {
+  const snapshots = new Map<string, CandidateEvidence>();
+  async function snapshot(ref: string): Promise<CandidateEvidence> {
     const cached = snapshots.get(ref);
     if (cached) return cached;
     const candidate = await context.readCandidate(ref);
-    if (candidate.experimentId !== context.experimentId)
+    if (
+      candidate.experimentId !== context.experimentId ||
+      candidate.ref !== ref
+    )
       throw new Error('Observed candidate belongs to another experiment');
-    const artifact = await context.artifacts.readJson(candidate.artifactRef);
+    let artifact;
+    try {
+      artifact = await context.artifacts.readJson(
+        candidate.artifactRef,
+        Math.max(0, budget.remaining),
+      );
+    } catch (error) {
+      if (!(error instanceof ArtifactSizeError)) throw error;
+      const value = {
+        candidate,
+        omission: {
+          candidateRef: ref,
+          artifactRef: candidate.artifactRef,
+          omitted: 'candidate archive exceeds evidence read limit',
+        },
+      };
+      snapshots.set(ref, value);
+      return value;
+    }
     const files =
       artifact &&
       typeof artifact === 'object' &&
@@ -187,6 +250,13 @@ function candidateReader(
               base64: Buffer.from(canonical(artifact)).toString('base64'),
             },
           ];
+    // Charge the normalized snapshot retained by this reader, including file
+    // metadata, without serializing a second copy of the encoded contents.
+    for (const { base64, path, mode } of files)
+      budget.remaining -=
+        base64.length +
+        Buffer.byteLength(canonical({ base64: '', path, mode })) +
+        1;
     const value = {
       candidate,
       files: new Map(files.map((file) => [file.path, file])),
@@ -202,12 +272,18 @@ function candidateReader(
 export async function candidatePatch(
   context: RuntimeContext,
   ref: string,
-): Promise<string | undefined> {
-  const read = candidateReader(context);
+  budget = { remaining: evidenceReadLimit },
+  files?: string[],
+): Promise<string | JsonObject | undefined> {
+  const read = candidateReader(context, budget);
   const after = await read(ref);
+  if ('omission' in after) return after.omission;
   const parent = after.candidate.parentRef;
   if (!parent) return undefined;
-  return diffTrees(await read(parent), after);
+  const before = await read(parent);
+  return 'omission' in before
+    ? before.omission
+    : diffTrees(before, after, files);
 }
 
 /** Project only candidates referenced by selected calls and their explicit diff anchors. */
@@ -217,6 +293,7 @@ export async function projectCandidateEvidence(
   includeBaseline: boolean,
   store: (path: string, content: string) => void,
   withheldSelections: ReadonlySet<string> = new Set(),
+  maxBytes = evidenceReadLimit,
 ): Promise<void> {
   const refs = new Set<string>();
   const evaluations: JsonObject[] = [];
@@ -270,7 +347,9 @@ export async function projectCandidateEvidence(
       ? (await context.applicationMetadata()).initialCandidateRef
       : null;
   if (typeof baseline === 'string') refs.add(baseline);
-  const snapshot = candidateReader(context);
+  const snapshot = candidateReader(context, {
+    remaining: Math.min(evidenceReadLimit, maxBytes),
+  });
   const candidates: JsonObject[] = [];
   let difference = 0;
   const inlineLimit = Math.max(512, Math.floor(24000 / Math.max(1, refs.size)));
@@ -279,12 +358,18 @@ export async function projectCandidateEvidence(
     const current = await snapshot(ref);
     const { artifactRef, parentRef } = current.candidate;
     const diffs: JsonObject[] = [];
+    if ('omission' in current) {
+      candidates.push({ ...current.omission, parentRef, diffs });
+      continue;
+    }
     for (const against of new Set([parentRef, baseline])) {
       if (typeof against !== 'string' || against === ref) continue;
-      const delta = redactText(
-        diffTrees(await snapshot(against), current),
-        secrets,
-      );
+      const previous = await snapshot(against);
+      if ('omission' in previous) {
+        diffs.push({ against, ...previous.omission });
+        continue;
+      }
+      const delta = redactText(diffTrees(previous, current), secrets);
       const path =
         Buffer.byteLength(delta) > inlineLimit
           ? `context/evolution/diffs/${difference++}.diff`

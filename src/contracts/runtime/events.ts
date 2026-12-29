@@ -144,10 +144,10 @@ export interface MemoryConsolidatedEvent {
   readonly experimentId: string;
   readonly evolutionId: string;
   readonly library: string;
-  readonly processedRefs: readonly {
-    readonly origin: string;
-    readonly callId: string;
-  }[];
+  readonly sourceSnapshot: string;
+  readonly taskCount: number;
+  readonly findingCount: number;
+  readonly globalMemoryVersion: string | null;
 }
 
 declare module '@deepseek-ai/cordis' {

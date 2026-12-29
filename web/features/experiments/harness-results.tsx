@@ -12,12 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { primaryMetric, primaryScore, roundAverage } from './measurement-score';
+import {
+  primaryMetric,
+  primaryScore,
+  roundAverage,
+} from '../../../src/shared/observation/measurement-score.js';
 import React from 'react';
-import type {
-  MeasurementSummary,
-  ResultReference,
-} from '../../api/observation-client';
+import type { MeasurementSummary } from '../../api/observation-client';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
 import {
   Table,
@@ -28,9 +29,9 @@ import {
   TableRow,
 } from '../../components/ui/table';
 import { Status } from '../../components/observation-feedback';
-import { useRoundLabels } from './round-labels';
-import { finalResults } from './final-results';
-import { scoreLabel } from './record-identifiers';
+import { useRoundLabels } from './experiment-view';
+import type { Delivery } from '../../../src/contracts/dashboard.js';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 import { route } from '../../app/routing';
 import { HarnessDelivery } from './harness-delivery';
 
@@ -39,18 +40,18 @@ const variants = ['Base', 'Invariant', 'Domain', 'Composed'] as const;
 export function HarnessResults({
   id,
   measurements,
-  references,
+  deliveries,
 }: {
   id: string;
   measurements: MeasurementSummary[];
-  references: ResultReference[];
+  deliveries: Delivery;
 }): React.JSX.Element {
   const labels = useRoundLabels();
   return (
     <HarnessResultsView
       id={id}
       measurements={measurements}
-      references={references}
+      deliveries={deliveries}
       labels={labels}
     />
   );
@@ -59,12 +60,12 @@ export function HarnessResults({
 export function HarnessResultsView({
   id,
   measurements,
-  references,
+  deliveries,
   labels,
 }: {
   id: string;
   measurements: MeasurementSummary[];
-  references: ResultReference[];
+  deliveries: Delivery;
   labels: Pick<ReturnType<typeof useRoundLabels>, 'harness' | 'task'>;
 }): React.JSX.Element {
   const groups = new Map<string, MeasurementSummary[]>();
@@ -76,10 +77,7 @@ export function HarnessResultsView({
         measurement,
       ]);
   }
-  const deliveries = finalResults(references, measurements);
-  const delivered = new Set(
-    deliveries.scores.map(({ measurement }) => measurement.ref),
-  );
+  const delivered = new Set(deliveries.measurementRefs);
   const columns = [...variants, 'Delivered'] as const;
   const matches = (
     item: MeasurementSummary,

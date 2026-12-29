@@ -4,7 +4,7 @@
 
 本指南介绍如何订阅内置事件、发布自定义事件，并在插件生命周期中管理监听与清理。
 
-插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 Application 动作处理函数、其他插件的 `execute` 或事件监听函数中发布事件、调用服务。
+插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 `execute` 或事件监听函数中发布事件、调用服务。
 
 ## 1. 四种分发方式
 
@@ -147,7 +147,7 @@ ctx.event.emit('rsi/agent-observation', {
 | `rsi/candidate-recorded`   | 候选保存后                                       | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`candidateRef: string`：已保存的候选引用。<br>`parentRef: string \| null`：父候选引用；初始候选为 `null`。                                                                                                                          |
 | `rsi/measurement-recorded` | 测量校验并保存后                                 | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`measurementRef: string`：已保存的测量引用。                                                                                                                                                                                        |
 | `rsi/revision-activated`   | 激活记录保存、有效绑定及已有插件实例的订阅切换后 | `emit`   | `activationId: string`：本次修订启用记录的 ID。<br>`bindingIds: readonly string[]`：本次启用修订涉及的绑定名列表。<br>`revisionRefs: Readonly<Record<string, string>>`：本次启用的修订映射，键为绑定名，值为修订引用。<br>`policyRevisionRef?: string`：可选。契约预留的 Policy 修订引用；当前 Runtime 发布该事件时不设置。 |
-| `rsi/memory-consolidated` | Runtime 记录一次 Memory 调用的整理结果后触发，包括仅完成部分调用的批次。 | `emit` | `experimentId`、`evolutionId`、`library`、`processedRefs`。每条已完成引用包含 `origin` 和 `callId`。 |
+| `rsi/memory-consolidated` | Runtime 保存已完成的 Memory 整理结果后触发。 | `emit` | `experimentId`、`evolutionId`、`library`、`sourceSnapshot`、`taskCount`、`findingCount` 和 `globalMemoryVersion`。 |
 
 ### 插件诊断与资源清理
 

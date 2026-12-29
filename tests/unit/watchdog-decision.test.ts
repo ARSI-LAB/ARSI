@@ -56,3 +56,33 @@ test('Watchdog rejects ambiguous, incomplete and invalid recovery decisions', ()
     /requires replay evidence/,
   );
 });
+
+test('local trailing comma repair preserves the entire diagnosed operation', () => {
+  const original = {
+    ...report,
+    decision: 'request-repair',
+    callId: 'A',
+    reason: 'quoted ",] and ,}',
+    actions: ['preserve,}'],
+    evidence: ['log,]'],
+  };
+  const payload = JSON.stringify(original);
+  assert.deepEqual(
+    parseDecision(payload.slice(0, -1).replace('"]', '", ]') + ', }'),
+    original,
+  );
+  for (const suffix of [
+    ',"callId":"B",}',
+    ',"call\\u0049d":"B",}',
+    ',"actions":[,]}',
+    ' "reason":"other"}',
+  ])
+    assert.throws(
+      () => parseDecision(payload.slice(0, -1) + suffix),
+      SyntaxError,
+    );
+  assert.throws(
+    () => parseDecision(payload.replace('"A"', '"A" "B"')),
+    SyntaxError,
+  );
+});

@@ -22,7 +22,7 @@ try {
 }
 ```
 
-Register in this host using `pluginDirectories` or the corresponding `runtime.registry` method. Use `registerApplication(definition)` for Applications, `registerOperation(definition)` for other plugins, and `registerPolicy(id, absolutePath)` for Policies. `runtime` exposes context, registry, manager and dispose; there are no recipes/definitions/runs/queries service facades. A separate CLI process does not inherit registrations.
+Register in this host using `pluginDirectories` or the corresponding `runtime.registry` method. Use `registerOperation(definition)` for all plugins and `registerPolicy(id, absolutePath)` for Policies. `runtime` exposes context, registry, manager and dispose; there are no recipes/definitions/runs/queries service facades. A separate CLI process does not inherit registrations.
 
 With standard runtime services, `manager.run()` supervises experiments using built-ins and extensions loaded via `pluginDirectories`. The worker reloads those extensions on restart. Watchdog defaults to `basic` and also supports `repair`. Set `watchdog: false` for in-memory registrations or injected services that the worker cannot recreate.
 

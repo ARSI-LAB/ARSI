@@ -4,7 +4,7 @@ English | [简体中文](runtime-events_zh.md) · [Getting started](../getting-s
 
 This guide explains how to subscribe to built-in events, publish custom events, and manage listeners and cleanup across a plugin's lifecycle.
 
-Plugin instances subscribe to lifecycle events through `ctx.event` in `create(config, ctx)`. They can publish events and call services from an Application action handler, an operation's `execute`, or an event listener.
+Plugin instances subscribe to lifecycle events through `ctx.event` in `create(config, ctx)`. They can publish events and call services from `execute` or an event listener.
 
 ## 1. Four dispatch modes
 
@@ -147,7 +147,7 @@ Step and loop boundaries identify the step with `stepId` and `stepPath`. `hasTop
 | `rsi/candidate-recorded`   | After the candidate is saved.                                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`candidateRef: string`: Reference to the saved candidate.<br>`parentRef: string \| null`: Parent candidate reference, or `null` for an initial candidate.                                                                                                                        |
 | `rsi/measurement-recorded` | After the measurement is validated and saved.                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`measurementRef: string`: Reference to the saved measurement.                                                                                                                                                                                                                    |
 | `rsi/revision-activated`   | After activation persistence, effective binding updates, and subscription switching for existing plugin instances. | `emit`   | `activationId: string`: ID of this revision activation record.<br>`bindingIds: readonly string[]`: Names of the bindings affected by this activation.<br>`revisionRefs: Readonly<Record<string, string>>`: Map of revisions activated in this operation, keyed by binding name.<br>`policyRevisionRef?: string`: Optional Policy revision reference reserved by the contract; the current Runtime does not set it. |
-| `rsi/memory-consolidated` | After the Runtime records the result of a Memory invocation, including partial batches. | `emit` | `experimentId`, `evolutionId`, `library` and `processedRefs`. Each completed reference contains `origin` and `callId`. |
+| `rsi/memory-consolidated` | After recording a completed Memory review. | `emit` | `experimentId`, `evolutionId`, `library`, `sourceSnapshot`, `taskCount`, `findingCount` and `globalMemoryVersion`. |
 
 ### Plugin diagnostics and resource cleanup
 

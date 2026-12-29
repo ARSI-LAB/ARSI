@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import {
   callLabels,
   ownerCallId,
-} from '../../web/features/experiments/call-labels.js';
+} from '../../src/shared/observation/call-labels.js';
 import type { CallSummary } from '../../src/contracts/observation.js';
 const call = (
   callId: string,

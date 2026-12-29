@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { readWatchdog } from '../watchdog/records.js';
 import {
   callScope,
@@ -95,6 +96,8 @@ import {
 } from '../evolution/activation.js';
 import { exportStrategy, portableRevision } from '../evolution/portable.js';
 import { projectionTransitions } from '../evolution/strategy.js';
+import { PolicySessions } from '../policy/session.js';
+import { SessionStore } from '../storage/session-memory.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import {
   experimentBindings,
@@ -560,6 +563,7 @@ export class Manager {
     let resourceOrigins: Record<string, Record<string, string>> = {};
     const stopping = new AbortController();
     let failureCause: unknown;
+    let failedCall: { callId: string; attemptId: string } | undefined;
     // Validate persisted identity under the lock before changing experiment facts.
     let resumedRecord: JsonObject | undefined;
     let definition: JsonObject | undefined;
@@ -664,6 +668,7 @@ export class Manager {
               );
           }
         }
+        const runtimeLock = savedRuntime(locked);
         recipe = await Recipe.fromJSON(proposed, this.options.registry, {
           policy: lockedProgram,
           sourcePath: recipePath,
@@ -671,7 +676,7 @@ export class Manager {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
           nativeInputs,
-          ...(locked.program ? { lockedProgram: object(locked.program) } : {}),
+          ...(runtimeLock && { runtimeLock }),
           ...lockedEvolution(locked),
           ...(locked.strategyOrigin
             ? {
@@ -832,6 +837,7 @@ export class Manager {
     };
     const registrations = new Map<string, () => void>();
     const budget = new BudgetLedger(records, recipe.budget, (error) => {
+      failedCall = undefined;
       failureCause = error;
       stopping.abort(error);
     });
@@ -1033,11 +1039,17 @@ export class Manager {
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
       const permittedTraining =
-        protocol?.splits.train ??
-        (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
+        protocol?.splits.train ?? trainingTasks(recipe.policyConfig.dataset);
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
+      const sessionStore = new SessionStore(this.directory, id);
+      const policySessions = new PolicySessions(
+        memory
+          ? (group, command, slot) =>
+              sessionStore.control(facts, group, command, slot)
+          : undefined,
+      );
       const controlAgent =
         limits && reflection && typeof reflection.config.agentRef === 'string'
           ? reflection.config.agentRef
@@ -1075,7 +1087,10 @@ export class Manager {
         return wall;
       };
       const sources =
-        memory || reflection || limits
+        memory ||
+        reflection ||
+        limits ||
+        Object.values(bindings).some((b) => b.plugin === 'verifier.harness')
           ? new Map<string, CallSources>()
           : undefined;
       const {
@@ -1088,6 +1103,8 @@ export class Manager {
         bindings: activation.bindings,
         adaptive: {
           policyRejections: policy.isTypescript,
+          sessionId: () => policySessions.current,
+          trainingScope: { protocol, training: permittedTraining },
           sources,
           repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),
@@ -1133,10 +1150,24 @@ export class Manager {
         application: recipe.application.toJSON(),
         ...prepareEvolutionAgents(
           recipe,
-          this.directory,
           events,
-          activation,
-          retryCalls,
+          () => root,
+          (path) => {
+            const prefix = sources?.get(path);
+            const paths = new Set(prefix?.policySources);
+            let base = prefix?.policySourceBase;
+            while (base) {
+              const values = sources?.get(base);
+              for (const key of values?.policySources ?? []) paths.add(key);
+              base = values?.policySourceBase;
+            }
+            return {
+              current: policySessions.current,
+              path,
+              sources: [...paths],
+              branches: prefix?.memoryBranches,
+            };
+          },
         ),
         dispatch,
         deadline:
@@ -1151,8 +1182,9 @@ export class Manager {
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
         assertBusiness,
-        onFailure: (error, caller) => {
+        onFailure: (error, caller, receipt) => {
           if (!caller.scope && !signal.aborted) {
+            failedCall = receipt;
             failureCause = error;
             stopping.abort(error);
           }
@@ -1396,10 +1428,16 @@ export class Manager {
         await official.restore();
       }
       const requirement = recipe.delivery;
-      const checkDelivery = requirement
-        ? (output: JsonValue) =>
-            verifyFinalMeasurement(requirement, output, root)
-        : undefined;
+      const checkDelivery =
+        requirement || (policy.isTypescript && !official)
+          ? (output: JsonValue) =>
+              verifyFinalMeasurement(
+                requirement,
+                output,
+                root,
+                policy.isTypescript,
+              )
+          : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
         ...(recipe.trust &&
         recipe.security.pluginRuntime &&
@@ -1539,12 +1577,14 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          sessions: policySessions,
           policyExecution: recipe.policyExecution,
           continuation: evolution.strategy?.progress,
           traceSources: sources
-            ? (path, paths, base) => {
+            ? (path, paths, base, branches) => {
                 sources.set(path, {
                   policySources: paths,
+                  ...(memory && branches ? { memoryBranches: branches } : {}),
                   ...(base ? { policySourceBase: base } : {}),
                 });
               }
@@ -1604,6 +1644,7 @@ export class Manager {
       signal.throwIfAborted();
       if (failureCause !== undefined) throw failureCause;
       await dispatch?.wait();
+      await evolution.recordSessions('closed');
       closeBusiness();
       const complete: JsonObject = {
         ...(await this.get(id)),
@@ -1673,7 +1714,7 @@ export class Manager {
       }
       closeBusiness();
       if (terminalSaveAttempted) throw error;
-      await activeCoordinator?.recordPending();
+      await activeCoordinator?.recordSessions('incomplete');
       let previous: JsonObject = {
         id,
         recipeId: recipe.id,
@@ -1703,6 +1744,7 @@ export class Manager {
           : undefined;
       // A retry may have stopped before it could confirm the prior attempt's projection.
       if (recipe.policy.partialOutput) delete previous.partialOutput;
+      delete previous.failedCall;
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await records.saveExperiment({
@@ -1725,6 +1767,7 @@ export class Manager {
             ? previous.evolution
             : evolutionSummary(recipe, activeEvolution),
         error: records.describeError(error),
+        ...(failedCall && { failedCall }),
         ...(budgetMetric === undefined
           ? {}
           : { stopReason: 'budget-exhausted', budgetMetric }),

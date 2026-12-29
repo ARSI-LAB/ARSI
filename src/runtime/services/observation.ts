@@ -57,7 +57,10 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
+import {
+  callSummaryPageLimit,
+  callTracePageLimit,
+} from '../../shared/observation/pagination.js';
 import type {
   Page,
   ExperimentSummary,
@@ -231,9 +234,6 @@ export class ObservationQueries {
     private readonly facts: ObservationStore,
     artifacts: ReportArtifacts | ((id: string) => ReportArtifacts),
     private readonly directory?: string,
-    private readonly pluginDescriptions?: () => (
-      id: string,
-    ) => string | undefined,
   ) {
     this.artifactsFor =
       typeof artifacts === 'function' ? artifacts : () => artifacts;
@@ -241,6 +241,37 @@ export class ObservationQueries {
 
   private records(id: string) {
     return new ExperimentReader(this.facts, id);
+  }
+  private readonly identities = new WeakMap<object, symbol>();
+  private identity(value: object): symbol {
+    const key = this.identities.get(value) ?? Symbol();
+    this.identities.set(value, key);
+    return key;
+  }
+  /** Replacing a journal changes its generation. Only experiment events replace its header. */
+  async revision(id: string): Promise<{
+    generation: symbol;
+    experiment: symbol | null;
+    seq: number;
+  } | null> {
+    const journal = this.records(id).journal;
+    if (!journal) return null;
+    const index = await journal.index();
+    return {
+      generation: this.identity(index),
+      experiment: index.experiment ? this.identity(index.experiment) : null,
+      seq: index.head.committedSeq,
+    };
+  }
+  async configuration(id: string): Promise<JsonValue | null> {
+    const record = await this.experiment(id);
+    return record.recipe
+      ? this.clean(
+          record.recipe,
+          payloadSecrets(record.recipe, await this.secrets(id)),
+          true,
+        )
+      : null;
   }
   source(): ObservationSource {
     return { directory: this.directory ? resolve(this.directory) : null };
@@ -275,7 +306,6 @@ export class ObservationQueries {
       clean: (value, secrets, redactKeys) =>
         this.clean(value, secrets, redactKeys),
       isSecretField: (field) => secretField.test(field),
-      pluginDescriptions: this.pluginDescriptions,
     });
   }
 
@@ -341,7 +371,10 @@ export class ObservationQueries {
   ): JsonPreview | null {
     if (value === undefined) return null;
     secrets = payloadSecrets(value, secrets);
-    const text = JSON.stringify(this.clean(value, secrets), null, 2);
+    return this.previewClean(this.clean(value, secrets, true));
+  }
+  private previewClean(value: JsonValue): JsonPreview {
+    const text = JSON.stringify(value, null, 2);
     return { text: text.slice(0, 32768), truncated: text.length > 32768 };
   }
   private async hasArtifactRef(id: string, ref: string): Promise<boolean> {
@@ -354,8 +387,13 @@ export class ObservationQueries {
       });
       return found;
     };
-    const experiment = await this.experiment(id, true);
-    if (containsRef(experiment.output)) return true;
+    // A damaged result cannot establish ownership, but other direct links still can.
+    try {
+      const experiment = await this.experiment(id, true);
+      if (containsRef(experiment.output)) return true;
+    } catch {
+      await this.experiment(id);
+    }
     for (const kind of [
       'candidates',
       'revisions',
@@ -583,7 +621,18 @@ export class ObservationQueries {
         callId: run?.callId ?? entry.callId ?? null,
       };
     });
-    for (const run of attempts.values())
+    // An interrupted attempt keeps its last durable phase for recovery. It
+    // stops being live when its experiment ends, even without a final receipt.
+    const pending = [...attempts.values()].some((run) =>
+      isEvolutionInProgress(run.status),
+    );
+    const ended =
+      pending &&
+      ['failed', 'cancelled', 'succeeded', 'degraded'].includes(
+        String((await this.experiment(id)).status),
+      );
+    for (const run of attempts.values()) {
+      const interrupted = ended && isEvolutionInProgress(run.status);
       records.push({
         id: run.evolutionId ?? null,
         binding: memory ? 'memory' : null,
@@ -602,15 +651,24 @@ export class ObservationQueries {
             }
           : {}),
         ...details(run),
+        ...(interrupted && { inProgress: false }),
         parentRef: run.parentRef ?? null,
         parentArtifactRef: run.parentArtifactRef ?? null,
         resourceRef: null,
-        reason: run.reason ?? null,
+        reason: interrupted
+          ? [
+              'Experiment ended before this attempt recorded a final outcome.',
+              run.reason,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : (run.reason ?? null),
         status: run.status ?? 'unknown',
         path: run.triggerPath ?? null,
         callId: run.callId ?? null,
         startedAt: run.startedAt ?? null,
       });
+    }
     records.sort(
       (a, b) =>
         String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')) ||
@@ -684,14 +742,34 @@ export class ObservationQueries {
     );
   }
 
+  async configurationPreview(id: string): Promise<JsonPreview | null> {
+    const recipe = await this.configuration(id);
+    return recipe === null ? null : this.previewClean(recipe);
+  }
+
   async details(id: string): Promise<ExperimentDetails> {
+    return (await this.savedResult(id)).details;
+  }
+
+  async savedResult(
+    id: string,
+  ): Promise<{ details: ExperimentDetails; output: JsonValue | undefined }> {
     const [record, secrets, candidates, measurements] = await Promise.all([
       this.experiment(id, true),
       this.secrets(id),
       this.records(id).objects('candidates'),
       this.records(id).objects('measurements'),
     ]);
-    const result = this.preview(record.output, secrets);
+    // Redact dynamic keys before encoding paths. The preview and references share the same sanitized tree.
+    const output =
+      record.output === undefined
+        ? undefined
+        : this.clean(
+            record.output,
+            payloadSecrets(record.output, secrets),
+            true,
+          );
+    const result = output === undefined ? null : this.previewClean(output);
     const candidateRefs = new Set(
       candidates.headers.map((entry) => string(entry.ref)),
     );
@@ -700,21 +778,9 @@ export class ObservationQueries {
     );
 
     const resultReferences: ResultReference[] = [];
-    // Preserve direct result links when the full output exceeds the preview limit.
-    let referenceSource: JsonValue | undefined = record.output;
-    if (result?.truncated) {
-      const output = record.output;
-      referenceSource =
-        output && typeof output === 'object' && !Array.isArray(output)
-          ? Object.fromEntries(
-              Object.entries(output).filter(
-                ([, value]) => typeof value === 'string',
-              ),
-            )
-          : undefined;
-    }
-    if (referenceSource !== undefined)
-      recordedStrings(referenceSource, '', (ref, path) => {
+    // The preview limit applies to display only. References come from the entire saved output.
+    if (output !== undefined)
+      recordedStrings(output, '', (ref, path) => {
         const kind = candidateRefs.has(ref)
           ? 'candidate'
           : measurementRefs.has(ref)
@@ -723,14 +789,17 @@ export class ObservationQueries {
         if (kind) resultReferences.push({ kind, ref, path });
       });
     return {
-      configuration: this.preview(record.recipe, secrets),
-      result,
-      outputUnavailableReason:
-        typeof record.outputUnavailableReason === 'string'
-          ? redactText(record.outputUnavailableReason, secrets)
-          : null,
-      partialOutput: this.preview(record.partialOutput, secrets),
-      resultReferences,
+      output,
+      details: {
+        configuration: this.preview(record.recipe, secrets),
+        result,
+        outputUnavailableReason:
+          typeof record.outputUnavailableReason === 'string'
+            ? redactText(record.outputUnavailableReason, secrets)
+            : null,
+        partialOutput: this.preview(record.partialOutput, secrets),
+        resultReferences,
+      },
     };
   }
 
@@ -847,6 +916,12 @@ export class ObservationQueries {
     };
   }
 
+  private async visibleStatus(record: JsonObject): Promise<string> {
+    return record.status === 'running' &&
+      !(await isExecutionActive(this.directory, string(record.id)))
+      ? 'unconfirmed'
+      : string(record.status);
+  }
   private async summary(
     record: JsonObject,
     secrets: string[],
@@ -855,11 +930,7 @@ export class ObservationQueries {
       id: string(record.id),
       recipeId: optionalText(record.recipeId),
       policyRef: experimentPolicyRef(record),
-      status:
-        record.status === 'running' &&
-        !(await isExecutionActive(this.directory, string(record.id)))
-          ? 'unconfirmed'
-          : string(record.status),
+      status: await this.visibleStatus(record),
       startedAt: optionalText(record.startedAt),
       finishedAt: optionalText(record.finishedAt),
       error:
@@ -872,6 +943,7 @@ export class ObservationQueries {
     offset = 0,
     limit = 50,
     policy?: string,
+    search = '',
   ): Promise<ExperimentPage> {
     const entries = this.facts.catalog
       ? await this.facts.catalog()
@@ -892,10 +964,26 @@ export class ObservationQueries {
         String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')) ||
         string(a.id).localeCompare(string(b.id)),
     );
+    const term = search.trim().toLowerCase();
+    // Resolve ownership before filtering by status, including rows beyond this page.
+    if (term && ('running'.includes(term) || 'unconfirmed'.includes(term))) {
+      for (const [index, entry] of entries.entries())
+        if (entry.status === 'running')
+          entries[index] = {
+            ...entry,
+            status: await this.visibleStatus(entry),
+          };
+    }
     const selected = page(
-      policy
-        ? entries.filter((entry) => experimentPolicyRef(entry) === policy)
-        : entries,
+      entries.filter(
+        (entry) =>
+          (!policy || experimentPolicyRef(entry) === policy) &&
+          (!term ||
+            [entry.id, entry.recipeId, entry.status, experimentPolicyRef(entry)]
+              .join(' ')
+              .toLowerCase()
+              .includes(term)),
+      ),
       offset,
       limit,
     );
@@ -928,18 +1016,49 @@ export class ObservationQueries {
       ),
     };
   }
-  async overview(id: string): Promise<ExperimentOverview> {
+  private async measurementCounts(
+    id: string,
+  ): Promise<NonNullable<ExperimentOverview['measurementCounts']>> {
+    const rows = await this.records(id).objects('measurements');
+    const counts = {
+      total: rows.headers.length,
+      complete: 0,
+      incomplete: 0,
+      failed: 0,
+      cancelled: 0,
+      unknown: 0,
+    };
+    for (const header of rows.headers) {
+      // Older journals only indexed identity and timing. Load those facts one at a time.
+      let row = header;
+      if (header.status === undefined || header.coverage === undefined) {
+        try {
+          row = await rows.load(header);
+        } catch (error) {
+          if (
+            !missing(error) &&
+            !(error instanceof Error && missing(error.cause))
+          )
+            throw error;
+          counts.unknown++;
+          continue;
+        }
+      }
+      if (row.status === 'succeeded') {
+        if (row.coverage === 'complete') counts.complete++;
+        else counts.incomplete++;
+      } else if (row.status === 'failed' || row.status === 'cancelled')
+        counts[row.status]++;
+      else counts.unknown++;
+    }
+    return counts;
+  }
+  async overview(
+    id: string,
+    options: { includeMeasurementCounts?: boolean } = {},
+  ): Promise<ExperimentOverview> {
     const record = await this.experiment(id),
       secrets = await this.secrets(id);
-    const journal = this.records(id).journal;
-    if (journal && typeof record.resultRef === 'string') {
-      // A missing preview must not block inspection. Details still require the committed result.
-      try {
-        record.output = (await journal.result(record.resultRef)).output;
-      } catch (error) {
-        if (!missing(error)) throw error;
-      }
-    }
     const incidents = await readWatchdog(this.facts, id);
     const declaration = record.recipe
       ? object(record.recipe).watchdog
@@ -954,6 +1073,15 @@ export class ObservationQueries {
     }
     return {
       ...(await this.summary(record, secrets)),
+      ...(options.includeMeasurementCounts && {
+        measurementCounts: await this.measurementCounts(id),
+      }),
+      ...(record.failedCall && {
+        failedCall: {
+          callId: string(object(record.failedCall).callId),
+          attemptId: string(object(record.failedCall).attemptId),
+        },
+      }),
       ...(typeof record.reflectionEnabled === 'boolean' && {
         reflectionEnabled: record.reflectionEnabled,
       }),
@@ -999,7 +1127,6 @@ export class ObservationQueries {
         ? { official: officialScores(object(record.official)) }
         : {}),
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),
-      output: this.preview(record.output, secrets),
     };
   }
   private readonly callScans = new Map<string, Promise<JsonObject[]>>();
@@ -1098,19 +1225,13 @@ export class ObservationQueries {
       typeof memory === 'object' &&
       !Array.isArray(memory) &&
       typeof memory.library === 'string' &&
-      typeof memory.status === 'string' &&
-      typeof memory.reason === 'string' &&
-      typeof memory.durationMs === 'number' &&
-      typeof memory.toolCalls === 'number' &&
-      typeof memory.injected === 'number'
+      typeof memory.sessionId === 'string' &&
+      (typeof memory.version === 'string' || memory.version === null)
         ? {
             memory: {
               library: memory.library,
-              status: memory.status,
-              reason: redactText(memory.reason, secrets),
-              durationMs: memory.durationMs,
-              toolCalls: memory.toolCalls,
-              injected: memory.injected,
+              version: memory.version,
+              sessionId: memory.sessionId,
             },
           }
         : {}),
@@ -1318,7 +1439,7 @@ export class ObservationQueries {
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory)
       return {
-        ...page([], offset, limit),
+        ...page([], offset, limit, callTracePageLimit),
         unavailable: 'Agent record storage is unavailable',
         recording: 'unavailable',
         incomplete: false,
@@ -1355,7 +1476,7 @@ export class ObservationQueries {
     } catch (error) {
       if (missing(error))
         return {
-          ...page([], offset, limit),
+          ...page([], offset, limit, callTracePageLimit),
           unavailable: 'No agent record has been saved for this call',
           recording: 'unavailable',
           incomplete: false,
@@ -1456,35 +1577,15 @@ export class ObservationQueries {
       await this.secrets(id),
     );
     const summary = this.call(record, secrets, await this.evolutionPaths(id));
-    const memory: Pick<CallDetail, 'memoryFindings' | 'memoryQueries'> = {};
-    if (summary.memory || record.bindingId === '_recommender') {
-      const input = object(record.input ?? {});
-      const findings = object(input.memory ?? {}).findings;
-      if (Array.isArray(findings))
-        memory.memoryFindings = findings.map((raw) => {
-          const item = object(this.clean(raw, secrets));
-          return {
-            id: string(item.id),
-            experienceId: string(item.experienceId),
-            topic: string(item.topic),
-            finding: string(item.finding),
-            updatedAt: string(item.updatedAt),
-            conditions: item.conditions
-              ? JSON.stringify(item.conditions, null, 2)
-              : null,
-            advice: optionalText(item.advice),
-            ...(typeof item.total === 'number' &&
-            typeof item.injected === 'number'
-              ? { injected: item.injected, total: item.total }
-              : {}),
-          };
-        });
+    const memory: Pick<CallDetail, 'memoryQueries'> = {};
+    if (summary.memory) {
       const queries = object(record.metadata ?? {}).memoryQueries;
       if (Array.isArray(queries))
         memory.memoryQueries = queries.map((raw) => {
           const query = object(raw);
           return {
             name: string(query.name),
+            bytes: typeof query.bytes === 'number' ? query.bytes : 0,
             status: string(query.status),
             input: JSON.stringify(this.clean(query.input ?? {}, secrets)),
           };
@@ -1569,15 +1670,21 @@ export class ObservationQueries {
     id: string,
     rawMetrics: JsonValue,
     secrets: string[],
+    definitions = new Map<string, Promise<JsonObject>>(),
   ): Promise<MetricObservation[]> {
     return Promise.all(
       Object.entries(object(rawMetrics)).map(
         async ([name, raw]): Promise<MetricObservation> => {
           const metric = object(raw),
             definitionRef = string(metric.definitionRef);
-          const definition = object(
-            await this.artifactsFor(id).readJson(definitionRef),
-          );
+          let pending = definitions.get(definitionRef);
+          if (!pending) {
+            pending = this.artifactsFor(id)
+              .readJson(definitionRef)
+              .then(object);
+            definitions.set(definitionRef, pending);
+          }
+          const definition = await pending;
           const value = metric.value === null ? {} : object(metric.value);
           const values: Record<string, number | null> = {};
           for (const [key, number] of Object.entries(value))
@@ -1608,6 +1715,96 @@ export class ObservationQueries {
       });
     return record;
   }
+  private async readItems(
+    id: string,
+    measurement: JsonObject,
+  ): Promise<JsonValue[]> {
+    if (!measurement.itemsRef) return [];
+    const list = await this.artifactsFor(id).readJson(
+      string(measurement.itemsRef),
+    );
+    validate(measurementItemsSchema, list, 'Measurement items');
+    const items = object(list).items;
+    if (!Array.isArray(items)) throw new Error('Measurement items missing');
+    return items;
+  }
+
+  private async metricRow(
+    id: string,
+    measurement: JsonObject,
+    item: JsonObject | null,
+    secrets: string[],
+    definitions: Map<string, Promise<JsonObject>>,
+  ): Promise<MetricRecord> {
+    const source = item ?? measurement;
+    const subject = item ? object(item.subject) : null;
+    return {
+      ref: string(measurement.ref),
+      candidateRef: string(measurement.candidateRef),
+      callId: string(measurement.callId),
+      ...(typeof measurement.attemptId === 'string'
+        ? { attemptId: measurement.attemptId }
+        : {}),
+      status: string(source.status),
+      coverage: string(source.coverage),
+      comparisonKey: optionalText(source.comparisonKey),
+      startedAt: optionalText(measurement.startedAt),
+      finishedAt: optionalText(measurement.finishedAt),
+      metrics: await this.metrics(id, source.metrics!, secrets, definitions),
+      item:
+        item && subject
+          ? {
+              id: string(item.id),
+              subjectKind: string(subject.kind),
+              subjectId: string(subject.id),
+              metricsPromoted:
+                object(measurement.profile ?? {}).schemaId ===
+                  'measurement.aisbench/v1' &&
+                Object.entries(object(item.metrics)).length > 0 &&
+                Object.entries(object(item.metrics)).every(([name, raw]) => {
+                  const metric = object(raw);
+                  const parent = object(
+                    object(measurement.metrics)[name] ?? {},
+                  );
+                  const a = object(metric.source ?? {});
+                  const b = object(parent.source ?? {});
+                  return (
+                    typeof a.artifactRef === 'string' &&
+                    typeof a.pointer === 'string' &&
+                    a.artifactRef === b.artifactRef &&
+                    a.pointer === b.pointer
+                  );
+                }),
+              parametersRef:
+                subject.parameters === null
+                  ? null
+                  : string(object(subject.parameters).artifactRef),
+            }
+          : null,
+    };
+  }
+
+  /** One immutable item file per measurement. Bound concurrent projections without rereading pages. */
+  async itemMetrics(id: string, ref: string): Promise<MetricRecord[]> {
+    const measurement = await this.ownedMeasurement(id, ref);
+    const items = await this.readItems(id, measurement);
+    if (!items.length) return [];
+    const secrets = await this.secrets(id);
+    const definitions = new Map<string, Promise<JsonObject>>();
+    const rows: MetricRecord[] = [];
+    for (let offset = 0; offset < items.length; offset += 100) {
+      const batch = items.slice(offset, offset + 100);
+      rows.push(
+        ...(await Promise.all(
+          batch.map((item) =>
+            this.metricRow(id, measurement, object(item), secrets, definitions),
+          ),
+        )),
+      );
+    }
+    return rows;
+  }
+
   async metricRecords(
     id: string,
     offset = 0,
@@ -1650,12 +1847,7 @@ export class ObservationQueries {
         selected.total += entry.itemCount;
         continue;
       }
-      const list = await this.artifactsFor(id).readJson(
-        string(measurement.itemsRef),
-      );
-      validate(measurementItemsSchema, list, 'Measurement items');
-      const items = object(list).items;
-      if (!Array.isArray(items)) throw new Error('Measurement items missing');
+      const items = await this.readItems(id, measurement);
       const startAt = Math.max(0, offset - selected.total);
       const stopAt = Math.min(items.length, end - selected.total);
       for (let i = startAt; i < stopAt; i++)
@@ -1664,58 +1856,10 @@ export class ObservationQueries {
     }
     selected.nextOffset = end < selected.total ? end : null;
     const secrets = await this.secrets(id);
+    const definitions = new Map<string, Promise<JsonObject>>();
     const items = await Promise.all(
-      selected.items.map(
-        async ({ measurement, item }): Promise<MetricRecord> => {
-          const source = item ?? measurement;
-          const subject = item ? object(item.subject) : null;
-          return {
-            ref: string(measurement.ref),
-            candidateRef: string(measurement.candidateRef),
-            callId: string(measurement.callId),
-            ...(typeof measurement.attemptId === 'string'
-              ? { attemptId: measurement.attemptId }
-              : {}),
-            status: string(source.status),
-            coverage: string(source.coverage),
-            comparisonKey: optionalText(source.comparisonKey),
-            startedAt: optionalText(measurement.startedAt),
-            finishedAt: optionalText(measurement.finishedAt),
-            metrics: await this.metrics(id, source.metrics!, secrets),
-            item:
-              item && subject
-                ? {
-                    id: string(item.id),
-                    subjectKind: string(subject.kind),
-                    subjectId: string(subject.id),
-                    metricsPromoted:
-                      object(measurement.profile ?? {}).schemaId ===
-                        'measurement.aisbench/v1' &&
-                      Object.entries(object(item.metrics)).length > 0 &&
-                      Object.entries(object(item.metrics)).every(
-                        ([name, raw]) => {
-                          const metric = object(raw);
-                          const parent = object(
-                            object(measurement.metrics)[name] ?? {},
-                          );
-                          const a = object(metric.source ?? {});
-                          const b = object(parent.source ?? {});
-                          return (
-                            typeof a.artifactRef === 'string' &&
-                            typeof a.pointer === 'string' &&
-                            a.artifactRef === b.artifactRef &&
-                            a.pointer === b.pointer
-                          );
-                        },
-                      ),
-                    parametersRef:
-                      subject.parameters === null
-                        ? null
-                        : string(object(subject.parameters).artifactRef),
-                  }
-                : null,
-          };
-        },
+      selected.items.map(({ measurement, item }) =>
+        this.metricRow(id, measurement, item, secrets, definitions),
       ),
     );
     return { ...selected, items };

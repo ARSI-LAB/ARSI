@@ -6,9 +6,12 @@
 
 可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 [Solver 能力表](solver-matrix_zh.md)。
 
-使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，每个实验只解析一次版本。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
+省略 `environment` 时，Evaluator 在检查、锁定和执行时都使用评测 Profile 的默认环境。例如 GPQA 和 TerminalBench 默认使用 Docker。使用只能在本机运行的安装时，请选择支持本机执行的题库并明确填写 `environment: local`。
 
-- 已安装的程序使用 `runtime: { source: local }`。发行版可默认使用最新版或指定版本。普通运行自动从当前用户的原生目录捕获可支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
+使用托管发行版时，可省略 `evaluation.solver.config.runtime` 或设置 `runtime.version: latest`。Evaluator 在 ARSI 首次锁定实验时解析版本，后续各轮和续跑均沿用该版本。需要指定发行版时，直接填写 `runtime.version`。若版本查询失败，可用原实验 ID 加 `--resume` 重试。
+
+- 已适配的本地安装使用 `runtime.source: local`，自备可执行文件或工程使用 `runtime.path`。程序依赖配套文件时，请提供完整工程。
+- ARSI 自动从当前用户的原生目录捕获支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
 - 用 `optimization.discovery: false` 关闭简写 Recipe 的本机发现。显式基线、Artifact 或 Evaluator 的 `resources` 优先。指定源码工程时，只使用指定的工程和资源，源码编辑还要求授权并指定 `source.include`。恢复实验沿用锁定的自动捕获快照。
 - 需要指定其他安装时，为 Doctor 和 Run 传相同的 `--home`、`--scope` 和 `--executable`。DSH 默认选择 headless 配置，其他配置可直接指定其目录。Custom 没有约定目录，可指定资源路径或显式提供安装目录。
 
@@ -17,6 +20,8 @@
 [自研程序示例](../../../examples/harness/custom-greedy/source/recipe.yaml) 使用 `name: custom` 和 `runtime.path`，不需要编写 Evaluator 插件。目录使用 `runtime.entry` 指定入口，必要时用 `runtime.build` 构建。默认从标准输入接收提示并向标准输出写答案。`invocation.args: ["--task", "{task}"]` 将题目作为一个参数传入。程序可读取 `ARSI_SKILLS_DIR` 目录内的技能。
 
 简写配置统一使用 `algorithm: greedy`。对应的 `policy.greedy` 在相同任务上比较新候选和当前最优候选，默认按 `successRate` 选优，平分保留原候选。用 `optimization.editable` 指定优化对象。
+
+Greedy 简写与完整 Recipe 使用相同的顶层 `memory` 设置。支持工具的 Worker 默认启用 [Memory](memory_zh.md)，纯文本 Pi 默认关闭。设置 `memory: false` 可关闭记录、查询和结束时的 Dreaming。
 
 | 可编辑范围        | 允许的改动                                                                                                                    |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -138,9 +143,9 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 用 `id` 选择已注册的 Policy，或用 `file` 指定相对于 Recipe 的 YAML 或 TS 文件。按需填写 `config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
 | `policyExecution` | TS 必填 | 允许可信的 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 在 Runtime 进程中执行。 | 仅对可信源码和在线修订设置 `{ trust: cooperative }`。 |
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
-| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。未配置 `evaluationProtocol` 时可加 `baselineMeasurementRef`，要求初始候选的测量完整、成功，且两次测量的 `comparisonKey` 相同、非空。使用标准指针或省略 `delivery` 时，若 TypeScript Policy 返回的三个顶层引用均非空，也会自动校验基线。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
-| `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
+| `memory` | 否 | 控制 Session 记录、查询和 Dreaming。 | 省略时沿用 Policy 设置。用 `false` 关闭，`true` 开启，或用 `{ configFile: ./memory.yaml }` 整体替换设置。见 [Memory](memory_zh.md)。 |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
 | `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
 | `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
@@ -184,6 +189,8 @@ RSI 不会自动加载 `.env` 文件，需要在启动 CLI 的进程中导出变
 
 ### Evaluator
 
+从源码安装 ARSI 时，请先检查 `pnpm store path`。如果路径位于 `node_modules` 内，请将 `PNPM_CONFIG_STORE_DIR` 设为 `node_modules` 之外的目录，再运行 `pnpm install --frozen-lockfile`。否则，Evaluator SDK 生成的类型声明可能会引用临时源码，导致 ARSI 构建失败。
+
 Evaluator 插件使用已安装的 Evaluator SDK 的配置类型和解析器。RSI 绑定候选实例、选定任务和本次调用的输出目录，将 SDK 解析后的配置写入文件，再扣除评测预算。凭据使用环境变量引用。SDK 在评测启动时应用默认值并校验 benchmark 专属参数，此时出错会消耗一次 `evaluationRuns` 预算。
 
 当 `application.harness` 使用 `evaluator.agentbench` 时，ARSI 会在保存恢复设置或导出回放配置前检查 Evaluator 配置。API Key 请写成 `${MODEL_API_KEY}`，也可以按 Solver 的支持情况使用原生登录。Watchdog 恢复时不能覆盖这些凭证变量。Policy、优化用的 Agent 和其他插件按各自的规则校验配置。
@@ -217,9 +224,21 @@ AgentBench Binding 保持评测条件固定，按需把完整的候选资源目�
 
 如果优化器需要任务的公开提示词，可在 Evaluator 配置中设置 `evaluation.includeTaskAnswer: true`，使 SDK 保存任务数据。RSI 将其中的公开提示词作为 `task-input` 执行证据提供给后续插件，参考答案仍保留在私有原生记录中。
 
+若要在提案前对照题目、执行轨迹和评分反馈逐题分析，可为 [Harness Verifier](verifier_zh.md) 配置独立 Agent。
+
 InferenceBench 通过 `evaluation.workload` 接收推理负载，通过 `evaluation.concurrency` 接收并发点，通过 `evaluation.target.load` 接收压测机设置。ARSI 从当前 Application 实例取得模型、端点和凭据引用，填入 `evaluation.target.service`。AISBench 通过 SSH 连接压测机。其他服务选项写在 `evaluation.target.service` 中，凭据引用在 `application.config.credentials.apiKeyEnv` 中配置。[网格搜索 Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) 展示了并发数为 4 的 AgentX 回放配置。
 
 OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。内置算子搜索会为该评测器设置 `task.requireReplay: true`。Doctor 和评测器初始化都会在首次评测前检查 `task.json` 中的回放声明并读取适配器。独立的常规评测可以省略该设置和回放适配器。选定 case 后，RSI 会在获取候选实例前生成并校验本次评测的完整 SDK 配置。kernel replay 使用 operator 模式。Recipe 必须省略整个 `services` 字段，填写空对象也会报错。`repeat`、`python`、`profiling` 等算子参数直接写在 `benchmark.config` 下。OperatorBench 在 SDK 任务清单、`evaluate` 响应和已完成评测的测量条件中显式记录算子格式（`triton-ascend` 或 `ascendc`）。RSI 用候选源码和参考实现生成清单，绑定选定的 case 和 seed，并在调用目录内保存索引和结果。执行 `profile` 时会开启采集并禁用缓存。参见[算子 Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml)。
+
+在 `task.json` 中，`contract.output` 可以是单个张量契约，也可以是非空张量契约数组。使用数组时，参考实现和候选都要按声明顺序返回 Python 元组。每个输出均声明 `shape`、`dtype`（`float16`、`bfloat16`、`float32` 或 `int8`）、`contiguous` 和 `independent`。SDK 逐个校验张量，整数值须完全相同。
+
+严格张量检查默认要求数值有限。若某个用例专门测试 NaN 或无穷值，请在该用例的 `contract` 中将 `nonFinite` 设为 `"match-reference"`。输入保护和输出比较会要求 NaN 的位置相同，无穷值的位置和正负号也相同。有限值沿用配置的容差，整数必须精确匹配。`replay.py` 中也要采用相同规则。
+
+在 `policy.config.caseIds` 中按顺序列出 `task.json` 中的用例 ID，不能重复。每个用例使用自己的 `seed` 独立运行。用例可用完整的 `contract` 覆盖任务默认契约，并用 `group` 标注性能分析和耗时反馈的分组。请确保 `problem.py` 能根据每个种子生成对应输入，`replay.py` 支持相应的用例和种子。多用例评测时，提议器可从 `context/task/case-metrics.json` 读取逐例耗时。每轮完成性能评测后，搜索历史会在 `experience.evidence.caseGroups` 中分组保存当前最佳版本与候选的耗时和精度判定，包含未采纳的候选。RSI 在复用历史前会根据原始测量核对这些数据。
+
+所有选中的用例都必须通过精度检查。多用例的 `latencyMeanMs` 取各计分用例 SDK 平均耗时的几何平均值。设置 `validationOnly: true` 可让该用例退出搜索排名，至少保留一个计分用例。若要报告 `speedupVsBenchmark`，请为所有计分用例设置正数 `benchmarkUs`，单位为微秒。该指标先将每个用例的固定参考耗时除以相同单位的实测耗时，再取几何平均。`speedupVsReference` 使用 SDK 的参考实现。交付检查的完整调用耗时取所有选中用例平均耗时的几何平均值，包含验证用例。
+
+使用 NGO 启动器时，若编译器将错误定位到生成的核函数源码，候选检查会失败，修复步骤会收到编译诊断。工具链或设备故障仍会中止评测。一次搜索应使用同一个评测器构建版本。若更换了构建版本，请从冻结基线启动新实验，确保所有测量使用同一版本。
 
 ### 选择并配置 Agent 后端
 
@@ -277,12 +296,12 @@ settings:
 
 ### 原生 CLI 后端
 
-- **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
+- **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。API 地址和密钥由 CLI 配置管理。
 - **RSI** 准备工作区、提示词和会话，运行 CLI，校验结果，并清理临时文件和进程。
 
 | 后端                           | 安装与配置说明                                                                   | 登录或验证                                                                        | Recipe 的 `plugin` |
 | ------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------ |
-| Codex                          | [官方文档](https://developers.openai.com/codex/cli/)                             | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型              | `agent.codex`      |
+| Codex                          | [官方文档](https://developers.openai.com/codex/cli/)                             | [配置 ARSI 的 Codex 会话目录](#codex-会话目录) 并在该目录验证模型可用             | `agent.codex`      |
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup)                                | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型       | `agent.claudecode` |
 | DSH                            | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh`        |
 | OpenCode V2                    | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli`        | 运行 `opencode` 配置并验证模型                                                    | `agent.opencode`   |
@@ -313,7 +332,7 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
-整理和推荐经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
+Dreaming 整理经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
 
 启用 Memory 工具后，即使任务只读，Claude Code 和 OpenCode 也需要使用准备好的工作区。请移除 `--worktree`、`--dir` 等切换工作区的参数。接入 Memory 的业务任务还应省略 `--resume`、`--session` 等续接会话的参数，即使旧会话属于同一项目。
 
@@ -327,9 +346,51 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。                                                                                                                                                                                                                                                                                                                          |
 | TRAE CLI    | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。                                                                                                                                                                                      |
 
+#### Codex 会话目录
+
+新实验中的 `agent.codex` 默认把原生会话保存在 `~/.arsi/codex`。ARSI 只为自己启动的 Codex 子进程设置 `CODEX_HOME` 和 `CODEX_SQLITE_HOME`，包括 Doctor 检查。这样，Memory、Watchdog 等会话不会出现在你平时使用的 Codex 桌面端。已有的桌面会话保留原样。评测端 Solver 单独配置。
+
+**首次运行前**，请用启动 ARSI 的系统用户，在该目录配置模型服务或登录。ARSI 不会从个人 Codex 目录复制凭据、配置或技能。如果使用自定义目录，请替换下面命令里的默认路径。
+
+macOS 或 Linux 用户可以执行以下命令。
+
+```sh
+(
+  export CODEX_HOME="$HOME/.arsi/codex"
+  export CODEX_SQLITE_HOME="$CODEX_HOME"
+  umask 077
+  mkdir -p "$CODEX_HOME"
+  codex login
+  codex login status
+)
+```
+
+PowerShell 用户可以执行以下命令。
+
+```powershell
+$previousHome = $env:CODEX_HOME
+$previousDb = $env:CODEX_SQLITE_HOME
+try {
+  $env:CODEX_HOME = Join-Path $HOME '.arsi/codex'
+  $env:CODEX_SQLITE_HOME = $env:CODEX_HOME
+  New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
+  codex login
+  codex login status
+} finally {
+  $env:CODEX_HOME = $previousHome
+  $env:CODEX_SQLITE_HOME = $previousDb
+}
+```
+
+如需更换目录，请在启动 ARSI 的环境中把 `ARSI_CODEX_HOME` 设为绝对路径。要沿用日常 Codex 配置并共享会话列表，请在新实验开始前设置 `ARSI_CODEX_HOME=inherit`。
+
+ARSI 锁定实验时会记录选定的目录或 `inherit`。请保留该目录，供重试和补交使用。升级前已锁定的实验恢复时沿用 `inherit`。使用该模式时，请保留原系统用户的 Codex 环境。
+
 ### Agent 权限
 
-业务任务、Memory 整理和推荐、文件交付及 Watchdog 的 `basic` 和 `repair` 模式都沿用原生客户端配置的沙盒、网络权限和审批策略。在 `dangerous` 模式下，ARSI 向 Codex 和 TRAE 请求完整宿主访问权限（`danger-full-access`），无需交互审批。ARSI 以非交互方式运行，不能代替用户批准客户端发出的权限申请。操作被拒绝时，任务可能失败。运行前请确认所选 Agent 在自身权限范围内能读取提供的文件并完成所需操作。
+对需要交付文件的 Codex 调用，ARSI 在准备好的项目中请求非交互式 `workspace-write` 会话，并在提交任务前检查实际生效的沙盒和审批策略。显式只读配置会阻止交付。原生权限配置文件必须允许写入工作区。在 Windows 上，如果未配置 Windows 沙盒或权限配置文件，ARSI 会为该会话请求非提权沙盒，不修改用户的 Codex 设置。
+
+其他调用沿用原生配置，除非 Watchdog 选择了专门的访问模式。在 `dangerous` 模式下，ARSI 向 Codex 和 TRAE 请求完整宿主访问权限（`danger-full-access`），无需交互审批。ARSI 无法回答交互式权限请求。
 
 Codex 和 TRAE CLI 通过各自的 app-server 接收任务工具。Claude Code、DSH 和 OpenCode 通过需要认证的本机 MCP 服务接收工具。ARSI 注册工具时不追加放行规则，每次调用仍按任务声明的 Schema 校验。
 
@@ -369,7 +430,7 @@ arsi run path/to/recipe.yaml
 其他情况为 `null`。预算耗尽原因记录在实验顶层，并通过 `partialOutput` 保留最后
 已提交的当前最优结果。
 
-Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。每轮结束后 Memory 和已显式启用的 Reflection 复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
+Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。默认情况下，Memory 记录每次调用，在正常结束时执行一次 Dreaming，显式启用的 Reflection 每三轮执行一次。两者复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
 
 这是可复用的单文件配置搜索编排；目标、研究方法和专家角色由 Recipe 及其资源提供。
 Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
@@ -429,6 +490,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Optuna Proposer                                 | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
 | Memory 或 Reflection                            | `budget.timeoutSeconds`                            | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。                                                  | 无额外的时长上限。                                                                |
 | Memory                                          | `evidence.maxMaterialBytes`                        | 保存或推送单份新依据时的字节数上限。                                                                    | `262144` 字节。                                                                   |
+| Memory | `evidence.candidateSnapshots` | 在训练视图中保存候选源码供[按需查看](memory_zh.md#按需共享候选源码)。可选 `changed` 或 `full`。 | 默认省略，关闭采集。 |
 | Reflection                                      | `budget.evidenceBytes`                             | 单次证据投影的字节上限。                                                                                | 无额外的模块级字节上限。                                                          |
 | Target                                          | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |
 | Target                                          | `constraints.maxChangedFiles`                      | 一次候选提交最多允许修改的文件数。                                                                      | Target 不限制变更文件数。                                                         |
@@ -437,4 +499,4 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
 | Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
-搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。
+搜索行为沿用 Codex 原生配置。含专家角色的调用会保留父线程，供原生委派使用。需要恢复或可能触发补交的调用也会保留线程。其余调用使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。

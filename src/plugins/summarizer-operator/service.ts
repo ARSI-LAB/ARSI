@@ -38,6 +38,8 @@ import {
   readAnalysis,
   readAssessment,
   readAttemptFacts,
+  readCaseMetrics,
+  readOperatorMeasurement,
   readStaticHistory,
   readOperatorCandidate,
   readOperatorSource,
@@ -204,8 +206,21 @@ export const createOperatorSummarizer: OperationDefinition<
           view: 'training-summary',
         })
       : null;
+    const cases = await readCaseMetrics(measurement, context);
+    const caseMetrics = cases
+      ? {
+          incumbent: await readCaseMetrics(
+            await readOperatorMeasurement(baselineMeasurementRef, context),
+            context,
+          ),
+          candidate: cases,
+        }
+      : null;
     const goal =
-      'Summarize the completed operator optimization attempt using confirmed facts. Treat proposed causes as hypotheses.';
+      'Summarize the completed operator optimization attempt using confirmed facts. Treat proposed causes as hypotheses.' +
+      (caseMetrics
+        ? ' Compare caseMetrics by case ID. Name the affected groups in each insight and flag measured regressions separately.'
+        : '');
     const explanation = await summaryExplanation(
       config.agentRef,
       {
@@ -241,6 +256,7 @@ export const createOperatorSummarizer: OperationDefinition<
           phase: input.phase,
           actions: input.actions,
           actionSummary,
+          ...(caseMetrics && { caseMetrics }),
           evidence,
           candidateRefs: input.candidateRefs,
           measurementRefs: input.measurementRefs,
@@ -399,10 +415,11 @@ export const createOperatorSummarizer: OperationDefinition<
           input.candidateDiagnosticMeasurementRef,
         ...(feedback === null ? {} : { candidateProfileFeedback: feedback }),
       };
-      summary.experience = operatorExperience(
+      summary.experience = await operatorExperience(
         summary,
         baseline,
         analysis.diagnosticMeasurementRef,
+        context,
       );
       return storeSummary(summary, prior.history, context);
     },

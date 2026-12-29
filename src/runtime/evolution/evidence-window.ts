@@ -35,13 +35,14 @@ export const finished = (record: JsonObject): number =>
 async function ownedFacts(
   options: EvidenceOptions,
   kind: string,
+  project: (entry: JsonObject) => JsonObject = (entry) => entry,
 ): Promise<JsonObject[]> {
   const { facts, experimentId } = options.context;
   const entries = facts.scan ? facts.scan(kind) : await facts.list(kind);
   const owned: JsonObject[] = [];
   for await (const entry of entries) {
     options.context.signal?.throwIfAborted();
-    if (entry.experimentId === experimentId) owned.push(entry);
+    if (entry.experimentId === experimentId) owned.push(project(entry));
   }
   return owned;
 }
@@ -98,7 +99,20 @@ export async function selectEvidenceWindow(
   const cutoff = Date.parse(options.capturedAt);
   if (!Number.isFinite(cutoff))
     throw new Error('Invalid evidence boundary time');
-  const snapshots = await ownedFacts(options, 'evidence-views');
+  // Older snapshots contribute only their window and call IDs. Keep the original
+  // object for this boundary so recovery still verifies its complete digest.
+  const snapshots = await ownedFacts(options, 'evidence-views', (entry) => {
+    if (entry.boundaryId === options.identity) return entry;
+    return {
+      view: entry.view,
+      policyScopeId: entry.policyScopeId,
+      moduleKind: entry.moduleKind,
+      configDigest: entry.configDigest,
+      boundaryId: entry.boundaryId,
+      capturedAt: entry.capturedAt,
+      callIds: entry.callIds,
+    };
+  });
   const prepared = snapshots.filter(
     (record) =>
       record.view === 'evolution-observations/v1' &&

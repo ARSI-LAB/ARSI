@@ -59,7 +59,7 @@ Steps pass identifiers such as `candidateRef`, `artifactRef`, and `measurementRe
 
 ## RuntimeContext
 
-A **RuntimeContext** is a plugin's entry point to Runtime services, passed to each Application action handler or operation's `execute`. It provides information about the current experiment and call, cancellation signals, and services for reading data, managing workspaces, and calling other plugins.
+A **RuntimeContext** is a plugin's entry point to Runtime services, passed to each plugin's `execute`. It provides information about the current experiment and call, cancellation signals, and services for reading data, managing workspaces, and calling other plugins.
 
 For example, `candidateRef` identifies a candidate record, which a plugin reads through `context.readCandidate(candidateRef)`. See [Use RuntimeContext](../guides/writing-plugins.md#use-runtimecontext) and the [Runtime service interfaces](../../../src/contracts/runtime/services.ts) for the full API.
 
@@ -80,7 +80,7 @@ Plugins can use [Runtime evidence services](../../../src/runtime/services/facts/
 
 ## Plugin self-evolution
 
-Memory consolidates findings in a named project library and provides recommendations and lookup tools to eligible Agents. Reflection revises selected plugin resources. Policies and Recipes can select external files for triggers, evidence and targets.
+Memory derives Session indexes from experiment facts and publishes supported findings to a versioned Global library. Eligible Agents query both on demand. Reflection revises selected plugin resources. Policies and Recipes can select files for triggers, evidence and targets.
 
 Follow the [Memory guide](../guides/memory.md) and [Reflection guide](../guides/reflection.md) for configuration and how updates affect later execution. See [built-in components](../guides/built-in-components.md) for available implementations.
 

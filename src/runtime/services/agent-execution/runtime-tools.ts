@@ -14,6 +14,7 @@
 
 import type {
   AgentInput,
+  AgentObservation,
   JsonObject,
   JsonValue,
   RuntimeContext,
@@ -33,8 +34,8 @@ export function assertAgentAdmission(
     throw new Error(
       'Agent admission cannot change the business tools or capture directories',
     );
-  if (request.memory || admitted.memory)
-    throw new Error('Agent Memory is supplied by Runtime.');
+  if ('memory' in request || 'memory' in admitted)
+    throw new Error('Inline Memory is not accepted.');
 }
 
 // Usage payloads stay in the Agent trace. The round and call ID locate the
@@ -63,6 +64,13 @@ export interface RuntimeTools {
   readonly replayKey?: string;
   /** Optional per-invocation diagnostics, independent of call and tool budgets. */
   readonly deliveryMetrics?: DeliveryMetrics;
+  /** Bind direct Agent tools only once their exact attempt has been admitted. */
+  bindAttempt?(receipt: JsonObject): void;
+  /** Describe only scoped tools available in this fresh backend session. */
+  initialGuidance?(available: (name: string) => boolean): string | undefined;
+  beforeLaunch?(): void;
+  usage?(observation: AgentObservation, round: number): void;
+  settleUsage?(context: RuntimeContext): Promise<void>;
   /** State needed when a delivery resumes before a call receipt has been published. */
   checkpoint?(confirmed?: JsonObject): JsonObject | undefined;
   restoreReceipt?(metadata: JsonObject): void;

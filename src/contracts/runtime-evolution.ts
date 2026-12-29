@@ -20,7 +20,7 @@ export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
 const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'loop' | (typeof stepTriggers)[number];
+  on: 'policy-completed' | 'loop' | (typeof stepTriggers)[number];
   every: number;
   step?: string;
 };
@@ -57,12 +57,14 @@ type RuntimeEvolutionFile = {
   implementation?: { contract?: string; ref?: string; config?: JsonObject };
   budget?: RuntimeEvolutionBudget;
 };
-export type MemoryRecommendation = {
-  agentRef?: string;
-  limit?: number;
-  timeoutSeconds?: number;
-  maxToolCalls?: number;
+export type MemoryWriters = {
+  bindings?: string[];
+  reflection?: boolean;
+  watchdog?: boolean;
 };
+export const candidateSnapshotModes = ['changed', 'full'] as const;
+export type CandidateSnapshotMode = (typeof candidateSnapshotModes)[number];
+
 export type MemoryConfiguration = Omit<
   RuntimeEvolutionFile,
   'trigger' | 'budget'
@@ -70,10 +72,20 @@ export type MemoryConfiguration = Omit<
   library?: string;
   shared?: string;
   sharedBranch?: string;
-  recommendation?: boolean | MemoryRecommendation;
-  trigger?: { on?: 'loop' | 'after-step'; every?: number; step?: string };
-  budget?: { timeoutSeconds?: number };
-  evidence?: EvidenceDeclaration & { maxMaterialBytes?: number };
+  session?: { writers?: MemoryWriters };
+  history?: string[];
+  categories?: string[];
+  dreaming?: boolean;
+  trigger?: {
+    on?: 'policy-completed' | 'loop' | 'after-step';
+    every?: number;
+    step?: string;
+  };
+  budget?: { timeoutSeconds?: number; evidenceBytes?: number; tokens?: number };
+  evidence?: EvidenceDeclaration & {
+    maxMaterialBytes?: number;
+    candidateSnapshots?: CandidateSnapshotMode;
+  };
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
@@ -149,11 +161,20 @@ const positive = {
   minimum: 1,
   maximum: Number.MAX_SAFE_INTEGER,
 };
+export const memoryWritersSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    bindings: runtimeEvolutionNames,
+    reflection: { type: 'boolean' },
+    watchdog: { type: 'boolean' },
+  },
+};
 export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop', ...stepTriggers],
+      enum: ['loop', 'policy-completed', ...stepTriggers],
     },
     every: positive,
     step: name,
@@ -219,30 +240,21 @@ export function runtimeEvolutionFileSchema(
               ...runtimeEvolutionTriggerSchema,
               properties: {
                 ...runtimeEvolutionTriggerSchema.properties,
-                on: { enum: ['loop', 'after-step'] },
+                on: { enum: ['policy-completed', 'loop', 'after-step'] },
               },
             },
             budget: {
               ...common.budget,
-              properties: {
-                timeoutSeconds: common.budget.properties.timeoutSeconds,
-              },
+              properties: { ...common.budget.properties, tokens: positive },
             },
-            recommendation: {
-              oneOf: [
-                { type: 'boolean' },
-                {
-                  type: 'object',
-                  additionalProperties: false,
-                  properties: {
-                    agentRef: name,
-                    limit: positive,
-                    maxToolCalls: positive,
-                    timeoutSeconds: common.budget.properties.timeoutSeconds,
-                  },
-                },
-              ],
+            session: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { writers: memoryWritersSchema },
             },
+            dreaming: { type: 'boolean' },
+            history: runtimeEvolutionNames,
+            categories: runtimeEvolutionNames,
           }
         : { goal: name }),
       evidence: {
@@ -252,7 +264,10 @@ export function runtimeEvolutionFileSchema(
           view: { enum: [...runtimeEvolutionEvidenceViews] },
           ...(kind === 'reflection'
             ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
-            : { maxMaterialBytes: positive }),
+            : {
+                maxMaterialBytes: positive,
+                candidateSnapshots: { enum: [...candidateSnapshotModes] },
+              }),
           includeBindings: runtimeEvolutionNames,
           excludeBindings: runtimeEvolutionNames,
           includeSteps: runtimeEvolutionNames,

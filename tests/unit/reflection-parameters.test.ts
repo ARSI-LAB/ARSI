@@ -143,8 +143,8 @@ async function runEdit(
     join(root, 'reflection.yaml'),
     JSON.stringify({
       trigger: strategy
-        ? { on: 'before-step', step: 'next' }
-        : { on: 'after-step', step: 'first' },
+        ? { on: 'before-step', step: 'next', every: 1 }
+        : { on: 'after-step', step: 'first', every: 1 },
       targets: strategy
         ? strategy.parameters
           ? { parameters: { proposer: strategy.parameters } }

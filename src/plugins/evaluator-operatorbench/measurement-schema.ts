@@ -53,3 +53,10 @@ export const sdkDetailsSchema = recordSchema(
   },
   Object.keys(requiredDetails),
 );
+
+export const sdkCaseSummarySchema = recordSchema({
+  operation: requiredDetails.operation,
+  cases: { type: 'array', minItems: 1, items: { type: 'object' } },
+  metrics: { type: 'object' },
+  profile: requiredDetails.profile,
+});

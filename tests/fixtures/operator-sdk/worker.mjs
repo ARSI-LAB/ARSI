@@ -28,7 +28,10 @@ for (const [path, expected] of Object.entries(request.hashes)) {
 }
 const source = await readFile(request.candidate, 'utf8');
 const output = process.argv[process.argv.indexOf('--output') + 1];
-if (source.includes('fixture:wait')) {
+if (
+  source.includes('fixture:wait') ||
+  (source.includes('fixture:stall-second') && request.seeds[0] === 9)
+) {
   await mkdir(dirname(output), { recursive: true });
   await writeFile(
     new URL('./worker.started', import.meta.url),
@@ -37,11 +40,15 @@ if (source.includes('fixture:wait')) {
   await new Promise((resolve) => setTimeout(resolve, 30000));
 }
 const latency = Number(
-  /^FIXTURE_LATENCY_MS = (\d+)$/mu.exec(source)?.[1] ??
-    /fixture:latency=(\d+)/u.exec(source)?.[1] ??
-    10,
+  source.includes('fixture:by-seed')
+    ? request.seeds[0]
+    : (/^FIXTURE_LATENCY_MS = (\d+)$/mu.exec(source)?.[1] ??
+        /fixture:latency=(\d+)/u.exec(source)?.[1] ??
+        10),
 );
-const incorrect = source.includes('fixture:incorrect');
+const incorrect =
+  source.includes('fixture:incorrect') ||
+  (source.includes('fixture:bad-guard') && request.seeds[0] === 25);
 const unavailable = source.includes('fixture:infrastructure');
 const ids = [
   'entry',

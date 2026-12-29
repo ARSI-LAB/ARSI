@@ -17,7 +17,7 @@ import { parseMetricRecords } from '../../web/api/observation-client.js';
 import {
   scoreGroups,
   scorePoints,
-} from '../../web/features/experiments/charts/metric-data.js';
+} from '../../src/shared/observation/metric-data.js';
 import test from 'node:test';
 import { managerFixture } from '../helpers/manager-fixture.js';
 import assert from 'node:assert/strict';
@@ -347,10 +347,16 @@ test('agentbench retains finalized verifier timeouts as failed measurement data'
     };
     call.withInstance = async (_candidate, _capability, use) => {
       acquisitions++;
-      await mkdir(join(directory, 'bundle'), { recursive: true });
+      const source = join(directory, 'bundle');
+      await mkdir(join(source, 'lib'), { recursive: true });
+      await writeFile(
+        join(source, 'package.json'),
+        JSON.stringify({ name: '@deepseek-ai/dsh', version: '0.2.2-rc.1' }),
+      );
+      await writeFile(join(source, 'lib/bin.js'), 'export {};');
       return use({
         kind: 'harness',
-        directory: join(directory, 'bundle'),
+        directory: source,
         root: 'source',
         workspaceRef: 'source-lease',
         artifactDigest: 'artifact:a',

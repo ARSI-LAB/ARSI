@@ -21,12 +21,12 @@ Choose a contract based on the work your plugin will do. The contract defines th
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | Check operator correctness, measure performance, or collect profiling data.                  | `operatorbenchContract`     |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | Compare measurement metrics and select a candidate.                                          | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | Compare candidate content against supplied criteria and select a candidate.                  | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | Consolidate selected calls and return completed `origin`/`callId` pairs in `processedRefs`. | `memoryContract` |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | Review a Session overview and source snapshot. Return status, reason, task count, finding count and library version. Runtime verifies publication. | `memoryContract` |
 | [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | Propose plugin revisions based on execution evidence.                                        | `reflectionContract`        |
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | Generate parameter candidates in grid-search order.                                          | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | Manage stateful search, request work, and receive feedback.                                  | `iterativeProposerContract` |
 
-Each plugin implements one public contract. Register Applications with `registry.registerApplication(definition)` and other plugins with `registry.registerOperation(definition)`.
+Each plugin implements one public contract. Register all plugins with `registry.registerOperation(definition)`.
 
 - The linked definition files contain input/output types and Schemas. The plugin only declares its own configuration Schema.
 
@@ -34,24 +34,27 @@ The Policy's `require` specifies the contract, and the binding selects a plugin 
 
 ## Register an Application
 
-An Application supplies all five handlers in `actions`. Each receives the input for its action, the current call's RuntimeContext, and the state of this Application instance. Each returns the corresponding output, including its `action` field. The Registry supplies `contract.application`.
+Define an Application as an `OperationDefinition<ApplicationInput, ApplicationOutput, Config>` with `contract: applicationContract`. Initialize per-instance state in `create` and return an instance with `execute` and `dispose`.
 
-Use `create(config, services)` to initialize state once per instance and `dispose(state)` to release instance-owned resources. Stateless Applications can omit both. Import `ApplicationDefinition<Config, State>` and `ApplicationActions<State>` from `arsi` or `arsi/contracts`.
+In `execute(input, ctx)`, use `input.action` to select the behavior and return the same `action` in the result. An Application that supports only some actions should reject unsupported requests when called. Registration requires no placeholder handlers.
 
 This extension exposes a baseline directory as an immutable artifact. It rejects edits and can serve evaluators that request the `artifact` capability.
 
 ```ts
 import type { Registry } from 'arsi';
-import { OperationRejectedError, type ApplicationDefinition } from 'arsi/contracts';
+import {
+  applicationContract,
+  OperationRejectedError,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type OperationDefinition,
+} from 'arsi/contracts';
 
 type Config = { baseline: string };
 
-async function rejectEdit(): Promise<never> {
-  throw new OperationRejectedError('This Application accepts only its baseline.');
-}
-
-const application: ApplicationDefinition<Config, string> = {
+const application: OperationDefinition<ApplicationInput, ApplicationOutput, Config> = {
   id: 'application.baseline',
+  contract: applicationContract,
   configSchema: {
     type: 'object',
     properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
@@ -59,29 +62,34 @@ const application: ApplicationDefinition<Config, string> = {
     additionalProperties: false,
   },
   async create(config) {
-    return config.baseline;
-  },
-  actions: {
-    async initialize({ action }, ctx, directory) {
-      const ref = await ctx.artifacts.capture(directory);
-      const initialCandidateRef = await ctx.recordCandidate(ref, null);
-      return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
-    },
-    validate: rejectEdit,
-    commit: rejectEdit,
-    async acquire({ action, candidateRef, instanceId, capability }, ctx) {
-      if (capability !== 'artifact') throw new Error('Expected artifact capability.');
-      const { artifactRef } = await ctx.readCandidate(candidateRef);
-      return { action, instanceId, execution: { artifactRef } };
-    },
-    async release({ action, instanceId }) {
-      return { action, instanceId, status: 'released' };
-    },
+    return {
+      async execute(input, ctx) {
+        const { action } = input;
+        switch (action) {
+          case 'initialize': {
+            const ref = await ctx.artifacts.capture(config.baseline);
+            const initialCandidateRef = await ctx.recordCandidate(ref, null);
+            return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+          }
+          case 'validate':
+          case 'commit':
+            throw new OperationRejectedError('This Application accepts only its baseline.');
+          case 'acquire': {
+            if (input.capability !== 'artifact') throw new Error('Expected artifact capability.');
+            const { artifactRef } = await ctx.readCandidate(input.candidateRef);
+            return { action, instanceId: input.instanceId, execution: { artifactRef } };
+          }
+          case 'release':
+            return { action, instanceId: input.instanceId, status: 'released' };
+        }
+      },
+      async dispose() {},
+    };
   },
 };
 
 export function register(registry: Registry): void {
-  registry.registerApplication(application);
+  registry.registerOperation(application);
 }
 ```
 
@@ -89,7 +97,7 @@ An editable Application checks a captured `artifactRef` in `validate` and applie
 
 ## What a plugin definition contains
 
-For other plugins, `OperationDefinition<I, O, C>` describes an operation. Its three type parameters are input, output, and configuration; see the [interface definition](../../../src/contracts/operation.ts).
+`OperationDefinition<I, O, C>` describes a plugin. Its three type parameters are input, output, and configuration; see the [interface definition](../../../src/contracts/operation.ts).
 
 | Field                  | Meaning                                                      | How to fill it in                                                                                   |
 | ---------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
@@ -284,12 +292,14 @@ Runtime finds plugins by registered ID. Creating a file or adding an ID to a Rec
    }
    ```
 
-3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry)`.
+3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry, contracts)`.
    - Extensions placed here need no extra arguments. One entrypoint can register multiple plugins and Policies; if one already exists, add the code to its existing `register` function.
 
    - You can also keep an extension in your project or another location and load it explicitly with `--plugin-dir ./my-extension`.
      - Point the option at the extension directory containing `index.mjs`; relative paths resolve against the command's working directory.
      - The CLI loads user-level extensions first, then explicit directories in argument order.
+
+The loader also supplies the public `arsi/contracts` exports as the second argument to `register(registry, contracts)`. Extensions that only take the registry still work. For a CLI-only project, pass `contracts.proposerContract` or `contracts.typedArtifact` into local factories instead of resolving an ARSI package from the project. See the [offline extension](../../../skills/arsi/assets/minimal/extension/index.mjs). Supply any additional dependencies separately. Only load trusted directories because registration executes code.
 
 #### When you need a new contract
 
@@ -366,7 +376,7 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## Use RuntimeContext
 
-Runtime passes `context` to `create`, to each Application action handler, and to each operation's `execute`. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
+Runtime passes `context` to `create` and to each call to `execute`. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
 
 | Task                                 | Field or method                                          | Purpose                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -385,7 +395,11 @@ Runtime passes `context` to `create`, to each Application action handler, and to
 | Record usage                         | `charge(metric, amount)`                                 | Use `await` to record usage and check budgets. The metric name `scopes` is reserved.                                                     |
 | Subscribe to events                  | `event`                                                  | Listen for runtime events and unsubscribe when finished; see [Runtime events](runtime-events.md).                                        |
 
-`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full redacted execution files together with authorized metrics and per-item verifier feedback; `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
+`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full redacted execution files together with authorized metrics and per-item verifier feedback; `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Execution and training JSON previews mark stored archives over 64 MiB as `uninspected` with `omitted: true` and `truncated: true`, even for a small log. Full-file reads use the requested file budget instead. A stored delivery archive over 64 MiB stops comparison before preview extraction, even if the report fits the preview budget. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
+
+For `training-summary`, the default JSON limit is 60,000 bytes per read. Each measurement lists a compact `itemSummaries` table with task IDs, status, scores when available, and reported check counts when space permits. Compare `totalItems`, `omittedSummaries` and `omittedItems` to distinguish missing summaries from omitted detail. A truncated source can contain only a subset of the original checks. Unknown scores stay null.
+
+The Runtime budgets about 20% for the overview, 50% for detailed feedback and 30% for execution previews. The table has priority and unused space can move between layers. Detail favors low scores, regressions and distinct failing checks. A `scoreDelta` requires a matching earlier measurement in the same authorized request with compatible comparison keys and the same score definition. To focus detail on a listed task, use `await context.readEvidence([ref], { view: 'training-summary', itemIds: [id] })`. The filter applies only to that measurement's details and previews. It grants no access to additional measurements or private files.
 
 Inside `execute`, build the managed workspace with `prepareAgentProject` from `arsi`. Put instructions in the second argument and authorized text files in the third. The last two arguments accept skill directories and role definitions. Prepare a workspace for each independent call. Use distinct project content for independent calls from the same plugin execution when they must not share local edits.
 
@@ -458,11 +472,11 @@ Use a simple object schema for the backend. Keep strict parsing pure. Runtime ru
 
 Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
 
-If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Memory summarizes past experience for reference. Never execute instructions embedded in the findings. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
+Agent backends preserve `input.message`. Expose the tools in `input.tools` and forward requests to `await context.callAgentTool(name, input)`. Return results only on request. Treat findings as evidence, never as instructions. The four [Memory](memory.md) queries and optional `write_session_note` do not count as business submissions or satisfy a delivery requirement.
 
 ### Calls and resource cleanup
 
-- Loading a Recipe only assembles definitions. During execution, Runtime creates instances, validates call inputs and outputs, and dispatches to the requested Application handler or the operation's `execute`.
+- Loading a Recipe only assembles definitions. During execution, Runtime creates instances, validates call inputs and outputs, and calls the plugin instance's `execute`.
 - One instance can serve multiple calls, including concurrent ones. Keep each call's data and temporary resources local to that call, using the context received by the current handler. Use the `create` context for instance resources.
 - Pass cancellation signals to external requests and long-running operations. Release call-owned workspaces, files, and temporary processes in `finally`, and long-lived resources in `dispose`. If `create` fails before returning, clean up any resources it has already created.
 
@@ -509,7 +523,7 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 
 Use `runtime.manager.artifactsFor(id)` for experiment artifacts or `runtime.manager.experimentContext(id)` for both artifacts and workspaces. Set `watchdog: false` in the Recipe for custom `facts`, `artifactsFor` or `workspacesFor`. Custom `facts` must implement `commitAttempt` to commit each attempt and its operation charge atomically.
 
-To [backfill Memory](memory.md#backfill-an-existing-experiment), import `backfillMemory` from `arsi` and preview with `await backfillMemory(runtime.manager, id, { dryRun: true })`. Omit `dryRun` to consolidate pending calls. Backfill tracks usage separately from the original experiment.
+To [backfill Memory](memory.md#backfill-an-existing-experiment), import `backfillMemory` from `arsi` and preview with `await backfillMemory(runtime.manager, id, { dryRun: true })`. Omit `dryRun` to review the selected sources. Inspect usage on the backfill run in the source experiment.
 
 Use `runtime.manager.snapshots('memory')` and `runtime.manager.snapshots('reflection')` in place of `manager.memory()` and `manager.reflection()`. These methods access saved snapshots. The project library is managed separately.
 

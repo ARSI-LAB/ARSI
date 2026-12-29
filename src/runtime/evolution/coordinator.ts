@@ -24,7 +24,8 @@ import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js'
 import type { RuntimeEvolutionActivation } from './activation.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { ManagedEvents } from '../services/events.js';
-import { MemoryHistory } from './memory-history.js';
+import { projectSessions } from './session-history.js';
+import { pinMemory } from './global-reader.js';
 import { memoryConstraints, pullOnStartup, remember } from './memory.js';
 import { string, object } from '../../shared/json.js';
 import { policyBody } from '../policy/continuation.js';
@@ -99,19 +100,21 @@ export class RuntimeEvolutionCoordinator {
         this.memory,
         this.options.diagnose,
       );
+    if (this.memory) await pinMemory(this.options.context, this.memory);
   }
 
-  /** A failed step can leave committed receipts without a boundary. Do not start a new review. */
-  async recordPending(): Promise<void> {
+  async recordSessions(state = 'open'): Promise<void> {
     if (!this.memory) return;
+    const { context } = this.options;
     try {
-      await new MemoryHistory(
-        this.options.context,
-        this.memory,
-        this.options.dataset,
-      ).select('register');
+      await projectSessions(
+        context.dataDirectory,
+        context.experimentId,
+        context.facts,
+        state,
+      );
     } catch (error) {
-      this.options.diagnose('memory.registration', error);
+      this.options.diagnose('memory.sessions', error);
     }
   }
 
@@ -134,8 +137,9 @@ export class RuntimeEvolutionCoordinator {
           this.memory &&
           boundary.boundary === 'step-completed'
         ) {
-          await this.recordPending();
+          await this.recordSessions();
         }
+        if (kind === 'memory' && this.memory?.dreaming === false) return;
         const match =
           this.options.recipe.policy.isTypescript && trigger.on === 'loop'
             ? boundary.boundary === 'step-completed'
@@ -298,7 +302,7 @@ export class RuntimeEvolutionCoordinator {
         trigger: this.strategy?.trigger('memory') ?? this.memory.trigger,
       },
       trigger: stepPath.includes('/@policy-completed/')
-        ? 'experiment-end'
+        ? 'policy-completed'
         : (this.strategy?.trigger('memory') ?? this.memory.trigger).on ===
             'after-step'
           ? 'after-step'
@@ -313,6 +317,8 @@ function matchesBoundary(
   event: PolicyBoundaryCompletedEvent,
 ): boolean {
   switch (trigger.on) {
+    case 'policy-completed':
+      return event.boundary === 'policy-completed';
     case 'before-step':
       return (
         event.boundary === 'step-starting' && event.stepId === trigger.step

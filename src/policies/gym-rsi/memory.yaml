@@ -1,3 +1,0 @@
-trigger: { on: after-step, step: train }
-evidence:
-  excludeSteps: [baseline, baseline_score, validate, promotion]

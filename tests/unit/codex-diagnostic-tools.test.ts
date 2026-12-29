@@ -24,7 +24,10 @@ import {
 } from '../../src/plugins/shared/operator-attempt/schema.js';
 import { object } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
-import { agentFixture } from '../fixtures/agent-execution.js';
+import {
+  agentFixture,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 
 async function deliver(
   t: TestContext,
@@ -53,6 +56,7 @@ async function deliver(
     });
   });
   t.after(fixture.close);
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: fixture.root });
   const agent = await createAgentCodex(
     { executable: process.execPath },
     fixture.context,

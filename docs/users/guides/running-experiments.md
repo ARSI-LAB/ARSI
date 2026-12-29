@@ -25,7 +25,7 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
 | `arsi cleanup [experiment-id]`         | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                |
 | `arsi dashboard`                       | Serve a local web dashboard for inspecting experiments.                                                                                   |
-| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate pending business calls. Repeat `--call` to select several. See [Memory](memory.md). |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate selected source records. Repeat `--call` to select several. See [Memory](memory.md). |
 | `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
 | `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
@@ -34,6 +34,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
 | `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
+
+When assembling a Recipe, use `arsi list policies` to compare `input_schema.required` with `defaultedInputs`, the names of inputs supplied by the Policy when omitted. For example, `policy.parameter-grid` supplies `candidateRef` while `policy.harness2` expects the Recipe to provide it. Use `require.<slot>.plugins` to find contract matches. An optional `binding_schema` on the same slot further constrains the resolved plugin and configuration. Check the saved Recipe with `arsi recipe inspect <recipe.yaml>`.
 
 Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
@@ -150,7 +152,7 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
+The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Memory queries use the experiment’s pinned library version and authorized history. Recovery checks the saved tool scope before reusing results.
 
 Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
 
@@ -182,7 +184,7 @@ Both `ascendc` and `triton-ascend` tasks need `"replay": "replay.py"` in the eva
 
 The validated Application format selects the generation path even when an evaluator omits `format`. Set `application.config.format` explicitly for `application.kernel`. A custom Application that supplies no format needs the evaluator to report one on the baseline. An unknown format or a conflicting evaluation stops the search. To switch kernel formats after a checkpoint, start a new experiment ID.
 
-Allow two evaluation runs for full-call replay. Immediately after the ordinary baseline assessment, `policy.operator-search` replays the frozen baseline. If it fails precision checks, the experiment stops before search and keeps the failed measurement without reporting a partial best candidate. Resume reuses that verdict, so start a new experiment ID after correcting the baseline or replay adapter. During search, partial results point to the baseline and its verified replay measurement.
+Allow two full-call replay runs per selected case. Each ordinary assessment or profile also consumes one evaluation run per case started. For example, ten cases require 30 runs for the baseline assessment and the two full-call replays before counting search attempts and profiles. Immediately after the ordinary baseline assessment, `policy.operator-search` replays the frozen baseline. If it fails precision checks, the experiment stops before search and keeps the failed measurement without reporting a partial best candidate. Resume reuses that verdict, so start a new experiment ID after correcting the baseline or replay adapter. During search, partial results point to the baseline and its verified replay measurement.
 
 After ranking candidates by device kernel time, the Policy replays the winner and compares it with the saved baseline replay. The delivery selector accepts the winner if precision passes and its mean full-call time (`fullCallMeanMs`) is at most the baseline’s. Set `bindings.deliverySelector.config.minRelativeImprovement` to require a larger reduction. This is the only adjustable delivery setting. The Recipe cannot change the selector, objective, direction, precision check or tie rule. A slower or incorrect winner falls back to the baseline. An infrastructure error fails the experiment.
 
@@ -214,7 +216,7 @@ arsi dashboard --port <port>
 
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, Agent traces and the contents of [project Memory](memory.md#browse-and-edit-project-memory) without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests, omits local evidence references from project Memory and disables the local file change preview.
 
-Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
+Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
@@ -224,7 +226,7 @@ Metrics that share a display label include their recorded metric names so distin
 - Start, resume, and cancel experiments through the CLI.
 - Harness results include a Delivered column linked to the measurement returned by the saved selection, with its stage, status, and coverage. Its average uses only available scores from recorded deliveries; unselected higher scores are not substituted, and missing selections show “Not recorded”.
 - The development frontend proxies `/api` to port 4317 by default.
-- Results for Policies without a specialized report include recorded evaluations before a final output is available, and retain the evaluation history after completion. Final candidates still come only from saved output references. Evaluation lists show status and coverage; failed or interrupted measurements do not supply a final score.
+- Results shows recorded evaluations while a run is in progress. After completion, even specialized reports retain the Policy output and links to referenced candidates and measurements. In Candidates, click a score to inspect its measurement. Final scores use the measurement returned by the Policy, even after a later evaluation.
 - Results also display the experiment's recorded error when execution fails. An experiment that has ended without a final output is shown as having no recorded final result, while its evaluations remain available.
 
 ![rsi-studio-wikiskill-compact](../assets/rsi-studio-wikiskill-compact.gif)
@@ -236,4 +238,4 @@ Metrics that share a display label include their recorded metric names so distin
 | Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
 | Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
-| Memory or Reflection rejected an update | Check the saved reason. Committed Memory edits survive and unresolved calls remain pending. Reflection keeps the previous revision. Cancellation and experiment-wide budget exhaustion still stop execution. |
+| Memory or Reflection rejected an update | Check the saved reason, budget and evidence access. An unsuccessful review does not advance the completed snapshot. Reflection keeps the previous revision. Experiment-wide cancellation and budget exhaustion still stop execution. |

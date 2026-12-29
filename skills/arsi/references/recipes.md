@@ -1,6 +1,6 @@
 # Recipes, Target and baseline
 
-Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json). All referenced resources are included in this skill.
+For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../assets/minimal/recipe-ts.yaml), [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
 
 | Recipe field       | Shape                                                                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -12,7 +12,20 @@ Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/min
 | watchdog           | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
 | memory, reflection | `false`, `true`, or `{ configFile: ./memory.yaml }` (see [advanced](advanced.md))                                                                                                    |
 
-Omitting a module inherits `defaults.memory` or `defaults.reflection` from the Policy. When omitted in both, Memory is off for TS and uses built-in defaults for YAML. Reflection stays off. Set `memory: false` or `reflection: false` to disable a module. Setting `true` reuses the Policy's `configFile` if declared (or built-in defaults for Memory; for TS Policy editing, supply a Reflection file with `targets: { policy: true }`). Supplying `{ configFile: <path> }` completely replaces the Policy's file without merging nested fields; omitted fields inside that file use built-in defaults. Paths resolve relative to the declaring file.
+## Memory and Reflection
+
+Omit each unrequested key in a new Recipe. YAML, TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+
+```yaml
+memory: true
+reflection: true
+```
+
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
+
+Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
+
+## Plugin binding overrides
 
 Overrides recursively merge plain configuration objects when `plugin` is inherited or unchanged. Arrays, scalars and null replace their previous values; null is then checked by the final schema. Changing `plugin` replaces the binding and discards the old implementation configuration. A config-only override inherits the default implementation. The final binding must resolve a registered plugin matching the required contract. Keep `policy.config` (algorithm parameters), `policy.input` (call input) and binding config (implementation settings) distinct. Use [public schema lookup](plugins.md#discover-schemas-through-public-apis) when adapting a binding.
 
@@ -32,6 +45,21 @@ Target requires `schemaVersion: rsi.target/v1`, nonempty `id`, nonempty `entries
 ```
 
 This is an entry fragment inside `entries`. Optional `protected` globs prohibit changes even within an allowed entry. Optional `constraints` contains `maxChangedFiles` and `maxChangedBytes`. Per-call `editConstraints` can further narrow scope. New files must have mode 0644; mode changes and special files are rejected. The Application validates and seals edits after proposal.
+
+## Plain files
+
+For a custom evaluator that reads a plain file tree, try `application.harness` with `root: source` and no `harness` field. Put only the editable project copy and required source files in `baseline/`. An ordinary file like `baseline/rules.json` has Target path `rules.json`. Use the same relative path under `workspace.directory` in the proposer and under `execution.directory` inside the evaluator's `context.withInstance(input.candidateRef, 'harness', callback)`. Keep the fixed evaluation data and scoring code outside this tree.
+
+```yaml
+application:
+  plugin: application.harness
+  config:
+    root: source
+    baseline: { directory: ./baseline }
+    target: { schema: ./target.yaml }
+```
+
+`root: project` packages source under `source/` alongside optional resources. `root: resources` is for native harness resources. Do not add a dummy plugin manifest to a plain file project.
 
 ## Native DSH resources
 

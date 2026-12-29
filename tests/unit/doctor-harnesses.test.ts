@@ -369,6 +369,31 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
   });
 }
 
+test('a dynamic model route leaves Pi access unchecked without stopping the Harness doctor', async (t) => {
+  const f = await fixture(t, 'dsh-wikiskill');
+  const requests: string[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push(init?.method + ' ' + String(input));
+      return Response.json({ data: [{ id: 'doctor-fixture-*' }] });
+    },
+  );
+  const report = await doctorRecipe(f.runtime, f.path);
+  verifyReport(report);
+  const access = report.checks.find(({ id }) => id === 'agent.model-access');
+  assert.equal(access?.status, 'unchecked');
+  assert.match(access.reason ?? '', /gateway alias/);
+  assert.equal(access.details?.modelListed, false);
+  assert.ok(report.checks.every(({ status }) => status !== 'failed'));
+  assert.equal(
+    report.checks.find(({ id }) => id === 'evaluator.sdk-doctor')?.status,
+    'passed',
+  );
+  assert.deepEqual(requests, ['GET http://localhost:1234/v1/models']);
+});
+
 test('proposal success does not hide an evaluation key failure for the same model', async (t) => {
   const f = await fixture(t, 'dsh-wikiskill');
   const previous = {
@@ -495,7 +520,7 @@ test('identical scripted Recipe checks stay deterministic across two conversatio
   verifyReport(reduceLatency);
 });
 
-test('Doctor checks a named Memory library without creating it and reports built-in Reflection destinations', async (t) => {
+test('Doctor checks a named Memory library without creating it and warns about empty Reflection grants', async (t) => {
   const f = await fixture(t, 'dsh-harness2');
   delete object(f.data.bindings).domainProposer;
   f.data.reflection = true;
@@ -511,14 +536,15 @@ test('Doctor checks a named Memory library without creating it and reports built
     'passed',
     JSON.stringify(report.checks),
   );
-  assert.equal(
-    report.checks.find((check) => check.id === 'reflection.targets')?.status,
-    'passed',
+  const targets = report.checks.find(
+    (check) => check.id === 'reflection.targets',
   );
+  assert.equal(targets?.status, 'unchecked');
+  assert.match(targets?.reason ?? '', /no editable configuration/);
   const path = join(f.runtime.manager.directory, 'memory', 'team');
   await assert.rejects(access(path), { code: 'ENOENT' });
   await mkdir(path, { recursive: true });
-  await writeFile(join(path, 'memory.sqlite'), 'invalid database');
+  await writeFile(join(path, 'HEAD.json'), 'invalid version');
   const failure = await doctorRecipe(f.runtime, f.path);
   assert.equal(
     failure.checks.find((check) => check.id === 'memory.library')?.status,

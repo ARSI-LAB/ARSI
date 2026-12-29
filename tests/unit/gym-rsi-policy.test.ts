@@ -56,7 +56,7 @@ async function loadGymPolicy(): Promise<Policy> {
   );
 }
 
-test('WikiSkill and Gym defaults exclude held-out evidence without granting Proposer resource access', async (t) => {
+test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and limit Reflection access', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -87,10 +87,12 @@ test('WikiSkill and Gym defaults exclude held-out evidence without granting Prop
     const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
     assert.deepEqual(recipe.reflection?.targets, {});
     assert.deepEqual(recipe.memory?.trigger, {
-      on: 'after-step',
-      step: 'train',
+      on: 'policy-completed',
       every: 1,
     });
+    assert.notEqual(recipe.memory?.dreaming, false);
+    assert.equal(recipe.memory?.library, 'default');
+    assert.equal(recipe.memory?.categories, undefined);
     for (const capability of [recipe.memory, recipe.reflection]) {
       assert.equal(capability?.evidenceView, 'training');
       const excluded = new Set(

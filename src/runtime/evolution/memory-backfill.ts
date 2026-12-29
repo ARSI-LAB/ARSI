@@ -38,7 +38,7 @@ export interface MemoryBackfillOptions {
   signal?: AbortSignal;
 }
 
-/** Review saved business calls without resuming the experiment or invoking its Recommender. */
+/** Review saved business calls without resuming the experiment. */
 export function backfillMemory(
   manager: Manager,
   id: string,
@@ -85,12 +85,15 @@ export function backfillMemory(
     if (warning && !options.dryRun) throw new MemoryBindingError(warning);
     const selection = warning
       ? []
-      : [...(await history.select('backfill', callIds, true)).values()];
+      : [...(await history.select('backfill', callIds)).values()];
     const preview: JsonObject = {
       origin: id,
       source: file ?? (original ? 'experiment' : 'default'),
       library: config.library,
       shared: config.shared ?? null,
+      ...(config.candidateSnapshots
+        ? { candidateSnapshots: config.candidateSnapshots }
+        : {}),
       sharedBranch: config.shared
         ? (config.sharedBranch ?? defaultSharedBranch)
         : null,
@@ -105,12 +108,12 @@ export function backfillMemory(
                   : null,
             }
           : null,
-      pending: selection.map(({ summary }) =>
+      sources: selection.map(({ summary }) =>
         summary.callStatus === 'running'
           ? {
               ...summary,
               callStatus: 'unknown',
-              reason: 'No terminal receipt. This call will stay pending.',
+              reason: 'No terminal receipt. The outcome is unknown.',
             }
           : summary,
       ),
@@ -174,8 +177,10 @@ export function backfillMemory(
           reason: result.reason,
           usage,
           evolutionId: result.evolutionId,
-          results: record.results ?? [],
-          processedRefs: record.processedRefs ?? [],
+          sourceSnapshot: record.sourceSnapshot ?? null,
+          taskCount: record.taskCount ?? 0,
+          findingCount: record.findingCount ?? 0,
+          globalMemoryVersion: record.globalMemoryVersion ?? null,
           ...(record.syncStatus ? { syncStatus: record.syncStatus } : {}),
           warnings: [
             ...(Array.isArray(record.warnings) ? record.warnings : []),

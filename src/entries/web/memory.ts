@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { MemoryConflict } from '../../runtime/services/experience-graph.js';
+import { MemoryConflict } from '../../runtime/services/experience-edits.js';
 import type { FastifyInstance } from 'fastify';
 import type { MemoryQuery } from '../../contracts/models/experience.js';
 import {
@@ -21,7 +21,7 @@ import {
   libraryMaterial,
 } from '../../runtime/services/experience-library.js';
 
-/** The data directory comes exclusively from the running Manager. */
+/** Only the server selects the data directory, including for offline viewing. */
 export function registerMemoryRoutes(
   app: FastifyInstance,
   directory: string,
@@ -54,13 +54,13 @@ export function registerMemoryRoutes(
   );
   // The public server's global hook rejects all mutations, even malformed requests.
   if (!publicReadOnly) {
-    app.get<{ Params: { ref: string }; Querystring: { library?: string } }>(
-      '/api/memory/materials/:ref',
-      async ({ params, query }, reply) => {
-        reply.header('Cache-Control', 'no-store');
-        return libraryMaterial(directory, query.library, params.ref);
-      },
-    );
+    app.get<{
+      Params: { ref: string };
+      Querystring: { library?: string; candidateId?: string; path?: string };
+    }>('/api/memory/materials/:ref', async ({ params, query }, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return libraryMaterial(directory, query.library, params.ref, query);
+    });
     app.post('/api/memory', async ({ body }, reply) => {
       try {
         return editLibrary(directory, body);

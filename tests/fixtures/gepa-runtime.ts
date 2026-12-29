@@ -16,7 +16,6 @@ import { FileWorkspaces } from '../../src/runtime/storage/index.js';
 import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { registerMemory, reviewMeasurements } from '../helpers/memory-agent.js';
-import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -26,12 +25,14 @@ import type {
   AgentInput,
   AgentbenchInput,
   AgentbenchOutput,
-  ApplicationDefinition,
+  ApplicationInput,
+  ApplicationOutput,
   RuntimeContext,
   JsonObject,
   OperationDefinition,
 } from '../../src/contracts/index.js';
 import {
+  applicationContract,
   agentContract,
   agentbenchContract,
   parseFileTree,
@@ -127,75 +128,93 @@ async function createGepaApplication(
   };
 }
 
-const fakeApplication: ApplicationDefinition<
-  JsonObject,
-  Awaited<ReturnType<typeof createGepaApplication>>
+const fakeApplication: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput
 > = {
   id: 'test.gepa-application',
   configSchema: { type: 'object' },
-  create: createGepaApplication,
-  actions: {
-    async initialize(_input, context, { baseline, rawTarget }) {
-      const artifactRef = await context.artifacts.putJson(
-        fileTree(
-          Object.fromEntries(
-            Object.entries(baseline).map(([path, value]) => [
-              path,
-              string(value),
-            ]),
-          ),
-        ),
-      );
-      return {
-        action: 'initialize',
-        initialCandidateRef: await context.recordCandidate(artifactRef, null),
-        target: rawTarget,
-        capabilities: [],
-      };
-    },
-    async validate(input, context, state) {
-      const parent = await context.readCandidate(input.parentCandidateRef);
-      await state.changes(
-        parent.artifactRef,
-        input.artifactRef,
-        input.editConstraints,
-      );
-      return { action: 'validate' };
-    },
-    async commit(input, context, state) {
-      const parent = await context.readCandidate(input.parentCandidateRef);
-      const artifactRef = await context.artifacts.capture(
-        (await context.workspaces.read(input.editRef)).directory,
-      );
-      const changes = await state.changes(
-        parent.artifactRef,
-        artifactRef,
-        input.editConstraints,
-      );
-      if (!changes.length)
-        return {
-          action: 'commit',
-          status: 'no-change',
-          candidateRef: parent.ref,
-          diffRef: null,
-        };
-      return {
-        action: 'commit',
-        status: 'created',
-        candidateRef: await context.recordCandidate(artifactRef, parent.ref),
-        diffRef: await context.artifacts.putJson({ changed: true }),
-      };
-    },
-    async acquire(input) {
-      return { action: 'acquire', instanceId: input.instanceId, execution: {} };
-    },
-    async release(input) {
-      return {
-        action: 'release',
-        instanceId: input.instanceId,
-        status: 'released',
-      };
-    },
+  contract: applicationContract,
+  async create(config, services) {
+    const state = await createGepaApplication(config, services);
+    const { baseline, rawTarget } = state;
+    return {
+      async execute(input, context) {
+        if (input.action === 'initialize') {
+          const artifactRef = await context.artifacts.putJson(
+            fileTree(
+              Object.fromEntries(
+                Object.entries(baseline).map(([path, value]) => [
+                  path,
+                  string(value),
+                ]),
+              ),
+            ),
+          );
+          return {
+            action: 'initialize',
+            initialCandidateRef: await context.recordCandidate(
+              artifactRef,
+              null,
+            ),
+            target: rawTarget,
+            capabilities: [],
+          };
+        }
+        if (input.action === 'validate') {
+          const parent = await context.readCandidate(input.parentCandidateRef);
+          await state.changes(
+            parent.artifactRef,
+            input.artifactRef,
+            input.editConstraints,
+          );
+          return { action: 'validate' };
+        }
+        if (input.action === 'commit') {
+          const parent = await context.readCandidate(input.parentCandidateRef);
+          const artifactRef = await context.artifacts.capture(
+            (await context.workspaces.read(input.editRef)).directory,
+          );
+          const changes = await state.changes(
+            parent.artifactRef,
+            artifactRef,
+            input.editConstraints,
+          );
+          if (!changes.length)
+            return {
+              action: 'commit',
+              status: 'no-change',
+              candidateRef: parent.ref,
+              diffRef: null,
+            };
+          return {
+            action: 'commit',
+            status: 'created',
+            candidateRef: await context.recordCandidate(
+              artifactRef,
+              parent.ref,
+            ),
+            diffRef: await context.artifacts.putJson({ changed: true }),
+          };
+        }
+        if (input.action === 'acquire') {
+          return {
+            action: 'acquire',
+            instanceId: input.instanceId,
+            execution: {},
+          };
+        }
+        if (input.action === 'release') {
+          return {
+            action: 'release',
+            instanceId: input.instanceId,
+            status: 'released',
+          };
+        }
+        throw Error('Unexpected Application action');
+      },
+      async dispose() {},
+    };
   },
 };
 
@@ -491,7 +510,10 @@ function fakeAgentPlugin(
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
             assert.deepEqual(input.capture, ['candidate']);
-            assert.ok(input.memory);
+            assert.ok(
+              input.tools?.some((tool) => tool.name === 'session_query'),
+            );
+            assert.ok(!('memory' in input));
             return { text: 'No evolution edit for this window' };
           }
           const evidence = object(
@@ -623,7 +645,7 @@ export async function runGepa(options: {
     { id: 'a', path: 'a.md' },
     { id: 'b', path: 'b.md' },
   ];
-  registry.registerApplication(fakeApplication);
+  registry.registerOperation(fakeApplication);
   registry.registerOperation(
     fakeMeasurementPlugin(
       evaluationCalls,
@@ -659,6 +681,7 @@ export async function runGepa(options: {
     await writeFile(
       join(root, 'reflection.yaml'),
       stringify({
+        trigger: { on: 'loop', every: 1 },
         evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
         targets: { include: { proposer: '*' } },
       }),
@@ -679,7 +702,7 @@ export async function runGepa(options: {
       join(root, 'reflection.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-reflection' },
-        trigger: { on: 'after-step', step: 'optimize' },
+        trigger: { on: 'after-step', step: 'optimize', every: 1 },
         targets: { include: { proposer: ['prompt'] } },
       }),
     );
@@ -689,19 +712,14 @@ export async function runGepa(options: {
       configSchema: { type: 'object' },
       async create() {
         return {
-          async execute(input, context) {
-            const { library, origin, callIds } = object(input);
-            assert.ok(Array.isArray(callIds));
-            editLibrary(context.dataDirectory, {
-              op: 'create',
-              topic: 'Evaluation',
-              library,
-              first: { finding: 'Compare observed outcomes.' },
-            });
+          async execute(input) {
+            assert.ok(Array.isArray(object(input).overview));
             return {
-              status: 'updated',
-              processedRefs: callIds.map((callId) => ({ origin, callId })),
-              reason: 'Record a measured procedure',
+              status: 'no-change',
+              taskCount: 0,
+              findingCount: 0,
+              globalMemoryVersion: null,
+              reason: 'No reusable finding.',
             };
           },
           async dispose() {},

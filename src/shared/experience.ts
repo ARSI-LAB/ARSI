@@ -17,6 +17,7 @@ import type {
   Topic,
   Observation,
   FindingPatch,
+  MemoryCandidateLink,
 } from '../contracts/models/experience.js';
 import type { JsonObject } from '../contracts/json.js';
 export const memoryPageSize = 5;
@@ -59,14 +60,18 @@ export function stringList(value: unknown, label: string): string[] {
   return value.map((item) => nonempty(item, label));
 }
 
-/** Match the ASCII-only case folding of SQLite's NOCASE unique index. */
+/** Use the same ASCII case folding for local writes, imports and Git merges. */
 export function topicKey(topic: string): string {
-  return topic.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return topic.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 export function readTopicPatch(value: unknown): Partial<Topic> {
-  const item = fields(value, ['topic', 'keywords']);
+  const item = fields(value, ['topic', 'keywords', 'category', 'summary']);
   const result: Partial<Topic> = {};
+  if (item.category !== undefined)
+    result.category = nonempty(item.category, 'Category').trim();
+  if (item.summary !== undefined)
+    result.summary = nonempty(item.summary, 'Summary').trim();
   if (item.topic !== undefined)
     result.topic = nonempty(item.topic, 'Topic').trim();
   if (item.keywords !== undefined)
@@ -78,9 +83,11 @@ export function readTopicPatch(value: unknown): Partial<Topic> {
   return result;
 }
 export function readTopic(value: unknown): Topic {
-  const { topic, keywords } = readTopicPatch(value);
+  const { topic, keywords, category, summary } = readTopicPatch(value);
   return {
     topic: nonempty(topic, 'Topic'),
+    ...(category ? { category } : {}),
+    ...(summary ? { summary } : {}),
     ...(keywords?.length ? { keywords } : {}),
   };
 }
@@ -138,4 +145,38 @@ export function readFindings(value: unknown): Observation[] {
   if (!Array.isArray(value) || !value.length)
     throw new Error('A topic needs at least one finding.');
   return value.map(readObservation);
+}
+
+export function readCandidateLink(value: unknown): MemoryCandidateLink {
+  const row = fields(value);
+  const candidateId = nonempty(row.candidateId, 'Candidate ID');
+  const { kind, snapshot } = row;
+  if (
+    !/^C[1-9]\d*$/.test(candidateId) ||
+    (kind !== 'diff' && kind !== 'evaluation' && kind !== 'record') ||
+    (snapshot !== undefined &&
+      (typeof snapshot !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot)))
+  )
+    throw new Error('Invalid Memory candidate link');
+  return {
+    candidateId,
+    sourceId: nonempty(row.sourceId, 'Candidate origin'),
+    experimentId: nonempty(row.experimentId, 'Experiment'),
+    sessionId: nonempty(row.sessionId, 'Session'),
+    evidenceId: nonempty(row.evidenceId, 'Evidence ID'),
+    kind,
+    ...(snapshot ? { snapshot } : {}),
+  };
+}
+
+export function sameCandidate(
+  a: MemoryCandidateLink,
+  b: MemoryCandidateLink,
+): boolean {
+  return (
+    a.candidateId === b.candidateId &&
+    a.experimentId === b.experimentId &&
+    a.sessionId === b.sessionId &&
+    a.sourceId === b.sourceId
+  );
 }

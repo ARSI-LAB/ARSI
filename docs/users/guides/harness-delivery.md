@@ -20,6 +20,14 @@ In `evaluator.yaml`, `evaluation.solver.config.runtime` selects **the program to
 - **For a source project**, point `runtime.path` at the project directory and list companion resources in `resources`. ARSI skips home discovery. Keep the native Solver for a fork that preserves the original protocol. Use `custom` for a new Agent. Evaluator provides built-in builds for supported projects and prioritizes an explicit `runtime.build`.
 - **You can keep the code fixed** even with a source checkout and optimize only the specified resources. To edit code, authorize `source` and restrict the files with `optimization.source.include`. Resource permissions can target files inside plugins or individual settings and allow adding, deleting, modifying, enabling or disabling resources. See [edit permissions](configuration.md#select-editable-resources).
 
+## Retry and replay with the same program
+
+A Recipe can embed the evaluation or reference a separate YAML file. Both forms use the [Solver's runtime rules](solver-matrix.md). Evaluator checks the runtime selection when ARSI loads the Recipe and resolves `latest` when ARSI first locks the experiment. ARSI saves the lock and passes it back to Evaluator on retry. Keep the original selection. If a required program or interpreter has changed, restore it or start a new experiment.
+
+To replay any candidate, move the complete export directory. Keep the generated release metadata in `evaluator.yaml` and include `runtime/` or `source/` when present. Provide the referenced credentials separately and follow any prerequisites in `runtime-requirements.json`. An ARSI retry can start a fresh evaluation with the same program. Evaluator's own `--resume` also checks whether the original run's dependencies can be reproduced and can reject a runtime marked `limited`.
+
+To try your own program, point `runtime.path` at a standalone executable or set `entry` for a project. The [Python example](../../../examples/harness/custom-greedy/python/evaluator.yaml) reads stdin and writes an answer. Its [Recipe](../../../examples/harness/custom-greedy/python/recipe.yaml) permits changes only to `main.py`. Use `editable: [skill]` with declared Skills to keep the program fixed. A joint search needs both edit permissions.
+
 ## Find the selected candidate
 
 Prepare the environment for your example and run `arsi run recipe.yaml --id review` from its directory. For a specific installation, pass the same options to Doctor and Run as in the Qwen example below. ARSI captures the baseline, edits isolated snapshots and evaluates candidates without overwriting your installation or checkout.

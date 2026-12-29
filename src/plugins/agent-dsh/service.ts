@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { nativeTask } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import {
   withAgentToolServer,
@@ -132,7 +131,7 @@ export const createAgentDsh: OperationDefinition<
               ? [...options, '--session-id', request.sessionId]
               : options,
             patch,
-            nativeTask(request),
+            request.message,
             async (line) => {
               const event = object(JSON.parse(line));
               if (event.type === 'session') {

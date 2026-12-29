@@ -331,7 +331,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const workspace = fixture.manager.rootDirectory;
   await writeFile(
     join(workspace, 'memory.yaml'),
-    'recommendation: false\ntrigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
+    'trigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
   );
   const run = (...flags: string[]) =>
     fixtureCommand(fixture, logging)(
@@ -664,6 +664,51 @@ test(
     assert.match(terminal.join(''), /Reused Baseline · evaluator/);
   },
 );
+
+test('GEPA reports retests of the baseline artifact even under another candidate ID', async (t) => {
+  const { manager, dispose } = await managerFixture(async () => ({}));
+  t.after(dispose);
+  const experimentId = 'gepa-selection';
+  const artifacts = manager.artifactsFor(experimentId);
+  const baseline = {
+    ref: 'candidate-base',
+    artifactRef: await artifacts.putJson({ prompt: 'original' }),
+  };
+  const terminal: string[] = [];
+  const logging = configureCliLogging(true, (line) => terminal.push(line));
+  t.after(() => logging.dispose());
+  async function render(best: JsonObject, policy = 'policy.gepa') {
+    terminal.length = 0;
+    await logging.run(
+      { noLogFile: true },
+      () =>
+        reportRunSummary(manager, experimentId, {
+          status: 'succeeded',
+          recipe: { policy: { id: policy } },
+          output: {
+            baselineCandidateRef: baseline.ref,
+            bestCandidateRef: best.ref,
+            candidates: best === baseline ? [baseline] : [baseline, best],
+          },
+        }),
+      { command: 'run', experimentId },
+    );
+    return terminal.join('');
+  }
+  const note =
+    /Same artifact as baseline.*retest.*cannot establish a GEPA gain/i;
+  assert.match(await render(baseline), note);
+  assert.match(await render({ ...baseline, ref: 'candidate-copy' }), note);
+  assert.doesNotMatch(
+    await render({
+      ref: 'candidate-changed',
+      artifactRef: await artifacts.putJson({ prompt: 'changed' }),
+    }),
+    note,
+  );
+  assert.doesNotMatch(await render({ ref: 'candidate-unknown' }), note);
+  assert.doesNotMatch(await render(baseline, 'policy.other'), note);
+});
 
 for (const metricsLoop of [
   'steps/metrics_loop',

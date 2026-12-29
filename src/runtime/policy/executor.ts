@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { PolicySessions } from './session.js';
 import { runSegments } from './typescript-runner.js';
 import {
   policyExecutionSchema,
@@ -50,6 +51,7 @@ export interface BusinessDispatch {
 }
 
 export interface PolicyOptions {
+  sessions?: PolicySessions;
   policyExecution?: RecipeDeclaration['policyExecution'];
   input?: JsonObject;
   config?: JsonObject;
@@ -66,7 +68,12 @@ export interface PolicyOptions {
   recovery?: PolicyRecovery;
   continuation?: PolicyContinuation;
   /** A base path shares that call's input sources, without depending on its output. */
-  traceSources?(path: string, sources: string[], base?: string): void;
+  traceSources?(
+    path: string,
+    sources: string[],
+    base?: string,
+    branches?: string[],
+  ): void;
   dispatch?: BusinessDispatch;
   routing?: {
     committedOutput?(path: string, binding: string): JsonValue | undefined;
@@ -102,6 +109,7 @@ export interface PolicyRuntime {
     PolicyExecutionOptions,
     | 'continuation'
     | 'traceSources'
+    | 'sessions'
     | 'incrementalCheckpoint'
     | 'routing'
     | 'events'
@@ -115,6 +123,7 @@ export interface PolicyRuntime {
     parallel: boolean,
     sources: Iterable<string>,
     sourceBase?: string,
+    branches?: string[],
   ): Promise<JsonValue>;
   record(
     path: string,
@@ -456,7 +465,15 @@ export async function runPolicy(
     admit(operation) {
       return options.dispatch ? options.dispatch.run(operation) : operation();
     },
-    async invoke(binding, payload, path, parallel, sources, sourceBase) {
+    async invoke(
+      binding,
+      payload,
+      path,
+      parallel,
+      sources,
+      sourceBase,
+      branches,
+    ) {
       signal.throwIfAborted();
       options.incrementalCheckpoint?.assertStateRecovered?.();
       if (!Object.hasOwn(policy.requirements, binding))
@@ -464,7 +481,7 @@ export async function runPolicy(
       const committed = options.routing?.committedOutput?.(path, binding);
       if (committed !== undefined) return structuredClone(committed);
       const request = structuredClone(payload());
-      options.traceSources?.(path, [...sources], sourceBase);
+      options.traceSources?.(path, [...sources], sourceBase, branches);
       const value = await invocation(
         policy.requirements[binding]!,
         binding,

@@ -15,7 +15,7 @@
 import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
+import type { LibraryState } from '../storage/experience-library.js';
 import type {
   Experience,
   MemoryMaterial,
@@ -25,6 +25,7 @@ import {
   nonempty,
   readFindings,
   readTopic,
+  stringList,
   topicKey,
 } from '../../shared/experience.js';
 import { canonical, json } from '../../shared/json.js';
@@ -33,44 +34,30 @@ import {
   allExperiences,
   saveExperiences,
   verifyMaterial,
+  validateTopics,
 } from '../storage/experience-library.js';
 import { atomic } from '../storage/index.js';
-import { findingContent } from './experience-graph.js';
+import { reachableMaterials } from '../storage/memory-candidates.js';
+import { findingContent } from './experience-edits.js';
 
 export interface MemoryBundle {
   experiences: Experience[];
+  categories: string[];
   materials: Record<string, MemoryMaterial>;
 }
-function uuid(value: unknown): string {
-  const id = nonempty(value, 'Memory ID');
-  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))
-    throw new Error('Expected a UUID for each experience and observation.');
-  return id;
-}
 function parseExperience(value: unknown): Experience {
-  const item = fields(value, [
+  const { id, observations, ...topic } = fields(value, [
     'id',
     'topic',
+    'category',
+    'summary',
     'keywords',
     'observations',
-    'relations',
   ]);
-  const relations = item.relations ?? [];
-  if (!Array.isArray(relations) || item.relations === null)
-    throw new Error('Invalid outgoing relations.');
   return {
-    id: uuid(item.id),
-    ...readTopic({ topic: item.topic, keywords: item.keywords }),
-    observations: readFindings(item.observations),
-    relations: relations
-      .map((raw) => {
-        const edge = fields(raw, ['to', 'reason']);
-        return {
-          to: uuid(edge.to),
-          reason: nonempty(edge.reason, 'Relation reason'),
-        };
-      })
-      .sort((a, b) => a.to.localeCompare(b.to)),
+    id: nonempty(id, 'Memory ID'),
+    ...readTopic(topic),
+    observations: readFindings(observations),
   };
 }
 
@@ -82,66 +69,42 @@ export function materialRefs(items: Experience[]): Set<string> {
   );
 }
 
-export function validateGraph(items: Experience[]): void {
-  const ids = new Set(items.map((item) => item.id));
-  const names = new Set<string>(),
-    observations = new Set<string>();
-  if (ids.size !== items.length) throw new Error('Duplicate experience ID.');
-  for (const item of items) {
-    const key = topicKey(item.topic);
-    if (names.has(key)) throw new Error('Duplicate topic: ' + item.topic);
-    names.add(key);
-    if (!item.observations.length)
-      throw new Error('A topic needs at least one finding.');
-    for (const obs of item.observations) {
-      uuid(obs.id);
-      if (observations.has(obs.id))
-        throw new Error(
-          'Duplicate observation ID or conflicting owner: ' + obs.id,
-        );
-      observations.add(obs.id);
-    }
-    const outgoing = new Set<string>();
-    for (const link of item.relations) {
-      if (link.to === item.id || !ids.has(link.to) || outgoing.has(link.to))
-        throw new Error(
-          'Invalid or duplicate relation from ' + item.id + ' to ' + link.to,
-        );
-      outgoing.add(link.to);
-    }
-  }
-}
+export { validateTopics } from '../storage/experience-library.js';
 
-/** Both Git and offline transport validate the complete graph before installing any of it. */
 export function parseBundle(value: unknown): MemoryBundle {
   json(value);
-  const { experiences, materials } = fields(value, [
-    'experiences',
-    'materials',
-  ]);
+  const {
+    experiences,
+    materials,
+    categories = [],
+  } = fields(value, ['categories', 'experiences', 'materials']);
   if (!Array.isArray(experiences))
     throw new Error('Expected an experiences list.');
   const items = experiences
     .map(parseExperience)
     .sort((a, b) => a.id.localeCompare(b.id));
-  validateGraph(items);
+  validateTopics(items);
   const data = fields(materials);
-  const expected = materialRefs(items);
-  const checked: Record<string, MemoryMaterial> = {};
-  for (const ref of expected) {
+  const checked = reachableMaterials(materialRefs(items), (ref) => {
     if (!Object.hasOwn(data, ref)) throw new Error('Missing material ' + ref);
-    checked[ref] = verifyMaterial(ref, data[ref]);
-  }
-  if (Object.keys(data).length !== expected.size)
+    return verifyMaterial(ref, data[ref]);
+  });
+  if (Object.keys(data).length !== Object.keys(checked).length)
     throw new Error('Bundle contains unreferenced material.');
-  return { experiences: items, materials: checked };
+  const names = stringList(categories, 'Categories');
+  if (
+    new Set(names.map(topicKey)).size !== names.length ||
+    names.some((n) => /[\r\n]/.test(n))
+  )
+    throw new Error('Invalid or duplicate Memory category');
+  return { experiences: items, materials: checked, categories: names };
 }
 export function snapshotLibrary(lib: ExperienceLibrary): MemoryBundle {
-  const experiences = lib.read(allExperiences) ?? [];
-  const materials = Object.fromEntries(
-    [...materialRefs(experiences)].map((ref) => [ref, lib.material(ref)]),
+  const { topics: experiences, categories } = lib.snapshot();
+  const materials = reachableMaterials(materialRefs(experiences), (ref) =>
+    lib.material(ref),
   );
-  return parseBundle({ experiences, materials });
+  return parseBundle({ experiences, materials, categories });
 }
 export async function exportMemory(
   lib: ExperienceLibrary,
@@ -190,13 +153,13 @@ function combine(local: Experience[], incoming: Experience[]): Experience[] {
   return [...items.values()];
 }
 
-export function applyGraph(
-  db: DatabaseSync,
+export function applyTopics(
+  db: LibraryState,
   lib: ExperienceLibrary,
   before: Experience[],
   after: Experience[],
 ): void {
-  validateGraph(after);
+  validateTopics(after);
   for (const ref of materialRefs(after)) lib.material(ref);
   saveExperiences(db, before, after);
 }
@@ -219,11 +182,18 @@ export function importBundle(
     const after = replace
       ? bundle.experiences
       : combine(before, bundle.experiences);
-    applyGraph(db, lib, before, after);
+    const categories = replace
+      ? bundle.categories
+      : [...new Set([...db.categories, ...bundle.categories])];
+    const changed =
+      canonical(db.categories) !== canonical(categories) ||
+      canonical(before) !== canonical(after);
+    db.categories = categories;
+    applyTopics(db, lib, before, after);
     return {
       library: lib.name,
       topics: after.length,
-      changed: canonical(before) !== canonical(after),
+      changed,
     };
   });
 }
@@ -232,5 +202,14 @@ export async function importMemory(
   path: string,
   replace = false,
 ): Promise<{ library: string; topics: number; changed: boolean }> {
-  return importBundle(lib, JSON.parse(await readFile(path, 'utf8')), replace);
+  const data = fields(JSON.parse(await readFile(path, 'utf8')));
+  // Offline exports from the previous implementation can be imported once.
+  // Discard graph edges at the file boundary. Live sync accepts only versioned bundles.
+  if (data.categories === undefined && Array.isArray(data.experiences)) {
+    data.experiences = data.experiences.map((raw) => {
+      const { relations: _edges, ...item } = fields(raw);
+      return item;
+    });
+  }
+  return importBundle(lib, data, replace);
 }

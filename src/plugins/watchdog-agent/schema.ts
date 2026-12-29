@@ -17,7 +17,7 @@ import { object, string, strings } from '../../shared/json.js';
 
 export function parseDecision(reply: string): JsonObject {
   const decision = object(
-    JSON.parse(decisionPayload(reply)),
+    JSON.parse(normalizeDecision(decisionPayload(reply))),
     'Watchdog decision',
   );
   if (
@@ -56,4 +56,42 @@ function decisionPayload(reply: string): string {
   if (opening < 0 || /[{}[\]]|```/.test(lines.slice(0, opening).join('\n')))
     return text;
   return lines.slice(opening + 1).join('\n');
+}
+
+// A decision is a flat record of strings and string arrays. Never ask an Agent
+// to reconstruct recovery data. Only discard a final comma after a complete value.
+function normalizeDecision(text: string): string {
+  const keys = new Set<string>();
+  let start = 0,
+    output = '',
+    last = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (/[ \r\n\t]/.test(ch)) continue;
+    if (ch === '"') {
+      const begin = i++;
+      while (i < text.length && text[i] !== '"') {
+        if (text[i] === '\\') i++;
+        i++;
+      }
+      if (i >= text.length)
+        throw new SyntaxError('Unterminated Watchdog string');
+      let next = i + 1;
+      while (next < text.length && /[ \t\r\n]/.test(text[next]!)) next++;
+      if (text[next] === ':') {
+        const key = string(JSON.parse(text.slice(begin, i + 1)));
+        if (keys.has(key)) throw new SyntaxError('Duplicate Watchdog field');
+        keys.add(key);
+      }
+    } else if (ch === ',' && (last === '"' || last === ']')) {
+      let next = i + 1;
+      while (next < text.length && /[ \t\r\n]/.test(text[next]!)) next++;
+      if (text[next] === '}' || text[next] === ']') {
+        output += text.slice(start, i);
+        start = i + 1;
+      }
+    }
+    last = ch;
+  }
+  return output + text.slice(start);
 }

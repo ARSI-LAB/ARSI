@@ -6,9 +6,12 @@ English | [简体中文](configuration_zh.md) · [Getting started](../getting-st
 
 Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the [Solver matrix](solver-matrix.md) before choosing a resource format.
 
-For a managed release, omit `evaluation.solver.config.runtime` or use `version: latest`. ARSI resolves the version once per experiment. Set `runtime.version` to pin it. For a single executable, set `runtime.path`. Resume reuses the locked copy. Supply the entire project if the program needs companion files. Use the same experiment ID and `--resume` after a failed release lookup.
+When you omit `environment`, Evaluator applies the benchmark profile during inspection, locking and execution. For example, GPQA and TerminalBench default to Docker. Set `environment: local` when using a local-only installation on a benchmark that supports it.
 
-- Choose `runtime: { source: local }` for an installed program or select a release by version or the latest default. ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
+For a managed release, omit `evaluation.solver.config.runtime` or set `runtime.version: latest`. Evaluator resolves the release when ARSI first locks the experiment. Subsequent rounds and retries reuse the pinned version. To choose a specific release, set `runtime.version` explicitly. If the lookup fails, retry with the same experiment ID and `--resume`.
+
+- Use `runtime.source: local` for a supported installation or `runtime.path` for an executable or project. Include the full project if the program needs companion files.
+- ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
 - Set `optimization.discovery: false` in a short Recipe for a clean start. Explicit baselines, artifacts and Evaluator `resources` take precedence. Source projects use only supplied paths. Editing code also requires a source grant and `source.include`. Resume reuses the locked automatic snapshot.
 - Override an installation with the same `--home`, `--scope` and `--executable` on Doctor and Run. DSH uses the headless profile by default. Pass another profile directory directly. Custom has no conventional home. Supply resource paths or select its installation explicitly.
 
@@ -17,6 +20,8 @@ Keep official installations on their release path, with no automatic source chec
 The [custom program example](../../../examples/harness/custom-greedy/source/recipe.yaml) uses `name: custom` and `runtime.path` without an Evaluator plugin. Use `runtime.entry` for a directory and optional `runtime.build` steps for compilation. The program receives prompts on stdin and prints an answer on stdout by default. `invocation.args: ["--task", "{task}"]` passes one argument instead. Programs can read skills under `ARSI_SKILLS_DIR`.
 
 Use `algorithm: greedy` in a short recipe. Its built-in Policy, `policy.greedy`, compares each proposal with the current best on the same tasks. The default metric is `successRate`. A tie keeps the incumbent. Choose what may change with `optimization.editable`.
+
+Greedy shorthand accepts the same top-level `memory` setting as a full Recipe. [Memory](memory.md) defaults to on for workers with tools and off for text-only Pi. Set `memory: false` to disable recording, queries and final Dreaming.
 
 | Editable selection | Allowed edits                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -138,9 +143,9 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `policy` | Yes | Choose the Policy, parameters and initial input. | Choose a registered `id` or set `file` to a YAML or TS file relative to the Recipe. Supply `config` and `input` as needed. To reuse a [strategy](reflection.md#start-from-an-earlier-strategy), specify `id` and `revision` or load a `package`. |
 | `policyExecution` | Required for TS | Allow a trusted [TS Policy](writing-policies.md#write-a-typescript-policy) to run in the Runtime process. | Use `{ trust: cooperative }` only for trusted code and revisions. |
 | `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                              |
-| `delivery` | No | Require a measured final candidate. | Use JSON pointers to identify the candidate and its measurement in the output, e.g. `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`. |
+| `delivery` | No | Require a measured final candidate. | Use output JSON pointers, e.g. `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`. Without `evaluationProtocol`, add `baselineMeasurementRef` to require a complete, successful measurement of the initial candidate with the same nonempty `comparisonKey`. With standard pointers or no `delivery`, ARSI checks the baseline when a TS Policy returns all three nonempty top-level references. |
 | `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                                       |
-| `memory`        | No       | Update experience at a serial boundary.                                 | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md).                                                                                                                                                                                          |
+| `memory` | No | Control Session recording, queries and Dreaming. | Omit to inherit Policy settings. Use `false` to disable, `true` to enable or `{ configFile: ./memory.yaml }` to replace the settings. See [Memory](memory.md). |
 | `watchdog`      | No       | Handle experiment failures automatically.                               | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md).                                                                                                           |
 | `reflection` | No | Enable [Reflection](reflection.md). | Off by default. Set `true` to tune plugin settings or `{ configFile: ./reflection.yaml }` to specify editable targets. |
 | `evolutionScope` | No | Limit plugin edits. | Use `plugins.create` and `plugins.bindings` to allow changes. Freeze bindings or implementations with `plugins.immutable`. |
@@ -184,6 +189,8 @@ RSI does not automatically load `.env` files. Export variables in the process th
 
 ### Evaluator
 
+When installing ARSI from source, check `pnpm store path`. If it points inside `node_modules`, set `PNPM_CONFIG_STORE_DIR` to a directory outside `node_modules` before running `pnpm install --frozen-lockfile`. Otherwise, the Evaluator SDK's generated type declarations can import temporary source files and break the ARSI build.
+
 Evaluator plugins use the installed Evaluator SDK's configuration types and parser. RSI binds the candidate, selected tasks, and per-call output directory, then writes the SDK-parsed configuration before charging the evaluation budget. Use environment references for credentials. The SDK applies defaults and validates benchmark-specific options when evaluation starts. An error at that stage consumes one `evaluationRuns` charge.
 
 When `application.harness` uses `evaluator.agentbench`, ARSI checks the Evaluator configuration before saving recovery settings or exporting a replay. Reference an API key as `${MODEL_API_KEY}` or use native login if the Solver supports it. Watchdog cannot override these credential variables during recovery. The Policy, optimization Agent and other plugins validate their own settings.
@@ -217,9 +224,21 @@ The AgentBench Binding preserves fixed evaluation conditions and binds complete 
 
 When the optimizer needs the public task prompt, set `evaluation.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
 
+To review each question alongside its trajectory and grading feedback before proposing edits, [configure the Harness verifier](verifier.md) with a separate Agent.
+
 InferenceBench takes the workload in `evaluation.workload`, concurrency points in `evaluation.concurrency`, and load-generator settings in `evaluation.target.load`. ARSI supplies the model, endpoint and credential reference in `evaluation.target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `evaluation.target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
 OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. The built-in operator search sets `task.requireReplay: true` for this evaluator. Doctor and evaluator initialization check the `task.json` replay declaration and read the adapter before any evaluation. Standalone assessments can omit this setting and the adapter. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
+
+In `task.json`, `contract.output` accepts one tensor contract or a nonempty array of them. For an array, return a Python tuple in the declared order from both the reference and the candidate. Each output specifies `shape`, `dtype` (`float16`, `bfloat16`, `float32` or `int8`), `contiguous` and `independent`. The SDK checks each tensor and compares integer values exactly.
+
+Strict tensor checks require finite values by default. For a case that intentionally exercises NaN or infinity, set `nonFinite` to `"match-reference"` in its `contract`. Input preservation and output comparisons then require NaNs in the same positions and infinities in the same positions with the same signs. Finite values use the configured tolerances and integers must match exactly. Apply the same checks in `replay.py`.
+
+Set `policy.config.caseIds` to an ordered list of unique IDs from `task.json`. Each case runs separately with its own `seed`. A case can supply a complete `contract` in place of the task default and a `group` label for profile and timing feedback. Make sure `problem.py` generates the input for each seed and `replay.py` accepts the corresponding case and seed. The proposer receives per-case timings in `context/task/case-metrics.json` for multi-case assessments. After a measured performance round, the search history keeps incumbent and candidate times and precision verdicts by group under `experience.evidence.caseGroups`. This includes rejected candidates. RSI verifies these values against the measurements before reusing the history.
+
+Every selected case must pass precision checks. For multiple cases, `latencyMeanMs` is the geometric mean of the SDK mean times across scoring cases. Set `validationOnly: true` to exclude a case from search ranking. Keep at least one scoring case. To report `speedupVsBenchmark`, set a positive fixed reference latency in microseconds (`benchmarkUs`) on every scoring case. The ratio is the geometric mean of those references divided by the corresponding measured latencies in the same unit. `speedupVsReference` uses the SDK reference implementation. Full-call delivery uses the geometric mean of all selected case means, including validation cases.
+
+With the NGO launcher, a compiler error located in the generated kernel source fails the candidate check and provides the diagnostic to the repair step. Toolchain and device failures still stop evaluation. Keep the same evaluator build throughout a search. If the build changes, start a new experiment from the frozen baseline so that all measurements use the same build.
 
 ### Choose and configure an Agent backend
 
@@ -277,12 +296,12 @@ settings:
 
 ### Native CLI backends
 
-- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
+- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Keep API addresses and keys in the CLI configuration.
 - **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
 | Backend                      | Installation and configuration                                                         | Sign in or verify                                                                                    | Recipe `plugin`    |
 | ---------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------ |
-| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex`        | `agent.codex`      |
+| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | [Set up the ARSI Codex home](#codex-session-storage) and verify model access there                   | `agent.codex`      |
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup)                                | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH                          | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."`           | `agent.dsh`        |
 | OpenCode V2                  | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli`        | Run `opencode` to configure and verify model access                                                  | `agent.opencode`   |
@@ -313,7 +332,7 @@ For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --
 
 File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
-During Memory consolidation and recommendation, Claude Code, DSH and OpenCode start independent sessions. They ignore binding session selectors before resolving their values, so an unused session ID can refer to an unset environment variable. Runtime-managed follow-ups can still resume their own session.
+During Dreaming, Claude Code, DSH and OpenCode start independent sessions. They ignore binding session selectors before resolving their values, so an unused session ID can refer to an unset environment variable. Runtime-managed follow-ups can still resume their own session.
 
 When Memory tools are available, Claude Code and OpenCode need the prepared workspace even for read-only tasks. Remove workspace overrides such as `--worktree` or `--dir`. For business tasks with Memory, also omit session-resume options such as `--resume` and `--session`, even in the same project.
 
@@ -327,9 +346,51 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles.                                                                                                                                                                                                                                                                                                                                                            |
 | TRAE CLI    | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys.                                                                                                                                                                                                           |
 
+#### Codex session storage
+
+New experiments using `agent.codex` keep native history in `~/.arsi/codex`. ARSI sets `CODEX_HOME` and `CODEX_SQLITE_HOME` only for its Codex processes, including Doctor. This keeps sessions such as Memory and Watchdog out of your usual desktop history. Existing desktop threads stay in place. Evaluator Solvers have separate settings.
+
+**Before the first run**, configure your provider in that directory or sign in there as the user running ARSI. ARSI does not copy credentials, configuration or skills from your personal Codex home. For a custom directory, replace the default path in these commands.
+
+On macOS or Linux, run
+
+```sh
+(
+  export CODEX_HOME="$HOME/.arsi/codex"
+  export CODEX_SQLITE_HOME="$CODEX_HOME"
+  umask 077
+  mkdir -p "$CODEX_HOME"
+  codex login
+  codex login status
+)
+```
+
+In PowerShell, run
+
+```powershell
+$previousHome = $env:CODEX_HOME
+$previousDb = $env:CODEX_SQLITE_HOME
+try {
+  $env:CODEX_HOME = Join-Path $HOME '.arsi/codex'
+  $env:CODEX_SQLITE_HOME = $env:CODEX_HOME
+  New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
+  codex login
+  codex login status
+} finally {
+  $env:CODEX_HOME = $previousHome
+  $env:CODEX_SQLITE_HOME = $previousDb
+}
+```
+
+Set `ARSI_CODEX_HOME` in the environment that starts ARSI to choose a different absolute directory. To reuse the usual Codex profile and share its history, set `ARSI_CODEX_HOME=inherit` before starting a new experiment.
+
+ARSI records the selected path or `inherit` when it locks the experiment. Keep the directory available for retries and delivery supplements. Experiments locked before this change use `inherit` on resume. For inherited sessions, keep the original user's Codex environment available.
+
 ### Agent permissions
 
-Native clients retain their configured sandbox, network access and approval policies during normal work, Memory review, file delivery and Watchdog modes `basic` and `repair`. In `dangerous` mode, ARSI requests `danger-full-access` without interactive approval for Codex and TRAE. ARSI runs non-interactively and cannot grant a permission requested by the client. A denied action can fail the task. Verify that the chosen Agent can read the supplied files and perform the required operations under its own policy.
+For Codex calls that deliver files, ARSI requests a non-interactive `workspace-write` session in the prepared project. It checks the effective sandbox and approval policy before submitting a turn. Explicit read-only settings block delivery. A native permission profile must permit a writable workspace. On Windows, ARSI requests the unelevated sandbox for that session if no Windows sandbox or permission profile is configured. This does not edit the user's Codex settings.
+
+Other calls retain native settings unless Watchdog selects a dedicated access mode. In `dangerous` mode, ARSI requests `danger-full-access` without interactive approval for Codex and TRAE. ARSI cannot answer interactive permission requests.
 
 Codex and TRAE CLI receive task tools through their app servers. Claude Code, DSH and OpenCode receive an authenticated local MCP endpoint. ARSI registers these tools without adding permission grants and validates each request against the task schema.
 
@@ -372,7 +433,7 @@ is `max-trials` when the candidate limit is reached, `max-proposal-rounds` when
 the round limit is reached first, otherwise `null`. Budget exhaustion is recorded
 at experiment level and preserves the last committed incumbent in `partialOutput`.
 
-The Parameter Agent Proposer reads throughput and latency using `training-summary`. After each iteration, Memory and any explicitly enabled Reflection reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
+The Parameter Agent Proposer reads throughput and latency using `training-summary`. By default, Memory records each call and runs Dreaming once on normal completion and explicitly enabled Reflection runs every third iteration. Both reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
 
 This is reusable single-file configuration-search orchestration: objectives,
 research methods and specialist roles come from the Recipe and its resources.
@@ -434,6 +495,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Optuna Proposer                                 | `maxSamplingAttempts`                              | Maximum sampling attempts across the search, including duplicate combinations that skip evaluation; `policy.config.maxTrials` separately limits evaluations. | No additional sampling-attempt limit.                                                                             |
 | Memory or Reflection                            | `budget.timeoutSeconds`                            | Maximum wall time per Memory or Reflection invocation, in seconds.                                                                                           | No additional time limit.                                                                                         |
 | Memory                                          | `evidence.maxMaterialBytes`                        | Maximum bytes per new item of evidence saved or pushed.                                                                                                      | `262144` bytes.                                                                                                   |
+| Memory | `evidence.candidateSnapshots` | Save eligible candidate source files for [on-demand inspection](memory.md#share-candidate-source-on-demand) in the training view. Use `changed` or `full`. | Omitted, capture off. |
 | Reflection                                      | `budget.evidenceBytes`                             | Maximum bytes in projected evidence.                                                                                                                         | No additional module-level byte limit.                                                                            |
 | Target                                          | `entries[].content.maxBytes`                       | Maximum content size per file in the Target entry, in bytes.                                                                                                 | The Target sets no per-file size limit.                                                                           |
 | Target                                          | `constraints.maxChangedFiles`                      | Maximum changed files in one candidate commit.                                                                                                               | The Target sets no changed-file count limit.                                                                      |
@@ -442,4 +504,4 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Policy call step                                | `steps[].with.editConstraints.maxChangedBytes`     | When supported by the contract, limit the total changed-file content size for this edit, in bytes.                                                           | No additional per-edit byte limit; existing constraints such as the Target still apply.                           |
 | Policy call step                                | `steps[].with.editConstraints.maxChangedSubtrees`  | Maximum number of Target entries whose file or directory scopes a candidate edit may change.                                                                 | No limit on the number of Target entries affected by this edit.                                                   |
 
-Codex calls with native expert roles retain their parent rollout so full-context delegation can fork it. Calls without roles remain ephemeral. Search behavior follows the native Codex configuration.
+Codex retains the parent thread for native expert delegation. It also keeps threads for session recovery and possible delivery supplements. Other calls use temporary threads. Search behavior follows the native Codex configuration.

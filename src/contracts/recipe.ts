@@ -93,8 +93,12 @@ export interface RecipeDeclaration {
   };
   bindings?: Record<string, BindingDeclaration>;
   budget?: Record<string, number>;
-  /** JSON pointers into the final output. Both references must resolve in this experiment. */
-  delivery?: { candidateRef: string; measurementRef: string };
+  /** JSON pointers into the final output. The optional baseline must measure the initial candidate on the same workload. */
+  delivery?: {
+    candidateRef: string;
+    measurementRef: string;
+    baselineMeasurementRef?: string;
+  };
   watchdog?: WatchdogConfig | false;
   memory?: RuntimeEvolutionDeclaration;
   reflection?: RuntimeEvolutionDeclaration;
@@ -116,6 +120,8 @@ export const bindingDeclarationSchema = {
   },
   additionalProperties: false,
 };
+
+const deliveryPointer = { type: 'string', pattern: '^/(?:[^~]|~[01])+$' };
 
 export const recipeDeclarationSchema: JsonSchema = {
   type: 'object',
@@ -182,8 +188,9 @@ export const recipeDeclarationSchema: JsonSchema = {
     delivery: {
       type: 'object',
       properties: {
-        candidateRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
-        measurementRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
+        candidateRef: deliveryPointer,
+        measurementRef: deliveryPointer,
+        baselineMeasurementRef: deliveryPointer,
       },
       required: ['candidateRef', 'measurementRef'],
       additionalProperties: false,

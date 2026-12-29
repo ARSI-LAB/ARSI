@@ -55,6 +55,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'verifier.harness',
     ]);
     assert.deepEqual(catalog.policies.sort(), [
       'policy.gepa',

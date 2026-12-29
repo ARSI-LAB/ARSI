@@ -12,11 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  JsonObject,
-  JsonValue,
-  RuntimeContext,
-} from '../../contracts/index.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import {
   evaluationFeedbackSchema,
   measurementEvidenceSchema,
@@ -31,24 +27,69 @@ import {
   sdkConditionsSchema,
   sdkProvenanceSchema,
   sdkDetailsSchema,
+  sdkCaseSummarySchema,
 } from './measurement-schema.js';
 import { projectMetricProfile } from '../shared/operator-attempt/metric-evidence.js';
-import type { SdkOperatorResult } from './result.js';
+import { caseConditions, caseSummary, type CaseRun } from './case-summary.js';
+import type { OperatorbenchInput } from '../../contracts/plugin-types/operatorbench.js';
 
-export async function recordSdkMeasurement(
-  result: SdkOperatorResult,
-  candidateRef: string,
-  caseId: string,
-  source: {
-    artifactRef: string;
-    sourceDigest: string;
-    sourceBundleDigest: string;
-  },
-  conditions: JsonObject,
-  entries: JsonValue[],
+type Source = {
+  artifactRef: string;
+  sourceDigest: string;
+  sourceBundleDigest: string;
+};
+
+function metricWriter(
   context: RuntimeContext,
-  operation: 'evaluate' | 'profile' | 'full-call',
-): Promise<string> {
+  rawRef: string,
+  isFullCall: boolean,
+  grouped = false,
+) {
+  return async (
+    id: string,
+    unit: string,
+    value: number | null,
+    pointer: string,
+  ): Promise<JsonObject> => {
+    const definitionRef = await definition(
+      context.artifacts,
+      id,
+      unit,
+      'scalar',
+      `${isFullCall ? 'kernel-full-call/v1' : 'kernel-v1'} ${id}`,
+      grouped
+        ? id === 'candidateValid'
+          ? 'all selected cases passed'
+          : isFullCall
+            ? 'geometric mean over all selected cases'
+            : 'geometric mean over scoring cases'
+        : 'single fixed case; native mean',
+    );
+    return value === null
+      ? {
+          definitionRef,
+          status: 'unavailable',
+          value: null,
+          reason: 'No confirmed measurement',
+          source: { artifactRef: rawRef, pointer },
+        }
+      : {
+          definitionRef,
+          status: 'available',
+          value: { kind: 'scalar', value },
+          source: { artifactRef: rawRef, pointer },
+        };
+  };
+}
+
+async function caseItem(
+  { result, selected, entries }: CaseRun,
+  source: Source,
+  conditions: JsonObject,
+  context: RuntimeContext,
+  operation: OperatorbenchInput['action'],
+): Promise<{ item: JsonObject; rawRef: string }> {
+  const caseId = selected.id;
   const rawRef = await context.artifacts.putJson(result.native);
   const completed =
     result.status === 'completed' && result.cleanup === 'confirmed';
@@ -66,35 +107,7 @@ export async function recordSdkMeasurement(
       : completed
         ? 'succeeded'
         : result.status;
-  const scalar = async (
-    id: string,
-    unit: string,
-    value: number | null,
-    pointer: string,
-  ): Promise<JsonObject> => {
-    const definitionRef = await definition(
-      context.artifacts,
-      id,
-      unit,
-      'scalar',
-      `${isFullCall ? 'kernel-full-call/v1' : 'kernel-v1'} ${id}`,
-      'single fixed case; native mean',
-    );
-    return value === null
-      ? {
-          definitionRef,
-          status: 'unavailable',
-          value: null,
-          reason: 'No confirmed measurement',
-          source: { artifactRef: rawRef, pointer },
-        }
-      : {
-          definitionRef,
-          status: 'available',
-          value: { kind: 'scalar', value },
-          source: { artifactRef: rawRef, pointer },
-        };
-  };
+  const scalar = metricWriter(context, rawRef, isFullCall);
   const pointer = '/snapshot/records/0/result/payload/details';
   const metrics = isProfile
     ? {}
@@ -137,7 +150,7 @@ export async function recordSdkMeasurement(
             }),
       };
   entries.push({
-    id: 'native-sdk',
+    id: caseId + '/native-sdk',
     kind: 'operator-sdk-result',
     artifactRef: rawRef,
     mediaType: 'application/json',
@@ -224,22 +237,92 @@ export async function recordSdkMeasurement(
     evaluationFeedbackSchema,
     feedback,
   );
-  const catalog = {
-    schemaVersion: 'rsi.measurement-items/v1',
-    items: [
-      {
-        id: caseId,
-        subject: { kind: 'operator-case', id: caseId, parameters: null },
-        status,
-        coverage: valid ? 'complete' : 'partial',
-        comparisonKey,
-        metrics,
-        evaluation,
-        evidenceIndexRef,
-        details: detailRef,
-      },
-    ],
+  return {
+    rawRef,
+    item: {
+      id: caseId,
+      subject: { kind: 'operator-case', id: caseId, parameters: null },
+      status,
+      coverage: valid ? 'complete' : 'partial',
+      comparisonKey,
+      metrics,
+      evaluation,
+      evidenceIndexRef,
+      details: detailRef,
+    },
   };
+}
+
+export async function recordSdkMeasurement(
+  runs: CaseRun[],
+  candidateRef: string,
+  source: Source,
+  identity: JsonObject,
+  context: RuntimeContext,
+  operation: OperatorbenchInput['action'],
+  grouped: boolean,
+): Promise<string> {
+  const items: JsonObject[] = [];
+  let rawRef = '';
+  for (const run of runs) {
+    const built = await caseItem(
+      run,
+      source,
+      { ...identity, evaluation: run.result.conditions },
+      context,
+      operation,
+    );
+    items.push(built.item);
+    rawRef = built.rawRef;
+  }
+  const catalog = { schemaVersion: 'rsi.measurement-items/v1', items };
+  const first = items[0]!;
+  const result = runs.at(-1)!.result;
+  const status = items.at(-1)!.status;
+  const valid = items.every((item) => item.coverage === 'complete');
+  const conditions = {
+    ...identity,
+    evaluation: grouped ? caseConditions(runs, operation) : result.conditions,
+  };
+  const comparisonKey = valid ? digest(conditions) : null;
+  const entries = runs.flatMap((r) => r.entries);
+  const evidenceIndexRef = await context.artifacts.putJson({
+    schemaVersion: 'rsi.measurement-evidence/v1',
+    entries,
+  });
+  let metrics = object(first.metrics);
+  let detailRef = object(first.details);
+  if (grouped) {
+    const summary = caseSummary(runs, operation);
+    detailRef = await typed(
+      context,
+      'rsi.operator-case-summary/v1',
+      sdkCaseSummarySchema,
+      summary,
+    );
+    rawRef = String(detailRef.artifactRef);
+    const scalar = metricWriter(
+      context,
+      rawRef,
+      operation === 'full-call',
+      true,
+    );
+    metrics = {};
+    for (const [id, value] of Object.entries(object(summary.metrics))) {
+      const unit =
+        id === 'candidateValid'
+          ? 'boolean'
+          : id.endsWith('Ms')
+            ? 'ms'
+            : 'ratio';
+      metrics[id] = await scalar(
+        id,
+        unit,
+        typeof value === 'number' ? value : null,
+        '/metrics/' + id,
+      );
+    }
+  }
   const now = new Date().toISOString();
   const measurement = object({
     schemaVersion: 'rsi.measurement/v1',
@@ -249,7 +332,7 @@ export async function recordSdkMeasurement(
     candidateRef,
     evaluator: {
       pluginId: 'evaluator.operatorbench',
-      implementationDigest: conditions.adapterDigest,
+      implementationDigest: identity.adapterDigest,
     },
     startedAt: now,
     finishedAt: status === 'unknown' ? null : now,
@@ -271,8 +354,8 @@ export async function recordSdkMeasurement(
         sourceDigest: source.sourceDigest,
         sourceBundleDigest: source.sourceBundleDigest,
         artifactRef: source.artifactRef,
-        runId: result.runId,
-        attemptId: result.attemptId,
+        runId: grouped ? null : result.runId,
+        attemptId: grouped ? null : result.attemptId,
         realNpuRuns: null,
         cleanup: result.cleanup,
       },

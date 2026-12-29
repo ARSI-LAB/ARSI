@@ -14,7 +14,18 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { route, parseRoute } from '../../web/app/routing.js';
+import { route, parseRoute, viewRequest } from '../../web/app/routing.js';
+
+test('an outgoing measurement view stops polling on navigation to Memory, another tab or another experiment', () => {
+  const request = (hash: string) =>
+    viewRequest('run', 'measurements', parseRoute(hash));
+  const active = request(route('run', 'measurements', 'base'));
+  assert.equal(active?.path, '/run/views/measurements?candidate=base');
+  assert.equal(request(route(null, 'memory')), null);
+  assert.equal(request(route('run', 'policy')), null);
+  assert.equal(request(route('other', 'measurements')), null);
+});
+
 test('experiment routes normalize unknown views and existing Configuration links', () => {
   assert.equal(
     parseRoute('#experiment=example&view=configuration').view,

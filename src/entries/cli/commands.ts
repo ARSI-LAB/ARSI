@@ -111,10 +111,46 @@ export async function runCommand(
     )
     .addHelpText(
       'after',
-      '\nRun facts are saved in .rsi/ under the current directory.\nExtensions load from ~/.arsi/plugins/<name>/index.mjs by default.\nEach plugin directory must contain index.mjs exporting register(registry).',
+      '\nRun facts are saved in .rsi/ under the current directory.\nExtensions load from ~/.arsi/plugins/<name>/index.mjs by default.\nEach plugin directory must contain index.mjs exporting register(registry, contracts).',
     );
   const commandOptions = addLogOptions(program, context.defaults);
   registerNativeDelivery(program, runJson, runStandalone);
+  const recipeCommands = program
+    .command('recipe')
+    .description('Inspect Recipes and export bundled starters');
+  recipeCommands
+    .command('schema')
+    .description('Show the standard Recipe declaration schema')
+    .action((_options: unknown, command: Command) =>
+      runStandalone(
+        command,
+        async () =>
+          (await import('../../contracts/recipe.js')).recipeDeclarationSchema,
+      ),
+    );
+  recipeCommands
+    .command('inspect <recipe.yaml>')
+    .description(
+      'Validate a Recipe and show resolved bindings and limits without running doctor',
+    )
+    .action((file: string, _options: unknown, command: Command) =>
+      runJson(command, (runtime) => inspectRecipe(file, runtime)),
+    );
+  recipeCommands
+    .command('export <id>')
+    .description(
+      'Copy a bundled Recipe and its resources without starting a run',
+    )
+    .requiredOption(
+      '--to <directory>',
+      'New directory under an existing parent',
+    )
+    .action((id: string, options: { to: string }, command: Command) =>
+      runStandalone(command, async () => {
+        const { exportRecipe } = await import('./recipes.js');
+        return exportRecipe(id, options.to);
+      }),
+    );
   program
     .command('policy')
     .description('Check Policy files and Recipe bindings')
@@ -124,26 +160,35 @@ export async function runCommand(
       '--recipe <file>',
       'Check the selected Policy, bindings and configuration',
     )
-    .action((file: string, options: { recipe?: string }, command: Command) =>
-      runJson(command, async ({ registry, manager }) => {
-        const { Policy } = await import('../../runtime/policy/policy.js');
-        const policy = await Policy.load(resolve(file), registry);
-        if (options.recipe) {
-          const { Recipe } = await import('../../runtime/loaders/recipe.js');
-          const recipe = await Recipe.load(resolve(options.recipe), registry, {
-            rootDirectory: manager.rootDirectory,
-            runtimeDirectory: manager.directory,
-          });
-          if (recipe.policy.digest !== policy.digest)
-            throw new Error('The Recipe selects a different Policy');
-        }
-        return {
-          valid: true,
-          id: policy.id,
-          digest: policy.digest,
-          checkpoints: policy.checkpoints,
-        };
-      }),
+    .option(
+      '--cases <file>',
+      'Check trusted TS Policy branches with scripted inputs and scalar metrics (requires --recipe)',
+    )
+    .action(
+      (
+        file: string,
+        options: { recipe?: string; cases?: string },
+        command: Command,
+      ) =>
+        runJson(command, async (runtime) => {
+          if (options.cases !== undefined && !options.recipe)
+            throw new Error('--cases requires --recipe');
+          const { Policy } = await import('../../runtime/policy/policy.js');
+          const policy = await Policy.load(resolve(file), runtime.registry);
+          const checked = options.recipe
+            ? await inspectRecipe(options.recipe, runtime, {
+                digest: policy.digest,
+                cases: options.cases,
+              })
+            : undefined;
+          return {
+            valid: true,
+            id: policy.id,
+            digest: policy.digest,
+            checkpoints: policy.checkpoints,
+            ...(checked?.cases && { cases: checked.cases }),
+          };
+        }),
     );
 
   installationOptions(program.command('run <recipe.yaml>'))
@@ -155,8 +200,13 @@ export async function runCommand(
       'Allow personal credentials in trusted local Docker tasks during this run',
     )
     .action(runExperiment);
-  installationOptions(program.command('doctor <recipe.yaml>'))
-    .description('Check experiment configuration and runtime prerequisites')
+  installationOptions(program.command('doctor <target> [name]'))
+    .description('Check a Recipe, agents, or agent <name> [--model]')
+    .addHelpText(
+      'after',
+      '\n  arsi doctor <recipe.yaml>\n  arsi doctor agents\n  arsi doctor agent codex --model',
+    )
+    .option('--model [id]', 'List visible Codex models or check a catalog ID')
     .option(
       '--id <experiment-id>',
       'Read baseline artifacts from this experiment',
@@ -165,13 +215,15 @@ export async function runCommand(
     .action(runDoctorCommand);
   program
     .command('list')
-    .description('List experiments, plugins, or policies')
+    .description('List experiments, bundled recipes, plugins, or policies')
     .addArgument(
       new Argument('[kind]').choices([
         'plugin',
         'plugins',
         'policy',
         'policies',
+        'recipe',
+        'recipes',
       ]),
     )
     .action(list);
@@ -213,11 +265,45 @@ export async function runCommand(
   program
     .command('show <experiment-id>')
     .description('Show an experiment')
+    .addOption(
+      new Option(
+        '--summary',
+        'Show observed status, usage, limits and measurement outcomes',
+      ).conflicts('checkpoint'),
+    )
     .option(
       '--checkpoint',
       'Read committed partial output if the process did not save a terminal result',
     )
     .action(showExperiment);
+  program
+    .command('measurements <experiment-id>')
+    .description('Read recorded candidate metrics and coverage')
+    .option(
+      '--items <measurement-ref>',
+      'Read item metrics for one measurement',
+    )
+    .option('--offset <count>', 'Number of measurements to skip', '0')
+    .option('--limit <count>', 'Page size (1–100)', '50')
+    .action(
+      (
+        id: string,
+        options: { offset: string; limit: string; items?: string },
+        command: Command,
+      ) =>
+        runJson(command, ({ manager }) => {
+          const offset = Number(options.offset);
+          const limit = Number(options.limit);
+          return options.items === undefined
+            ? manager.observations.measurements(id, offset, limit)
+            : manager.observations.metricRecords(
+                id,
+                offset,
+                limit,
+                options.items,
+              );
+        }),
+    );
   program
     .command('history <experiment-id>')
     .description('Read committed experiment events after a sequence number')
@@ -284,7 +370,7 @@ export async function runCommand(
   );
   memory
     .command('backfill <experiment-id>')
-    .description('Consolidate pending calls from a saved experiment')
+    .description('Review selected Sessions from a saved experiment')
     .option(
       '--config <file>',
       'Replace the saved Memory settings for this backfill',
@@ -296,7 +382,7 @@ export async function runCommand(
     )
     .option(
       '--dry-run',
-      'Preview settings and pending calls without writing, contacting Git, or running Agents',
+      'Preview settings and source calls without writing, contacting Git, or running Agents',
     )
     .action(
       (
@@ -328,14 +414,14 @@ export async function runCommand(
       .command(action + ' <file>')
       .description(
         action === 'export'
-          ? 'Export the graph and its referenced materials as JSON'
+          ? 'Export versioned topics and their referenced materials as JSON'
           : 'Import an exported experience library',
       )
       .option('--library <name>', 'Select the local library', 'default');
     if (action === 'import')
       transfer.option(
         '--replace',
-        'Replace the graph in a library that has never been shared',
+        'Replace topics in a library that has never been shared',
       );
     transfer.action(
       (
@@ -528,16 +614,46 @@ export async function runCommand(
 
   function runDoctorCommand(
     recipePath: string,
+    name: string | undefined,
     {
+      model,
       json = false,
       id,
       home,
       scope,
       executable,
-    }: NativeOptions & { json?: boolean; id?: string },
+    }: NativeOptions & {
+      json?: boolean;
+      id?: string;
+      model?: boolean | string;
+    },
     command: Command,
   ): Promise<void> {
     return runAction(command, async () => {
+      if (recipePath === 'agents' || recipePath === 'agent') {
+        if (id || home || scope)
+          throw new Error('--id, --home and --scope require a Recipe');
+        if (
+          recipePath === 'agents' &&
+          (name || model !== undefined || executable)
+        )
+          throw new Error('Use arsi doctor agent <name> for a single agent');
+        if (recipePath === 'agent' && !name)
+          throw new Error('Expected arsi doctor agent <name>');
+        const { diagnoseAgents } = await import('./agent-doctor.js');
+        const { registry } = await openRuntime();
+        return diagnoseAgents(registry, {
+          name,
+          model,
+          executable,
+          json,
+          signal: context.signal,
+        });
+      }
+      if (name !== undefined || model !== undefined)
+        throw new Error(
+          'Use arsi doctor agent codex --model for model discovery',
+        );
       const { runDoctor } = await import('../../runtime/doctor/index.js');
       const report = await runDoctor(recipePath, {
         native: overrides({ home, scope, executable }),
@@ -558,11 +674,57 @@ export async function runCommand(
     });
   }
 
+  async function inspectRecipe(
+    file: string,
+    { registry, manager }: Runtime,
+    check?: { digest: string; cases: string | undefined },
+  ) {
+    const { Recipe } = await import('../../runtime/loaders/recipe.js');
+    const recipe = await Recipe.load(resolve(file), registry, {
+      rootDirectory: manager.rootDirectory,
+      runtimeDirectory: manager.directory,
+    });
+    try {
+      if (check && check.digest !== recipe.policy.digest)
+        throw new Error('The Recipe selects a different Policy');
+      const cases =
+        check?.cases !== undefined
+          ? await (
+              await import('./policy-cases.js')
+            ).checkPolicyCases(recipe, resolve(check.cases), context.signal)
+          : undefined;
+      // Plugin settings and Policy inputs can contain private data.
+      return {
+        ...(cases && { cases }),
+        id: recipe.id,
+        application: recipe.application.pluginId,
+        policy: recipe.policy.id,
+        policyDigest: recipe.policy.digest,
+        bindings: Object.fromEntries(
+          Object.entries(recipe.bindings).map(([name, binding]) => [
+            name,
+            binding.pluginId,
+          ]),
+        ),
+        budget: recipe.budget,
+        watchdog: recipe.watchdog && recipe.watchdog.mode,
+        memory: Boolean(recipe.memory),
+        reflection: Boolean(recipe.reflection),
+      };
+    } finally {
+      await recipe.localRegistry?.dispose();
+    }
+  }
+
   function list(
     kind: string | undefined,
     _options: unknown,
     command: Command,
   ): Promise<void> {
+    if (kind === 'recipe' || kind === 'recipes')
+      return runStandalone(command, async () =>
+        (await import('./recipes.js')).listRecipes(),
+      );
     return runJson(command, async ({ manager, registry }) => {
       if (!kind) {
         const { includeWatchdogStartups } = await import(
@@ -580,15 +742,18 @@ export async function runCommand(
 
   function showExperiment(
     id: string,
-    options: { checkpoint?: boolean },
+    options: { checkpoint?: boolean; summary?: boolean },
     command: Command,
   ): Promise<void> {
     return runJson(command, async ({ manager }) => {
       if (
-        (await optionalFact(manager.facts, 'watchdog-startups', id)) &&
-        !(await optionalFact(manager.facts, 'experiments', id))
+        options.summary ||
+        ((await optionalFact(manager.facts, 'watchdog-startups', id)) &&
+          !(await optionalFact(manager.facts, 'experiments', id)))
       ) {
-        return manager.observations.overview(id);
+        return manager.observations.overview(id, {
+          includeMeasurementCounts: options.summary,
+        });
       }
       return manager.get(id, options);
     });
@@ -647,17 +812,20 @@ export async function runCommand(
         throw new Error(
           'Dashboard requires a .rsi directory in the current working directory. Run it from your experiment workspace.',
         );
-      const runtime = await openRuntime();
+      const directory = resolve('.rsi');
       const { createServer } = await import('../web/server.js');
       const tracerUrl = tracer ? evaluatorTracerUrl : undefined;
-      const server = await createServer(runtime, { publicReadOnly, tracerUrl });
+      const server = await createServer(
+        { directory, openRuntime },
+        { publicReadOnly, tracerUrl },
+      );
       attachWebLogging(server);
       try {
         const address = await server.listen({
           host: publicReadOnly ? '0.0.0.0' : '127.0.0.1',
           port,
         });
-        if (tracer) await startEvaluatorTracer(runtime.manager.directory);
+        if (tracer) await startEvaluatorTracer(directory);
         logDashboardListening(address, port, publicReadOnly, tracerUrl);
         await aborted(context.signal, server);
       } finally {

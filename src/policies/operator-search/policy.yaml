@@ -14,6 +14,7 @@
 
 schemaVersion: rsi.policy/v1
 id: policy.operator-search
+description: Search and repair kernel implementations for one operator case, then verify the delivery candidate.
 input_schema:
   $ref: ../../contracts/policies/candidate-input.yaml
 input:

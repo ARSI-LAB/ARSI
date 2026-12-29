@@ -155,6 +155,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
   await writeFile(
     reflection,
     JSON.stringify({
+      trigger: { every: 1 },
       targets: {
         include: { proposer: ['promptsDirectory'], summarizer: ['promptFile'] },
       },

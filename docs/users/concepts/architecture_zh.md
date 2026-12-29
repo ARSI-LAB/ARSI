@@ -59,7 +59,7 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 
 ## RuntimeContext
 
-**RuntimeContext（运行上下文）** 是插件访问 Runtime 服务的入口，在每次调用时传给 Application 对应动作的处理函数或其他插件的 `execute`。它提供当前实验、调用信息和取消信号，以及读取数据、管理工作区、调用其他插件等能力。
+**RuntimeContext（运行上下文）** 是插件访问 Runtime 服务的入口，在每次调用时传给插件实例的 `execute`。它提供当前实验、调用信息和取消信号，以及读取数据、管理工作区、调用其他插件等能力。
 
 例如，`candidateRef` 是候选记录的标识，插件通过 `context.readCandidate(candidateRef)` 读取对应记录。完整接口见[使用 RuntimeContext](../guides/writing-plugins_zh.md#使用-runtimecontext)和 [Runtime 服务接口](../../../src/contracts/runtime/services.ts)。
 
@@ -80,7 +80,7 @@ Memory 和 Reflection 默认使用 `training`。需要对评判结果盲测时�
 
 ## 插件级自进化
 
-Memory 将发现整理到项目内指定的经验库，为接入的 Agent 提供推荐和查询工具。Reflection 修订选定的插件资源。Policy 和 Recipe 可通过外部文件配置触发时机、证据范围和目标。
+Memory 根据实验事实生成 Session 目录，将有证据的发现发布到按版本保存的 Global 经验库。获授权的 Agent 按需查询两层记录。Reflection 修订选定的插件资源。Policy 和 Recipe 可通过文件配置触发时机、证据和目标。
 
 具体配置与更新生效方式见 [Memory 使用指南](../guides/memory_zh.md)和 [Reflection 使用指南](../guides/reflection_zh.md)；可用实现见[内置组件](../guides/built-in-components_zh.md)。
 

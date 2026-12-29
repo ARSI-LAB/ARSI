@@ -13,8 +13,6 @@
 // limitations under the License.
 
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import {
   memoryStageContract,
   agentContract,
@@ -67,41 +65,6 @@ export function scriptedAgent(
 export function messageData(text: string): JsonObject {
   return object(JSON.parse(text.slice(text.lastIndexOf('\n') + 1)));
 }
-export function assignments(data: JsonObject): JsonObject[] {
-  if (!Array.isArray(data.calls)) throw new Error('Missing call list');
-  return data.calls.map((call) => ({
-    calls: [{ origin: object(call).origin, callId: object(call).callId }],
-    focus: 'Verify execution.',
-  }));
-}
-export async function listAssignment(
-  data: JsonObject,
-  ctx: RuntimeContext,
-): Promise<JsonObject> {
-  const calls = object(data.task).calls;
-  if (!Array.isArray(calls)) throw new Error('Missing assigned calls.');
-  const first = object(calls[0]);
-  return object(
-    await ctx.callAgentTool('memory_read', {
-      origin: string(first.origin),
-      callId: string(first.callId),
-    }),
-  );
-}
-async function readMaterial(ctx: RuntimeContext, ref: string): Promise<string> {
-  const file = object(await ctx.callAgentTool('material_path', { ref }));
-  return readFile(join(ctx.agentProject!, string(file.path)), 'utf8');
-}
-export async function inspectAssignment(
-  data: JsonObject,
-  ctx: RuntimeContext,
-): Promise<JsonObject> {
-  const catalog = await listAssignment(data, ctx);
-  if (!Array.isArray(catalog.materials)) throw new Error('Missing materials.');
-  if (catalog.materials.length)
-    await readMaterial(ctx, string(object(catalog.materials[0]).ref));
-  return catalog;
-}
 export async function submit(
   ctx: RuntimeContext,
   input: JsonObject,
@@ -109,79 +72,87 @@ export async function submit(
   await ctx.callAgentTool('submit_result', input);
   return { text: 'Finished.' };
 }
-export function reviewed(ctx: RuntimeContext): Promise<AgentOutput> {
-  return submit(ctx, { reviewed: true, report: 'Verified.' });
-}
-
-/** A deterministic Agent backend for integration with real Policy and measurement fixtures. */
+/** Exercise selective reads against the real training view and publish a single supported lesson. */
 export async function reviewMeasurements(
   input: JsonObject,
   ctx: RuntimeContext,
   lesson: string,
   onLead?: (data: JsonObject) => void,
 ): Promise<JsonObject | undefined> {
-  if (ctx.bindingId === '_recommender') {
-    const hits = await ctx.callAgentTool('memory_search', {});
-    if (!Array.isArray(hits) || !hits.length)
-      throw new Error('No topic to recommend.');
-    const topic = object(
-      await ctx.callAgentTool('memory_read', { id: object(hits[0]).id }),
-    );
-    if (!Array.isArray(topic.observations)) throw new Error('No observations.');
-    return submit(ctx, { observationIds: [object(topic.observations[0]).id] });
-  }
   if (
-    input.memory ||
     !Array.isArray(input.tools) ||
-    !input.tools.some((tool) => object(tool).name === 'memory_search')
+    !input.tools.some((tool) => object(tool).name === 'submit_result') ||
+    !input.tools.some((tool) => object(tool).name === 'session_query')
   )
     return;
   const data = messageData(string(input.message));
-  if (Array.isArray(data.calls)) {
+  if (Array.isArray(data.overview)) {
     onLead?.(data);
-    const calls = data.calls.map((item) => ({
-      origin: object(item).origin,
-      callId: object(item).callId,
-    }));
+    const sessions = data.overview.map((row) => object(row).sessionId!);
     return submit(ctx, {
-      tasks: [{ focus: 'Check training measurements', calls }],
+      tasks: [
+        { id: 'train', question: 'Check training measurements', sessions },
+      ],
+      findings: [],
     });
   }
-  if (data.task) {
-    const calls = object(data.task).calls;
-    if (!Array.isArray(calls)) throw new Error('Missing calls.');
-    const refs: string[] = [];
-    for (const ref of calls) {
-      const catalog = object(
-        await ctx.callAgentTool('memory_read', object(ref)),
+  if (Array.isArray(data.findings)) {
+    const current = object(
+      await ctx.callAgentTool('global_query', { topic: 'Measured changes' }),
+    );
+    const exists =
+      Array.isArray(current.items) &&
+      current.items.some((item) => object(item).finding === lesson);
+    return submit(ctx, {
+      report: 'Reviewed training receipts.',
+      topics: exists
+        ? []
+        : [
+            {
+              id: 'T01',
+              category: 'Evaluation',
+              topic: 'Measured changes',
+              summary: 'Review training outcomes',
+              findings: data.findings.map((item) => object(item).id!),
+            },
+          ],
+    });
+  }
+  const sessions = object(data.task).sessions;
+  if (!Array.isArray(sessions)) throw new Error('Missing Sessions');
+  const refs = new Set<string>();
+  for (const sessionId of sessions) {
+    const links = new Set<string>();
+    for (let page = 1; ; page++) {
+      const result = object(
+        await ctx.callAgentTool('session_query', { sessionId, page }),
       );
-      if (!Array.isArray(catalog.materials))
-        throw new Error('Missing materials.');
-      const measurements = catalog.materials
-        .map((item) => object(item))
-        .filter((material) =>
-          string(material.name).startsWith('measurement measurement-'),
-        );
-      if (!measurements.length && catalog.materials.length)
-        await readMaterial(ctx, string(object(catalog.materials[0]).ref));
-      for (const material of measurements) {
-        const content = await readMaterial(ctx, string(material.ref));
-        if (/score/i.test(content)) refs.push(string(material.ref));
+      if (!Array.isArray(result.items)) throw new Error('Missing receipts');
+      for (const row of result.items) {
+        const ids = object(row).links;
+        if (Array.isArray(ids))
+          for (const id of ids)
+            if (/^M\d+$/.test(string(id))) links.add(string(id));
       }
+      if (!result.nextPage) break;
     }
-    const topics = await ctx.callAgentTool('memory_search', {});
-    if (!Array.isArray(topics)) throw new Error('Expected search results.');
-    if (!topics.length && refs.length) {
-      await ctx.callAgentTool('memory_write', {
-        topic: 'Measured changes',
-        changes: [
-          {
-            op: 'add_observation',
-            observation: { finding: lesson, evidence: refs },
-          },
-        ],
-      });
+    for (const id of links) {
+      const detail = object(
+        await ctx.callAgentTool('session_query', { sessionId, id }),
+      );
+      if (/score|metric/i.test(string(detail.text)))
+        refs.add(string(detail.evidence));
     }
   }
-  return reviewed(ctx);
+  return submit(ctx, {
+    findings: refs.size
+      ? [
+          {
+            finding: lesson,
+            conditions: { split: 'train' },
+            evidence: [...refs],
+          },
+        ]
+      : [],
+  });
 }

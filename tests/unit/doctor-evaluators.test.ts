@@ -268,8 +268,13 @@ test('SDK diagnostics stop at the first failure and retain unsupported scope on 
     checks.find((check) => check.id === 'sdk-doctor')?.reason ?? '',
     /rejected its API key/,
   );
-  const success = await createAgentbenchDoctor(async () => ({
+  const success = await createAgentbenchDoctor(async ({ configPath }) => ({
     ...report,
+    network: {
+      ...report.network,
+      retryCommand: `arsi-evaluator doctor '${configPath}'`,
+      recommendedCommand: `arsi-evaluator doctor '${configPath}' --network mirrors.yaml`,
+    },
     checks: report.checks.filter((check) => check.status !== 'failed'),
   }))(ctx);
   assert.equal(
@@ -282,7 +287,12 @@ test('SDK diagnostics stop at the first failure and retain unsupported scope on 
   );
   const network = success.checks.find((check) => check.id === 'sdk.network');
   assert.equal(network?.status, 'unchecked');
-  assert.match(JSON.stringify(network?.details), /remote node unavailable/);
+  assert.deepEqual(network?.details, report.network);
+  assert.deepEqual(
+    success.checks.find((check) => check.id === 'sdk-doctor')?.details?.network,
+    report.network,
+  );
+  assert.match(network?.reason ?? '', /arsi doctor/);
 });
 
 test('relative SDK network configuration follows the launch directory rather than probe storage', async (t) => {

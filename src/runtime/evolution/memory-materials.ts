@@ -24,7 +24,10 @@ import { secretValues } from '../../shared/secrets.js';
 import { readAgentTrace } from '../storage/agent-records.js';
 import { bodyKeys, candidateLinks } from '../storage/history.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
-import { projectMeasurementTrainingFeedback } from '../services/facts/evidence.js';
+import {
+  evidenceReadLimit,
+  projectMeasurementTrainingFeedback,
+} from '../services/facts/evidence.js';
 import { measuredEnvironment, memoryProjection } from './memory-visibility.js';
 import {
   containsFeedback,
@@ -40,7 +43,7 @@ import {
 } from './memory-history.js';
 import type { MemoryConfig } from './schema.js';
 
-async function expand(
+export async function expand(
   ctx: RuntimeContext,
   record: JsonObject,
 ): Promise<JsonObject> {
@@ -105,19 +108,25 @@ async function trace(path: string, execution: boolean): Promise<JsonValue[]> {
   return result;
 }
 
-type Add = (
-  name: string,
-  role: RuntimeEvolutionEvidenceView,
-  value: JsonValue,
-) => void;
+interface Catalog {
+  entries: CatalogEntry[];
+  add(
+    name: string,
+    role: RuntimeEvolutionEvidenceView,
+    value: JsonValue,
+    position?: number,
+  ): void;
+}
 async function measurementMaterials(
   context: RuntimeContext,
   config: MemoryConfig,
   ref: string,
   owner: string,
-  add: Add,
+  projectionBudget: { remaining: number },
+  { entries, add }: Catalog,
 ): Promise<void> {
   const m = await context.readMeasurement(ref);
+  context.signal.throwIfAborted();
   if (
     m.experimentId !== context.experimentId ||
     m.ref !== ref ||
@@ -164,14 +173,33 @@ async function measurementMaterials(
     }
   }
   if (typeof m.evidenceIndexRef === 'string') {
+    // Keep the index before its files while releasing each intermediate projection.
+    const indexPosition = entries.length;
     const evidence = await projectEvidenceFiles({
       measurements: [m],
       artifacts,
+      signal: context.signal,
       view: 'execution',
+      projectionBudget,
+      onFile: (path, content) => add(ref + ' ' + path, 'execution', content),
     });
-    add('execution evidence index ' + ref, 'execution', evidence.measurements);
-    for (const [path, value] of Object.entries(object(evidence.files)))
-      add(ref + ' ' + path, 'execution', value);
+    const omitted =
+      Array.isArray(evidence.measurements) &&
+      evidence.measurements.some((row) => {
+        const entries = object(row).entries;
+        return (
+          Array.isArray(entries) &&
+          entries.some((entry) => object(entry).truncated === true)
+        );
+      });
+    add(
+      'execution evidence index ' +
+        ref +
+        (omitted ? ' (files omitted by evidence budget)' : ''),
+      'execution',
+      evidence.measurements,
+      indexPosition,
+    );
   }
 }
 
@@ -179,12 +207,11 @@ async function attemptMaterials(
   ctx: RuntimeContext,
   config: MemoryConfig,
   attempt: MemoryAttempt,
-  add: Add,
+  projectionBudget: { remaining: number },
+  catalog: Catalog,
 ): Promise<void> {
+  const { add } = catalog;
   const { key, receipt, objects, retryOf } = attempt;
-  const record = await expand(ctx, receipt);
-  const { input, output, status, bindingId, callId, contractId } = record;
-  const result = asObject(output);
   const measurements = new Set<string>(),
     candidates = new Set<string>();
   for (const publication of objects) {
@@ -194,6 +221,9 @@ async function attemptMaterials(
       candidates.add(string(publication.ref));
   }
   if (config.evidenceView !== 'training-summary') {
+    const record = await expand(ctx, receipt);
+    const { input, output, status, bindingId, callId, contractId } = record;
+    const result = asObject(output);
     const statusRecord = {
       callId,
       bindingId,
@@ -219,7 +249,7 @@ async function attemptMaterials(
       add('execution failure', 'execution', record.error);
     if (String(contractId).startsWith('contract.selector')) {
       const { selectedCandidateRef, accepted, decisionRef } = result;
-      add('selection', 'execution', {
+      add('selection', 'training', {
         selectedCandidateRef:
           selectedCandidateRef ?? result.candidateRef ?? null,
         accepted: accepted ?? null,
@@ -227,7 +257,7 @@ async function attemptMaterials(
       });
     }
     for (const ref of candidates) {
-      const diff = await candidatePatch(ctx, ref);
+      const diff = await candidatePatch(ctx, ref, projectionBudget);
       if (diff !== undefined) add('candidate diff ' + ref, 'execution', diff);
     }
     if (attempt.trace) {
@@ -274,7 +304,14 @@ async function attemptMaterials(
     }
   }
   for (const ref of measurements)
-    await measurementMaterials(ctx, config, ref, string(callId), add);
+    await measurementMaterials(
+      ctx,
+      config,
+      ref,
+      string(receipt.callId),
+      projectionBudget,
+      catalog,
+    );
 }
 
 function links(source: MemorySource): Set<string> {
@@ -293,29 +330,64 @@ interface CatalogEntry {
   material: MemoryMaterial;
 }
 
-/** A batch owns the selection. Each caller owns the materials it requested. */
+interface MaterialList {
+  origin: string;
+  callId: string;
+  related: string[];
+  materials: CatalogEntry[];
+}
+
+/** A batch owns the selection and shares work only while a call is being read. */
 export class MemoryMaterials {
+  private readonly pending = new Map<string, Promise<MaterialList>>();
+
   constructor(
     private readonly context: RuntimeContext,
     private readonly config: MemoryConfig,
     private readonly selected: MemorySelection,
   ) {}
-  async list(
-    origin: string,
-    callId: string,
-  ): Promise<{
-    origin: string;
-    callId: string;
-    related: string[];
-    materials: CatalogEntry[];
-  }> {
+  async list(origin: string, callId: string): Promise<MaterialList> {
     const source = this.selected.get(callId);
     if (origin !== this.context.experimentId || !source)
       throw new Error('Call is outside this Memory batch.');
+    this.context.signal.throwIfAborted();
+    let request = this.pending.get(callId);
+    if (!request) {
+      request = this.load(origin, callId, source).finally(() => {
+        this.pending.delete(callId);
+      });
+      this.pending.set(callId, request);
+    }
+    const result = await request;
+    this.context.signal.throwIfAborted();
+    // Strings are immutable. Only the small mutable containers need copying.
+    return {
+      ...result,
+      related: [...result.related],
+      materials: result.materials.map((entry) => ({
+        ...entry,
+        material: { ...entry.material },
+      })),
+    };
+  }
+
+  private async load(
+    origin: string,
+    callId: string,
+    source: MemorySource,
+  ): Promise<MaterialList> {
     const materials: CatalogEntry[] = [];
-    const catalog =
-      (attemptId: string | null): Add =>
-      (name, view, value) => {
+    const projectionBudget = {
+      remaining: Math.min(
+        evidenceReadLimit,
+        this.config.budget.evidenceBytes ?? Infinity,
+        this.context.scope?.limits.evidenceBytes ?? Infinity,
+      ),
+    };
+    const catalog = (attemptId: string | null): Catalog => ({
+      entries: materials,
+      add: (name, view, value, position = materials.length) => {
+        this.context.signal.throwIfAborted();
         const clean = memoryProjection(value, 'training');
         const text =
           typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
@@ -328,14 +400,16 @@ export class MemoryMaterials {
         if (!materialVisible(this.config.evidenceView, material)) return;
         const ref =
           'temporary-' + digest({ origin, callId, attemptId, material });
-        materials.push({ attemptId, ref, material });
-      };
+        materials.splice(position, 0, { attemptId, ref, material });
+      },
+    });
     for (const attempt of source.attempts) {
       this.context.signal.throwIfAborted();
       await attemptMaterials(
         this.context,
         this.config,
         attempt,
+        projectionBudget,
         catalog(attempt.key),
       );
     }
@@ -347,6 +421,7 @@ export class MemoryMaterials {
         this.config,
         ref,
         owner,
+        projectionBudget,
         catalog(null),
       );
     }

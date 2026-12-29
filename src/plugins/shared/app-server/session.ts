@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { watchdogAccess } from '../../../shared/agent-delivery.js';
-import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../native-agent/observe.js';
@@ -32,7 +31,8 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { runAppServerProcess } from './process.js';
+import { type AppServerCommand, runAppServerProcess } from './process.js';
+import { workspaceFailure, workspaceProbe } from './workspace-probe.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
 
@@ -50,9 +50,9 @@ function nativeError(value: unknown): string {
 class RequestRejectedError extends Error {}
 
 /** The CLI owns native tools and session history. ARSI validates task tools. */
-interface SessionOptions {
+export interface SessionOptions {
   backend: keyof typeof backendNames;
-  command: { executable: string; args: string[] };
+  command: AppServerCommand;
   directory: string;
   options: string[];
   request: AgentInput;
@@ -71,9 +71,14 @@ export async function runSession(
     signal.throwIfAborted();
     let submitted = false;
     try {
-      return await runSessionAttempt(options, () => {
+      const output = await runSessionAttempt(options, () => {
         submitted = true;
       });
+      if (!output)
+        throw new Error(
+          `${backendNames[options.backend]} returned no completed turn`,
+        );
+      return output;
     } catch (error) {
       if (isUnknownOutcome(error)) throw error;
       signal.throwIfAborted();
@@ -102,16 +107,30 @@ export async function runSession(
   }
 }
 
+/** Exercise editing permissions and file I/O without sending a model turn. */
+export async function probeCodexWorkspace(
+  options: Omit<SessionOptions, 'backend' | 'request' | 'record'>,
+): Promise<void> {
+  await runSessionAttempt({
+    ...options,
+    backend: 'agent.codex',
+    request: { cwd: options.directory, message: '', capture: ['candidate'] },
+    record() {},
+  });
+}
+
 async function runSessionAttempt(
   options: SessionOptions,
-  markSubmitted: () => void,
-): Promise<AgentOutput> {
+  markSubmitted?: () => void,
+): Promise<AgentOutput | undefined> {
   const { request, record, redact, backend } = options;
   const name = backendNames[backend];
   const trae = backend === 'agent.trae';
   const observations = appServerObservations(backend, record);
   const observe = observeNative(observations.observe, record, options.signal);
   let threadId = '';
+  let probe: Awaited<ReturnType<typeof workspaceProbe>> | undefined;
+  let workspaceVerified = false;
   let response = '';
   let provisional = false;
   let result: AgentOutput | undefined;
@@ -124,6 +143,7 @@ async function runSessionAttempt(
     watchdogAccess in options.context
       ? options.context[watchdogAccess]
       : undefined;
+  const editing = !trae && access === undefined && !!request.capture?.length;
   const launchConfig = [
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
@@ -260,6 +280,14 @@ async function runSessionAttempt(
           `${name} session is unavailable`,
         );
       if (message.error) {
+        if (!markSubmitted) {
+          throw workspaceFailure(
+            JSON.stringify(message.error),
+            probe
+              ? 'Codex rejected the sandboxed command/exec probe. Check CLI support and permissions.'
+              : 'Codex could not initialize the editing session. Check the Codex home and configuration.',
+          );
+        }
         const reason = `${name} app-server request failed${redact(nativeError(message.error))}`;
         const code = object(message.error).code;
         if (code === -32600 || code === -32601 || code === -32602)
@@ -268,11 +296,40 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
+        if (editing) {
+          // Keep explicit read-only settings and native permission profiles.
+          send({
+            id: 4,
+            method: 'config/read',
+            params: { cwd: options.directory, includeLayers: false },
+          });
+          return;
+        }
+      }
+      if (message.method === undefined && message.id === (editing ? 4 : 1)) {
+        const config = editing
+          ? object(object(message.result).config)
+          : undefined;
+        if (config?.sandbox_mode === 'read-only')
+          throw new RequestRejectedError(
+            'Codex file delivery requires a writable workspace; sandbox_mode is read-only.',
+          );
         send({
           id: 2,
           method: request.sessionId ? 'thread/resume' : 'thread/start',
           params: {
             cwd: options.directory,
+            ...(config && {
+              approvalPolicy: 'never',
+              ...(!config.default_permissions && {
+                sandbox: 'workspace-write',
+              }),
+              ...(process.platform === 'win32' &&
+                !config.default_permissions &&
+                (!config.windows || object(config.windows).sandbox == null) && {
+                  config: { 'windows.sandbox': 'unelevated' },
+                }),
+            }),
             ...(access === 'inspect' && { sandbox: 'read-only' }),
             ...(access === 'dangerous' && {
               approvalPolicy: 'never',
@@ -288,7 +345,21 @@ async function runSessionAttempt(
         });
       } else if (message.method === undefined && message.id === 2) {
         const configuration = object(message.result);
+        if (
+          editing &&
+          (!configuration.sandbox ||
+            object(configuration.sandbox).type !== 'workspaceWrite' ||
+            configuration.approvalPolicy !== 'never')
+        )
+          throw new RequestRejectedError(
+            'Codex did not confirm a non-interactive writable workspace. Check the native Codex sandbox settings.',
+          );
         threadId = string(object(configuration.thread).id);
+        if (!markSubmitted) {
+          probe = await workspaceProbe(options.directory, configuration);
+          send({ id: 5, method: 'command/exec', params: probe.params });
+          return;
+        }
         record({
           runId: 'main',
           native: { sessionId: threadId },
@@ -306,7 +377,7 @@ async function runSessionAttempt(
           native: { sessionId: threadId },
           event: {
             type: 'task.submitted',
-            text: nativeTask(request),
+            text: request.message,
           },
         });
         send({
@@ -314,10 +385,14 @@ async function runSessionAttempt(
           method: 'turn/start',
           params: {
             threadId,
-            input: [{ type: 'text', text: nativeTask(request) }],
+            input: [{ type: 'text', text: request.message }],
             cwd: options.directory,
           },
         });
+      } else if (probe && message.method === undefined && message.id === 5) {
+        await probe.verify(message.result);
+        workspaceVerified = true;
+        return true;
       } else if (
         message.method === 'item/tool/call' &&
         message.id !== undefined
@@ -395,6 +470,7 @@ async function runSessionAttempt(
     launchConfig,
     options.options,
   ).finally(observations.flush);
-  if (!result) throw new Error(`${name} returned no completed turn`);
+  if (!markSubmitted && !workspaceVerified)
+    throw new Error('Codex did not complete the sandboxed workspace check.');
   return result;
 }

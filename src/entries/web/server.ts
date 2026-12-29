@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { ExperimentStore } from '../../runtime/storage/experiments.js';
 import { ObservationQueries } from '../../runtime/services/observation.js';
 import { registerEvolutionRoutes } from './evolution.js';
 import { registerMemoryRoutes } from './memory.js';
@@ -30,7 +31,9 @@ export interface ServerRuntime {
   registry: Pick<Registry, 'catalog'> & Partial<Pick<Registry, 'get'>>;
 }
 export async function createServer(
-  runtime: ServerRuntime,
+  source:
+    | ServerRuntime
+    | { directory: string; openRuntime: () => Promise<ServerRuntime> },
   {
     publicReadOnly = false,
     tracerUrl,
@@ -70,32 +73,55 @@ export async function createServer(
     const failure = error as Error & { statusCode?: number; code?: string };
     reply
       .code(failure.statusCode ?? (failure.code === 'ENOENT' ? 404 : 400))
-      .send({ error: failure.message });
+      // JSON syntax diagnostics may include unsanitized file contents.
+      .send({
+        error:
+          failure instanceof SyntaxError
+            ? 'Invalid JSON in the request or recorded data.'
+            : failure.message,
+      });
   });
-  const queries = new ObservationQueries(
-    runtime.manager.facts,
-    runtime.manager.artifactsFor,
-    runtime.manager.directory,
-    runtime.registry.get
-      ? () => {
-          const plugins = new Set(runtime.registry.catalog().plugins);
-          return (id) =>
-            plugins.has(id)
-              ? runtime.registry.get?.(id).description
-              : undefined;
-        }
-      : undefined,
-  );
+  let opening: Promise<ServerRuntime> | undefined;
+  const runtime = (): Promise<ServerRuntime> => {
+    if ('manager' in source) return Promise.resolve(source);
+    opening ??= source.openRuntime().catch((error) => {
+      opening = undefined;
+      throw error;
+    });
+    return opening;
+  };
+  // A CLI viewer needs only the exported experiment directory. Load plugins lazily for control operations.
+  function viewer(): ObservationQueries {
+    if ('manager' in source)
+      return new ObservationQueries(
+        source.manager.facts,
+        source.manager.artifactsFor,
+        source.manager.directory,
+      );
+    const files = new ExperimentStore(source.directory);
+    return new ObservationQueries(
+      files,
+      (id) => files.forExperiment(id).artifacts,
+      source.directory,
+    );
+  }
+  const queries = viewer();
   registerObservationRoutes(
     app,
     queries,
     publicReadOnly ? undefined : tracerUrl,
   );
-  registerEvolutionRoutes(app, runtime.manager, queries, publicReadOnly);
-  if (runtime.manager.directory)
-    registerMemoryRoutes(app, runtime.manager.directory, publicReadOnly);
-  app.get('/api/catalog', async () => runtime.registry.catalog());
-  app.get('/api/experiments', async () => runtime.manager.list());
+  registerEvolutionRoutes(
+    app,
+    async () => (await runtime()).manager,
+    queries,
+    publicReadOnly,
+  );
+  const directory =
+    'manager' in source ? source.manager.directory : source.directory;
+  if (directory) registerMemoryRoutes(app, directory, publicReadOnly);
+  app.get('/api/catalog', async () => (await runtime()).registry.catalog());
+  app.get('/api/experiments', async () => (await runtime()).manager.list());
   app.get<{ Params: { id: string } }>(
     '/api/experiments/:id',
     {
@@ -110,7 +136,7 @@ export async function createServer(
         },
       },
     },
-    async (request) => runtime.manager.get(request.params.id),
+    async (request) => (await runtime()).manager.get(request.params.id),
   );
   app.post<{ Params: { id: string } }>(
     '/api/experiments/:id/cancel',
@@ -127,7 +153,7 @@ export async function createServer(
       },
     },
     async (request) => {
-      await runtime.manager.cancel(request.params.id);
+      await (await runtime()).manager.cancel(request.params.id);
       return { id: request.params.id, cancellationRequested: true };
     },
   );

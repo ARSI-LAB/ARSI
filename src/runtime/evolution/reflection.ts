@@ -13,11 +13,13 @@
 // limitations under the License.
 
 import { consumers } from './plugin-bindings.js';
+import { reflectionPermissions } from './reflection-permissions.js';
+import { validateLiteralAnalyses } from './training-analysis.js';
 import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
 import type { PreparedStrategy } from './strategy.js';
-import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, lstat, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import {
   parseFileTree,
@@ -41,6 +43,7 @@ import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { readArtifactFiles, safeId } from '../storage/index.js';
+import { renameFileWithRetry } from '../storage/rename-file.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { validateSnapshotFile } from './snapshot-paths.js';
@@ -414,11 +417,13 @@ async function materializeRevision(
     safeId(ref),
     'resources',
   );
-  const exists = await lstat(permanent).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  });
+  const destination = () =>
+    lstat(permanent).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        return null;
+      throw error;
+    });
+  const exists = await destination();
   if (exists) {
     if (!exists.isDirectory())
       throw new Error('Invalid Reflection revision directory');
@@ -454,7 +459,13 @@ async function materializeRevision(
           await mkdir(join(staging, memberPath(root, member)), {
             recursive: true,
           });
-    await rename(staging, permanent);
+    await renameFileWithRetry(staging, permanent, async () => {
+      // A destination that appeared while the staging directory was busy may
+      // belong to another publisher. Never replace even an empty directory.
+      if (await destination())
+        throw new Error('Reflection revision destination changed: ' + ref);
+      options.context.signal.throwIfAborted();
+    });
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
@@ -632,6 +643,12 @@ async function reviseResources(
         files: [...oldFiles.values(), ...workspace.files],
       })
     : before;
+  const evolutionPermissions = reflectionPermissions(
+    development?.permissions() ?? null,
+    manifestFor(roots, parameters),
+    workspace ? options.config.strategy : undefined,
+    !!workspace && history.size > 0,
+  );
   const input: JsonObject = {
     ...(workspace ? { draftId: workspace.id } : {}),
     goal: options.config.policyGuide
@@ -642,6 +659,7 @@ async function reviseResources(
     resourceRef: editableRef,
     evidenceRefs: collected.ref ? [collected.ref] : [],
     editConstraints: {
+      evolutionPermissions,
       allowedPaths: [
         ...roots.map((root) =>
           root.kind === 'file'
@@ -684,16 +702,25 @@ async function reviseResources(
     if (development)
       for (const path of files.keys())
         if (path.startsWith('plugins/')) files.delete(path);
-    const prepared = (() => {
-      try {
-        return workspace?.check(files, pluginSnapshot(parent!, pluginChanges));
-      } catch (cause) {
-        throw new OperationRejectedError(
-          'Invalid Policy draft: ' + errorText(cause),
-          { cause },
+    let prepared: PreparedStrategy | undefined;
+    try {
+      prepared = workspace?.check(
+        files,
+        pluginSnapshot(parent!, pluginChanges),
+      );
+      if (prepared?.changed && !prepared.rollback)
+        await validateLiteralAnalyses(
+          options.context,
+          object(prepared.change.record.body),
+          object(object(parent!.strategy).body),
+          collected.ref,
         );
-      }
-    })();
+    } catch (cause) {
+      throw new OperationRejectedError(
+        'Invalid Policy draft: ' + errorText(cause),
+        { cause },
+      );
+    }
     if (prepared && development) {
       await development.graph(
         pluginChanges,
@@ -822,6 +849,10 @@ async function reviseResources(
                   boundary: options.strategy!.progress.boundary,
                   scopes: options.strategy!.progress.inspectScopes(),
                   allowedPaths: object(input.editConstraints).allowedPaths!,
+                  evolutionPermissions: {
+                    ...evolutionPermissions,
+                    plugins: development?.permissions(tree) ?? null,
+                  },
                   history: [...history.keys()],
                 };
               if (name !== 'policy_validate' && name !== 'policy_diff')

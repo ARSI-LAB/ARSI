@@ -15,8 +15,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test, { type TestContext } from 'node:test';
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  access,
+  readFile,
+  rm,
+  writeFile,
+  truncate,
+  stat,
+  mkdtemp,
+} from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import {
+  evidenceReadLimit,
+  projectEvidence,
+} from '../../src/runtime/services/facts/evidence.js';
 import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
 import { measurementReference } from '../../src/runtime/manager/facts.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
@@ -35,11 +49,8 @@ import { MemoryMaterials } from '../../src/runtime/evolution/memory-materials.js
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { validateMeasurement } from '../../src/contracts/models/measurement.js';
 import {
-  assignments,
-  inspectAssignment,
   messageData,
   registerMemory,
-  reviewed,
   submit,
   scriptedAgent,
 } from '../helpers/memory-agent.js';
@@ -61,14 +72,52 @@ async function setup(
         await beforeAgent?.(ctx, data);
         assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
-        assert.equal(request.memory, undefined);
-        if (data.calls) return submit(ctx, { tasks: assignments(data) });
+        assert.ok(!('memory' in request));
+        if (data.overview)
+          return submit(ctx, {
+            tasks: [
+              {
+                id: 'inspect',
+                question: 'Verify earlier work.',
+                sessions: ['default'],
+              },
+            ],
+            findings: [],
+          });
         if (data.task) {
-          await inspectAssignment(data, ctx);
           reviews++;
           await ctx.charge('modelTokens', 10);
+          const selected = object(
+            await ctx.callAgentTool('session_query', { binding: 'driver' }),
+          );
+          assert.ok(Array.isArray(selected.items) && selected.items.length);
+          const { id, sessionId } = object(selected.items[0]);
+          const detail = object(
+            await ctx.callAgentTool('session_query', { sessionId, id }),
+          );
+          return submit(ctx, {
+            findings: [
+              {
+                finding: 'Committed once.',
+                conditions: { scope: 'fixture' },
+                evidence: [detail.evidence],
+              },
+            ],
+          });
         }
-        return reviewed(ctx);
+        assert.ok(Array.isArray(data.findings));
+        return submit(ctx, {
+          report: 'Checked.',
+          topics: [
+            {
+              id: 'T1',
+              topic: 'Backfill',
+              summary: 'An earlier task',
+              category: 'Testing',
+              findings: data.findings.map((item) => object(item).id!),
+            },
+          ],
+        });
       }),
     ],
     register: registerMemory,
@@ -155,9 +204,9 @@ test('backfill validates and previews before writes, scopes each run and leaves 
     plugin: 'test.backend',
     model: 'original',
   });
-  assert.ok(Array.isArray(preview.pending));
+  assert.ok(Array.isArray(preview.sources));
   assert.deepEqual(
-    preview.pending.map((row) => object(row).callId),
+    preview.sources.map((row) => object(row).callId),
     calls,
   );
   await assert.rejects(
@@ -183,95 +232,107 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   assert.equal(object(first.usage).operations, 4);
   assert.equal(object(first.usage).modelTokens, 10);
   assert.deepEqual(await facts.read('budgets', 'test'), budget);
-  assert.deepEqual(first.processedRefs, [{ origin: 'test', callId: calls[1] }]);
+  assert.equal(first.status, 'updated');
+  assert.equal(first.processedRefs, undefined);
+  assert.equal(first.globalMemoryVersion, lib.head().version);
+  assert.ok(Array.isArray(first.sources));
   assert.deepEqual(
-    lib.read((db) =>
-      db
-        .prepare('SELECT callId FROM experiment_records')
-        .all()
-        .map((row) => row.callId),
-    ),
+    first.sources.map((row) => object(row).callId),
     [calls[1]],
   );
   const all = await cli('backfill', 'test');
   assert.deepEqual(all.usage, first.usage);
-  assert.deepEqual(all.processedRefs, [{ origin: 'test', callId: calls[0] }]);
-  assert.equal((await cli('backfill', 'test')).status, 'skipped');
-  assert.deepEqual(counts(), { business: 2, reviews: 2, agents: 6 });
+  assert.notEqual(first.sourceSnapshot, all.sourceSnapshot);
+  assert.ok(Array.isArray(all.sources) && all.sources.length === 2);
+  const repeated = await cli('backfill', 'test');
+  assert.equal(
+    repeated.status,
+    'no-change',
+    'Explicit backfill may re-read an unchanged snapshot',
+  );
+  assert.equal(repeated.globalMemoryVersion, all.globalMemoryVersion);
+  assert.deepEqual(counts(), { business: 2, reviews: 3, agents: 9 });
   await writeFile(
     path,
     'library: other\ntargets: {include: []}\ntrigger: {every: 100}\n',
   );
   const other = await cli('backfill', 'test', '--config', path);
   assert.equal(other.library, 'other');
-  assert.ok(Array.isArray(other.processedRefs));
-  assert.equal(other.processedRefs.length, 2);
+  assert.ok(Array.isArray(other.sources));
+  assert.equal(other.sources.length, 2);
   assert.equal(counts().business, 2);
   assert.equal(counts().reviews, 4);
   assert.deepEqual(await facts.read('budgets', 'test'), budget);
   assert.deepEqual(await manager.get('test'), record);
 });
 
-test('A failed batch commit rolls back all completion flags and reuses the reviews on retry', async (t) => {
-  const { manager, calls, counts } = await setup(
-    t,
-    false,
-    async (ctx, data) => {
-      if (data.task && object(data.task).id === 'task-1')
-        await ctx.callAgentTool('memory_write', {
-          topic: 'Backfill',
-          changes: [
-            {
-              op: 'add_observation',
-              observation: { finding: 'Committed once.' },
-            },
-          ],
-        });
+for (const point of ['before', 'after']) {
+  test(
+    'Retry reconciles a failure ' +
+      point +
+      ' the Global Memory version switch without repeating stages',
+    async (t) => {
+      const { manager, calls, counts } = await setup(t);
+      const lib = new ExperienceLibrary(manager.directory);
+      const records = manager.records('test');
+      let interrupt = true;
+      if (point === 'after') {
+        const write = records.write.bind(records);
+        t.mock.method(
+          records,
+          'write',
+          async (kind: string, id: string, value: JsonObject) => {
+            if (
+              interrupt &&
+              kind === 'evolution-runs' &&
+              value.status === 'updated'
+            ) {
+              interrupt = false;
+              throw new Error('Interrupted backfill settlement');
+            }
+            return write(kind, id, value);
+          },
+        );
+      } else {
+        const original = ExperienceLibrary.prototype.write;
+        t.mock.method(
+          ExperienceLibrary.prototype,
+          'write',
+          function (
+            this: ExperienceLibrary,
+            ...args: Parameters<typeof original>
+          ) {
+            if (interrupt && this.root === lib.root && args[1]) {
+              interrupt = false;
+              throw Object.assign(
+                new Error('Interrupted backfill settlement'),
+                { code: 'EIO' },
+              );
+            }
+            return original.apply(this, args);
+          },
+        );
+      }
+      await assert.rejects(
+        backfillMemory(manager, 'test', { callIds: calls }),
+        /Interrupted backfill settlement/,
+      );
+      const prior = (await records.list('evolution-runs')).find(
+        (run) => run.status === 'prepared',
+      );
+      assert.ok(prior);
+      assert.equal(!!lib.head().version, point === 'after');
+      const result = await backfillMemory(manager, 'test', {
+        callIds: [...calls].reverse(),
+      });
+      assert.equal(result.evolutionId, prior.evolutionId);
+      assert.equal(result.status, 'updated', JSON.stringify(result));
+      assert.deepEqual(counts(), { business: 2, agents: 3, reviews: 1 });
+      assert.equal(snapshotLibrary(lib).experiences[0].observations.length, 1);
+      assert.equal(Object.keys(lib.head().receipts).length, 1);
     },
   );
-  const lib = new ExperienceLibrary(manager.directory);
-  lib.write((db) =>
-    db.exec(`
-      CREATE TRIGGER fail_second BEFORE UPDATE OF status ON experiment_records
-      WHEN NEW.status='processed' AND EXISTS (SELECT 1 FROM experiment_records WHERE status='processed')
-      BEGIN SELECT RAISE(ABORT,'Interrupted backfill settlement'); END;
-    `),
-  );
-  await assert.rejects(
-    backfillMemory(manager, 'test', { callIds: calls }),
-    /Interrupted backfill settlement/,
-  );
-  assert.equal(
-    lib.read(
-      (db) =>
-        db
-          .prepare(
-            "SELECT count(*) AS n FROM experiment_records WHERE status='pending'",
-          )
-          .get()?.n,
-    ),
-    2,
-  );
-  lib.write((db) => db.exec('DROP TRIGGER fail_second'));
-  const prior = (await manager.records('test').list('evolution-runs')).find(
-    (run) => run.status === 'prepared',
-  );
-  assert.ok(prior);
-  const result = await backfillMemory(manager, 'test', {
-    callIds: [...calls].reverse(),
-  });
-  assert.equal(result.evolutionId, prior.evolutionId);
-  assert.equal(result.status, 'updated');
-  assert.ok(
-    Array.isArray(result.processedRefs) && result.processedRefs.length === 2,
-  );
-  assert.deepEqual(counts(), { business: 2, agents: 4, reviews: 2 });
-  assert.equal(snapshotLibrary(lib).experiences[0].observations.length, 1);
-  assert.equal(
-    (await backfillMemory(manager, 'test', { callIds: calls })).status,
-    'skipped',
-  );
-});
+}
 
 test('backfill previews a custom shared branch and rejects invalid targets before opening a library', async (t) => {
   const { manager, cli, path, counts } = await setup(t);
@@ -296,11 +357,8 @@ test('backfill previews a custom shared branch and rejects invalid targets befor
   assert.deepEqual(counts(), { business: 2, agents: 0, reviews: 0 });
 });
 
-test('backfill refuses a different branch before reviewing or registering pending calls', async (t) => {
-  const { manager, path, counts } = await setup(t, false, async (ctx, data) => {
-    if (data.task)
-      await ctx.callAgentTool('memory_write', { topic: 'Wrong branch' });
-  });
+test('backfill refuses a different branch before reviewing any calls', async (t) => {
+  const { manager, path, counts } = await setup(t);
   const shared = join(manager.rootDirectory, 'shared.git');
   execFileSync('git', ['init', '--bare', '-q', shared], { windowsHide: true });
   const lib = new ExperienceLibrary(manager.directory);
@@ -313,8 +371,7 @@ test('backfill refuses a different branch before reviewing or registering pendin
   await sync.pull();
   assert.equal(await sync.publish(), 'pushed');
   const before = snapshotLibrary(lib);
-  const records = () =>
-    lib.read((db) => db.prepare('SELECT * FROM experiment_records').all());
+  const records = () => Object.keys(lib.head().receipts);
   assert.deepEqual(records(), []);
   await writeFile(path, JSON.stringify({ shared, sharedBranch: 'team-b' }));
   const options = { config: path };
@@ -326,7 +383,7 @@ test('backfill refuses a different branch before reviewing or registering pendin
     JSON.stringify(preview.warnings),
     /different shared repository or branch/,
   );
-  assert.deepEqual(preview.pending, []);
+  assert.deepEqual(preview.sources, []);
   await assert.rejects(
     backfillMemory(manager, 'test', options),
     /different shared repository or branch/,
@@ -349,9 +406,9 @@ test('backfill reads the locked definition after source removal, and --config re
   const preview = await cli('backfill', 'test', '--dry-run');
   assert.equal(preview.source, 'experiment');
   assert.equal(preview.library, 'prior');
-  assert.deepEqual(preview.pending, []);
-  assert.equal((await cli('backfill', 'test')).status, 'skipped');
-  await writeFile(path, 'recommendation: false\n');
+  assert.ok(Array.isArray(preview.sources) && preview.sources.length === 1);
+  assert.equal((await cli('backfill', 'test')).status, 'no-change');
+  await writeFile(path, '{}');
   const report = await cli('backfill', 'test', '--config', path);
   assert.equal(report.library, 'default');
   assert.equal(report.shared, null);
@@ -405,9 +462,9 @@ for (const interrupt of ['deadline', 'Ctrl+C'])
         const retry = await backfillMemory(manager, 'test', {
           callIds: [calls[0]],
         });
-        assert.deepEqual(retry.processedRefs, [
-          { origin: 'test', callId: calls[0] },
-        ]);
+        assert.equal(retry.status, 'updated');
+        assert.ok(Array.isArray(retry.sources) && retry.sources.length === 1);
+        assert.equal(object(retry.sources[0]).callId, calls[0]);
       } finally {
         clearTimeout(fallback);
         release();
@@ -415,20 +472,19 @@ for (const interrupt of ['deadline', 'Ctrl+C'])
     },
   );
 
-test('Backfill does not resolve online trigger steps, recipients or recommendation bindings', async (t) => {
+test('Backfill does not resolve online trigger steps or recipients', async (t) => {
   const { cli, path, counts } = await setup(t);
   await writeFile(
     path,
     [
       'trigger: {on: after-step, step: anotherPolicyStep}',
       'targets: {include: [anotherConsumer]}',
-      'recommendation: {agentRef: anotherAgent}',
       'evidence: {includeSteps: [first]}',
     ].join('\n'),
   );
   const report = await cli('backfill', 'test', '--config', path);
-  assert.ok(Array.isArray(report.processedRefs));
-  assert.equal(report.processedRefs.length, 1);
+  assert.ok(Array.isArray(report.sources));
+  assert.equal(report.sources.length, 1);
   assert.equal(counts().reviews, 1);
 });
 
@@ -448,32 +504,18 @@ test('Backfill previews abandoned calls without reviewing or completing them', a
   await facts.write('calls', callId, receipt);
   const args = ['backfill', 'test', '--call', callId];
   const preview = await cli(...args, '--dry-run');
-  assert.ok(Array.isArray(preview.pending));
-  assert.equal(object(preview.pending[0]).callStatus, 'unknown');
+  assert.ok(Array.isArray(preview.sources));
+  assert.equal(object(preview.sources[0]).callStatus, 'unknown');
   await assert.rejects(access(join(manager.directory, 'memory')), {
     code: 'ENOENT',
   });
   const result = await backfillMemory(manager, 'test', { callIds: [callId] });
   assert.equal(result.status, 'rejected');
-  assert.deepEqual(result.processedRefs, []);
-  assert.ok(Array.isArray(result.results));
-  assert.equal(object(result.results[0]).status, 'pending');
   assert.equal((await facts.read('calls', callId)).status, 'running');
   assert.deepEqual(counts(), { business: 2, reviews: 0, agents: 0 });
-  const lib = new ExperienceLibrary(manager.directory);
-  assert.equal(
-    lib.read(
-      (db) =>
-        db
-          .prepare('SELECT status FROM experiment_records WHERE callId=?')
-          .get(callId)?.status,
-    ),
-    'pending',
-  );
+  assert.equal(new ExperienceLibrary(manager.directory).head().version, null);
   await facts.write('calls', callId, { ...receipt, status: 'failed' });
-  assert.deepEqual((await cli(...args)).processedRefs, [
-    { origin: 'test', callId },
-  ]);
+  assert.equal((await cli(...args)).status, 'updated');
 });
 
 test('An SDK receipt store exposes owned measurements independently of list order', async (t) => {
@@ -588,7 +630,7 @@ test('An SDK receipt store exposes owned measurements independently of list orde
   ]);
   await assert.rejects(
     history.select('backfill', ['validation']),
-    /Not a business call/,
+    /business call/,
   );
   assert.doesNotThrow(await history.verify(selected, ['evaluate']));
   const catalog = await new MemoryMaterials(context, config, selected).list(
@@ -609,11 +651,16 @@ test('An SDK receipt store exposes owned measurements independently of list orde
       ['measurement ' + otherCallOnly.ref, null],
     ],
   );
-  // A changed receipt stays pending without blocking an unchanged peer.
   peer.status = 'failed';
-  const errors = await history.complete(selected, ['evaluate', 'peer']);
-  assert.deepEqual([...errors.keys()], ['peer']);
-  assert.deepEqual([...(await history.select('backfill')).keys()], ['peer']);
+  assert.throws(
+    await history.verify(selected, ['evaluate', 'peer']),
+    /Source material changed/,
+  );
+  assert.doesNotThrow(await history.verify(selected, ['evaluate']));
+  assert.deepEqual([...(await history.select('backfill')).keys()].sort(), [
+    'evaluate',
+    'peer',
+  ]);
 });
 
 test('CLI transfers a named library offline without exporting processing state', async (t) => {
@@ -627,11 +674,7 @@ test('CLI transfers a named library offline without exporting processing state',
     topic: 'Portable',
     first: { finding: 'One finding.' },
   });
-  from.write((db) =>
-    db
-      .prepare("INSERT INTO experiment_records VALUES(?,?,'pending')")
-      .run('private-origin', 'call'),
-  );
+
   const report = await cli('export', file, '--library', 'source');
   assert.equal(report.topics, 1);
   assert.doesNotMatch(
@@ -647,8 +690,78 @@ test('CLI transfers a named library offline without exporting processing state',
     false,
   );
   assert.deepEqual(snapshotLibrary(from), snapshotLibrary(to));
-  assert.deepEqual(
-    to.read((db) => db.prepare('SELECT * FROM experiment_records').all()),
-    [],
+  assert.deepEqual(to.head().receipts, {});
+});
+
+test('Memory catalogs share a file budget across measurements and preserve oversized references', async (t) => {
+  const { manager } = await setup(t, true);
+  const config = parseLockedConfig(
+    'memory',
+    (await manager.records('test').read('definitions', 'test')).memory!,
+  );
+  config.evidenceView = 'execution';
+  config.budget.evidenceBytes = 5;
+  const root = await mkdtemp(join(tmpdir(), 'memory-catalog-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artifacts = new FileArtifacts(root);
+  // An invalid sparse body would fail JSON parsing if the file were opened without a limit.
+  const large = await artifacts.putJson('placeholder');
+  const file = join(root, large.slice(9) + '.json');
+  await truncate(file, evidenceReadLimit + 1);
+  const small = await artifacts.putJson('hello');
+  const index = await artifacts.putJson({
+    entries: [large, small].map((artifactRef) => ({
+      kind: 'delivery',
+      access: 'delivery',
+      artifactRef,
+      integrity: 'complete',
+    })),
+  });
+  const context = manager.experimentContext('test').extend({
+    artifacts,
+    signal: t.signal,
+    async readMeasurement(ref: string) {
+      return {
+        schemaVersion: 'rsi.measurement/v1',
+        experimentId: 'test',
+        callId: 'c',
+        ref,
+        evidenceIndexRef: index,
+      };
+    },
+  });
+  const source = {
+    callId: 'c',
+    summary: {},
+    attempts: [],
+    fingerprint: 'test',
+    callMeasurements: new Map([
+      ['m1', 'c'],
+      ['m2', 'c'],
+    ]),
+  };
+  const { materials } = await new MemoryMaterials(
+    context,
+    config,
+    new Map([['c', source]]),
+  ).list('test', 'c');
+  const indexes = materials.filter((row) =>
+    row.material.name.includes('files omitted by evidence budget'),
+  );
+  assert.equal(indexes.length, 2);
+  assert.ok(indexes[0]?.material.text.includes(large));
+  assert.match(indexes[0]!.material.text, /uninspected/);
+  assert.equal(
+    materials.filter((row) => row.material.text === 'hello').length,
+    1,
+  );
+  assert.equal((await stat(file)).size, evidenceReadLimit + 1);
+  await assert.rejects(
+    projectEvidence({
+      artifacts,
+      view: 'delivery',
+      measurements: [await context.readMeasurement('m1')],
+    }),
+    /Cannot compare candidate deliveries/,
   );
 });

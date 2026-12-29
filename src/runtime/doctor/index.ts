@@ -38,6 +38,7 @@ import {
   pathContains,
   selectedResourceFields,
 } from '../evolution/resources.js';
+import { evolutionAgentBinding } from '../evolution/validation.js';
 import { Recipe } from '../loaders/recipe.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
@@ -210,7 +211,6 @@ export async function doctorRecipe(
       recipe: recipe.toJSON(),
       reflection: recipe.reflection?.config ?? {},
       memory: recipe.memory?.config ?? {},
-      recommendation: recipe.memory?.recommendation || {},
     });
     const report: DoctorReport = {
       recipeId: recipe.id,
@@ -240,6 +240,13 @@ export async function doctorRecipe(
         reason: 'Not enabled for this Recipe.',
       });
     if (recipe.memory) {
+      if (recipe.memory.dreaming === false)
+        report.checks.push({
+          id: 'memory.dreaming',
+          status: 'unchecked',
+          reason:
+            'Automatic consolidation is disabled. Session recording and queries do not require a Dreaming Agent.',
+        });
       const id = 'memory.library';
       try {
         const library = new ExperienceLibrary(
@@ -247,15 +254,11 @@ export async function doctorRecipe(
           recipe.memory.library,
         );
         const existing =
-          library.read((db) => {
-            for (const table of [
-              'experiment_records',
-              'experiences',
-              'experience_relations',
-              'topic_fts',
-              'finding_fts',
-            ])
-              db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get();
+          library.read((state) => {
+            for (const topic of state.topics)
+              for (const observation of topic.observations)
+                for (const ref of observation.evidence ?? [])
+                  library.material(ref);
             return true;
           }) ?? false;
         report.checks.push({
@@ -283,9 +286,17 @@ export async function doctorRecipe(
           );
         },
       );
+      const editable =
+        Object.keys(recipe.reflection.targets).length > 0 ||
+        !!recipe.reflection.strategy ||
+        !!recipe.reflection.plugins;
       report.checks.push({
         id: 'reflection.targets',
-        status: 'passed',
+        status: editable ? 'passed' : 'unchecked',
+        ...(!editable && {
+          reason:
+            'Reflection will skip generation: no editable configuration. Review the resolved tunable fields and authorized reflection.targets.',
+        }),
         ...(protectedTarget
           ? {
               details: {
@@ -361,11 +372,20 @@ function getDoctorBindings(
   recipe: Recipe,
   registry: DoctorRegistry,
 ): DoctorBinding[] {
+  // A read-only Recipe can retain the fallback Agent for explicit backfill.
+  // Check it here only if Reflection also needs it to run this experiment.
+  const readOnly = recipe.memory?.dreaming === false;
   const bindings: DoctorBinding[] = [
     recipe.application,
-    ...Object.values(recipe.bindings),
+    ...Object.values(recipe.bindings).filter(
+      (binding) =>
+        binding.name !== evolutionAgentBinding ||
+        !readOnly ||
+        !!recipe.reflection?.agentBinding,
+    ),
   ];
   for (const name of ['memory', 'reflection'] as const) {
+    if (name === 'memory' && readOnly) continue;
     const module = recipe[name];
     if (module)
       bindings.push({

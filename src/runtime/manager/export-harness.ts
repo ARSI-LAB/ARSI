@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import {
   exportHarnessReplay,
@@ -121,7 +122,7 @@ export async function exportHarness(
           binding,
           root,
           execution,
-          locked.program ? object(locked.program) : undefined,
+          savedRuntime(locked),
           await selectionTasks(manager, id, record, ref),
         )
       : undefined;

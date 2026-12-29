@@ -2,19 +2,35 @@
 
 English | [简体中文](memory_zh.md) · [Getting started](../getting-started.md)
 
-Memory saves findings, their conditions and supporting evidence in a project library. Later Agents can receive relevant findings before starting work or search on demand.
+When an Agent has Memory tools, ARSI briefly describes the available tools at the start of each new Agent session. The Agent decides whether, when and how to look up earlier attempts or shared findings. It can finish without any queries. No changes to application prompts or skills are needed.
 
-Each experiment keeps its own records. A **library** groups the findings from those records by topic. A project can have several libraries. Experiments that select the same library can look up each other’s findings.
+The guidance adds a small amount of input text without making another model call. Resuming the same conversation for a delivery supplement does not repeat it. ARSI does not automatically supply historical records, recommendations or matching Watchdog fixes. Project instructions and native evaluation feedback stay unchanged. With Memory disabled or no access, the Agent receives no guidance.
 
 ## First run
 
-If a Recipe omits `memory`, ARSI inherits the Policy’s `defaults.memory`. **If both omit it, Memory is on without a configuration file.** The [built-in defaults](#built-in-defaults) store findings in the project’s `.rsi/memory/default/` directory. The library is named `default` and stays local.
+New experiments with a tool-capable Agent enable Memory by default for YAML Policies, TypeScript Policies and Greedy shorthand Recipes. Omit `memory` to inherit the Policy settings without creating `memory.yaml`. Policies with no Agent or only text-only Pi workers default to off. Resumed experiments keep their locked settings.
 
-1. **While the library is empty**, the Agent works on its original task and Memory skips recommendations.
-2. **After each iteration**, Memory reviews execution records and training feedback and saves reusable findings. It also checks remaining records when the experiment finishes normally.
-3. **On the next Agent call**, Memory can recommend relevant findings if available. The Agent can also search on demand. The next iteration of the same experiment can already use these findings.
+Text-only Pi workers never receive Memory tools or guidance, even alongside another Agent. To record Sessions with only a text-only worker, set `dreaming: false` in the Policy’s `defaults.memory`. Dreaming requires an Agent that accepts tools.
 
-[Configure an Agent](configuration.md) with tool support, then run these commands from the project directory. `doctor` checks configuration and prerequisites. `run` makes model calls. Consolidation and recommendations can incur extra usage.
+By default, Dreaming checks for material at normal completion and may incur model costs. Set `memory: false` in the Recipe to turn off Memory entirely.
+
+### How categories are chosen
+
+Experiments in the same working directory use `.rsi/memory/default/`. You can omit both `library` and `categories`. A new library starts empty. When Dreaming first publishes verified findings, the Organizer derives categories from them. If there is nothing to publish, the directory stays unchanged.
+
+A downstream project can supply its own initial headings in its Policy.
+
+```yaml
+defaults:
+  memory:
+    categories: [Diagnostics, Validation]
+```
+
+`categories` takes effect only before the library has a version. Later experiments preserve changes by the Organizer or a person. To isolate demos from regular experiments, use separate project directories or an explicit `library`. Existing named libraries stay separate from the default library.
+
+### Run the experiment
+
+[Configure an Agent](configuration.md) with tool support. Run these commands in the project directory.
 
 ```sh
 arsi doctor ./recipe.yaml
@@ -22,194 +38,136 @@ arsi run ./recipe.yaml --id batch-01
 arsi dashboard
 ```
 
-In the Dashboard, open **Workspace → Memory** to browse findings. In the experiment, open **Reflection & Memory → Memory** to check each consolidation result. A review can complete without a new finding.
+### Keep recording and queries without Dreaming (optional)
+
+Use this default in your own Policy to keep Session recording and on-demand queries. If the Policy already has inline settings, add `dreaming: false` to the same mapping.
+
+```yaml
+defaults:
+  memory:
+    dreaming: false
+```
+
+To restore automatic consolidation, remove `dreaming: false` and remove the `memory` key if the mapping would be empty. With the defaults, a normal completion can publish reusable findings. Start a **new** experiment with the same library to read that version. To also authorize inspection of the raw records from `batch-01`, add `history: [batch-01]` to the new experiment's Memory configuration. A library name alone grants no access to other experiments' raw records.
 
 ## How Memory works
 
-### Consolidate experiment records
+| Scope | Contents | Cost |
+| --- | --- | --- |
+| Session Memory | Call attempts, candidate and measurement references, optional notes, activated Reflection decisions and Watchdog recovery outcomes | The Runtime derives the index and previews from existing records with zero additional model calls or model tokens. |
+| Global Memory | A library of topics, findings, applicability conditions and immutable evidence across experiments | Dreaming uses an Agent. Ordinary readers have no recommendation call. The brief guidance, tool definitions, queries and replies consume context. |
 
-```mermaid
-flowchart LR
-    P["Pending calls"] --> L["Lead assigns tasks"]
-    L --> A["Analyzers verify evidence"]
-    A --> O["Organizer reviews topics and resolves conflicts"]
-    A --> K[("Project library")]
-    O --> K
+### Follow a Session reference
+
+Each Session has `index.md`, `calls.jsonl` and `refs.json` under `.rsi/experiments/<id>/memory/sessions/<sessionId>/`. The call table shows the binding, path, status and input and output references. Notes show the source, ID, related objects and a bounded Preview. A preview copies recorded text, normalizes whitespace and truncates it. No model writes an abstract.
+
+A short ID belongs to one experiment and one Session. A later Session may reference the exact measurement from an earlier one. For example, read `K1` to find the comparison baseline and follow its links to `M1` and `C1`. Check the measurement's `candidateRef` and `callId`, then the candidate's `parentRef` and `artifactRef`. A retry gets a separate attempt ID. The first evaluation `E1` still identifies the original attempt after `E2` succeeds. Read the revision on the receipt to determine which version ran.
+
+The Runtime reuses the saved mapping on replay and index rebuild. A missing or conflicting mapping makes the affected reference unavailable. A lookup never falls back to the latest attempt. Keep the mapping with the experiment and protect the original artifacts.
+
+### Query only what the task needs
+
+| Tool | Example arguments | Result |
+| --- | --- | --- |
+| `session_index` | `{}` or `{"list":true}` | Current directory or visible Sessions. Use `sessionId` for another directory. |
+| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}` | Matching rows. Filters include `binding`, `keyword`, `status`, `source` and `outcome`. |
+| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}` | Actual edits against the parent. Omit `view` for details. Use `view: "materials"` to list files, then `material` to read one. |
+| `global_index` | `{"category":"Evaluation & Debugging"}` | The experiment's pinned directory. Search by `keyword` or paginate with `page`. |
+| `global_query` | `{"model":"HSTU","hardware":"910B4"}` | Findings across topics. Combine filters with `topic`, `keyword`, `framework`, `dtype`, `shape` or `environment`. Use `findingId` for a full finding. |
+| `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | A saved evidence snapshot and its full source references. |
+| `global_query` | `{"topicId":"I09","candidateId":"C13"}` | Linked evidence IDs, snapshot mode, omitted count and one page of file paths. |
+| `global_query` | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}` | A page of one source file. Add `file: true` for a temporary copy within the budget. |
+| `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | Authorized original records. Supply `experimentId`, `sessionId` and `id` together for details. |
+
+Follow `nextPage` or `nextOffset` when present. Set `file: true` on a Session detail or Global evidence request for a temporary copy within the evidence limit. The Runtime removes it when the Agent round ends. Native filesystem permissions remain those of the backend. See [Agent permissions](configuration.md#agent-permissions).
+
+The Runtime applies the branch, visibility boundary and evidence view before filtering results. Parallel siblings cannot see each other's new work. The next call can read delivered work. An execution-only view hides scores, selection outcomes and free-form notes. A shared topic summary is withheld if it could reveal a hidden finding. The experiment pins its Global version and the authorized history snapshots at startup. A newer reader with history access can see `pendingReview` and `newMeasurements` for a previously cited candidate. Follow those references through `source: "history"` before changing a conclusion.
+
+### Share candidate source on demand
+
+In the local dashboard, select a linked candidate such as **C13** in a finding. Open **Changes** or **Evaluation** to check the cited records. **Files** opens the saved source list. Filter by path and select one file to load it. The public read-only dashboard hides evidence.
+
+An Agent can use `global_query` with a `findingId` to inspect `candidateLinks`, then use the topic and candidate IDs above. Use a returned `evidenceId` with the topic to read a diff or measurement. If several sources use the same short ID, add the chosen `evidenceId` to the candidate query. A query for a path cannot select an ambiguous source. Check the receipts and applicability conditions before relying on the finding.
+
+To include source files, set this option in the publishing experiment's Memory configuration or its backfill configuration.
+
+```yaml
+evidence:
+  view: training
+  candidateSnapshots: full
 ```
 
-- After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
-- The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
-- The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
-- The Lead must assign every call in the batch at least once. A reference in `compare` alone does not count. Separate tasks can review the same call. If the plan still falls short after all supplements, the batch stays `pending` and no Analyzer starts.
-- All four roles submit through `submit_result`. The Lead, each Analyzer and the Organizer can each receive up to three supplements. Library edits still go through the existing write tools. Analyzers and the Organizer can report incomplete work with `reviewed: false` and a reason. Local conflicts affect the calls assigned to the tasks involved. Shared conflicts pause publication.
-- Analyzers check the Lead's assumptions against actual actions and measurements. A missed acceptance threshold alone cannot establish that an approach had no effect. New evidence can strengthen an existing finding or warrant a separate finding under different conditions. Analyzers can retry their own conflicting edit once.
-- The Organizer reviews changes across tasks. It can merge topics that answer the same question while keeping findings with different conditions or results separate. It can split or link topics when that helps future readers and leave useful entries unchanged. Only the Organizer can move findings, merge or delete topics and resolve shared conflicts.
-- A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
+- Omit `candidateSnapshots` to keep source capture off. Existing structured diffs and evaluation receipts can still provide links. A diff can include an entire new file. To add missing snapshots, backfill from the original experiment with capture enabled.
+- `changed` saves the complete current contents of eligible files added or modified against the parent. `full` also saves unchanged source files. Capture is limited to candidates referenced by verified training evidence. It reads sealed artifacts only.
+- Capture selects UTF-8 source files, scripts, patches and Markdown. It skips binary files, hidden paths, weight and dataset files, cache directories and unsupported formats. It applies Memory redaction and marks altered files. Check source content before sharing. A snapshot can contain proprietary code and is not a runnable copy of the experiment.
+- Identical file contents are stored once. The per-material limit applies to each file and its index. The evidence budget also bounds capture. Check `omitted` and `snapshot` before assuming coverage. A missing snapshot leaves the receipt available.
+- Export and Git sharing include the referenced indexes and files. Use a reader that supports candidate snapshots before enabling them on a shared branch. Recipients can read the saved files without access to the original experiment. No raw history permission is added. Queries load source text only when a file is requested.
 
-### Deliver findings to a later Agent
+### Choose Session boundaries in TypeScript
 
-Each eligible business or Reflection call to `ctx.invokeAgent` can trigger one recommendation. Child Agents, subsequent tool rounds, Dreaming and the Recommender itself do not trigger another.
+Without markers the experiment uses `default`. A checkpoint preserves an open Session. It does not start a new one. For example, in a [TypeScript Policy](writing-policies.md) with a retained candidate and its measurement, call this helper inside `run`.
 
-```mermaid
-sequenceDiagram
-    participant R as Runtime
-    participant M as Recommender
-    participant K as Library
-    participant A as Agent or Reflection
-    opt Recommendations enabled and library populated
-        R->>M: Current task and visible conditions
-        M->>K: Search topics and read findings
-        K-->>M: Findings, conditions and evidence references
-        M-->>R: Finding IDs in relevance order
-    end
-    R->>A: Original task, guidance, any findings and read-only tools
-    A->>K: Check counterexamples and evidence as needed
+```ts
+import type { PolicyContext } from 'arsi/policy';
+
+async function proposeRound(
+  ctx: PolicyContext<{ proposer: 'contract.proposer' }>,
+  parentRef: string,
+  incumbentMeasurementRef: string,
+) {
+  await ctx.session.start('round-4');
+  await ctx.memory.write({
+    id: 'comparison-base',
+    text: 'Compare against the parent retained in round 3.',
+    refs: [parentRef, incumbentMeasurementRef],
+  });
+  const result = await ctx.invoke('proposer', {
+    parent: parentRef,
+    goal: 'Reduce latency without a tail regression.',
+    evidenceRefs: [incumbentMeasurementRef],
+  });
+  await ctx.session.end();
+  return result;
+}
 ```
 
-The Recommender searches for findings that help with the current task, including overlooked prerequisites, risks and counterexamples. The caller receives the original findings without the Recommender's explanation. The prompt asks it to skip misleading or redundant findings and keep those that add useful information. It can return fewer than the limit, several findings from one topic or none.
-
-The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total.
-
-Eligible Agents receive the same guidance and read-only tools with or without findings. Memory summarizes past experience for reference. Agents can use relevant findings directly when conditions match and treat partial matches as leads. Lookups and verification are optional. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep past observations separate from current results.
-
-If recommendations are disabled, skipped, time out, fail or return no matches, the findings list is empty. The reason stays in the call record.
-
-| Tool | Use |
-| --- | --- |
-| `memory_search` | Search with space-separated terms, up to five topics per page. Omit the query to browse. |
-| `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
-| `material_path` | Pass a visible `ref` from an injected finding, a topic you read or a material list. Get the name, byte size and temporary file path. |
-
-During consolidation, `memory_read({origin,callId})` lists authorized materials by `ref`, name and byte size without writing any files. The Agent calls `material_path({ref})` for a selected item. ARSI then creates a sanitized, read-only copy and returns its project-relative `path`. The Agent manages searches, excerpt size and context with its native tools.
-
-The Analyzer must list materials for each assigned call and obtain at least one path for each nonempty list. If no path can be obtained, the review remains pending for backfill. Check subsequent read or search events to verify that the Agent inspected the copy.
-
-Use `ref` for evidence. Paths expire at the end of the current Agent round, before ARSI saves a delivery checkpoint. If ARSI asks the Agent to complete a delivery in a later round, call `material_path` again. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
-
-**The Agent retains its native tools and permissions.** The copies limit what Memory supplies. Shell access outside the project depends on the Agent and its host. Run the Agent in an appropriate sandbox when the original records need isolation. See [Agent permissions](configuration.md#agent-permissions).
+Await in-flight calls before starting or ending a Session or writing a Policy note. Use distinct Session names, without nesting. `ctx.memory.write` appends `PolicyMemory`. It accepts full candidate and measurement references from this experiment. Repeating the same note ID and content is safe. A conflicting body is rejected. Calls outside explicit Sessions use `default`.
 
 ## Configure Memory
 
-Use the top level of the Recipe to enable or disable Memory and select a configuration file. Edit `memory.yaml` to change how Memory works.
+A Recipe that omits `memory` inherits `defaults.memory`. Setting `memory: true` enables Memory and retains inline Policy settings or its configuration file. The default evidence view is `training` and the limit per new material is 262,144 bytes.
 
-| Goal | Set at the top level of the Recipe |
-| --- | --- |
-| Inherit the Policy settings | Omit `memory`. If the Policy also omits it, ARSI uses the built-in defaults. |
-| Enable Memory explicitly | `memory: true` reuses the Policy’s configuration file if present. |
-| Disable Memory and its model calls | `memory: false` disables consolidation, recommendations and Memory tools. |
-| Choose a library or customize behavior | `memory: { configFile: ./memory.yaml }` replaces the entire Policy configuration file for Memory. |
-
-Relative paths resolve from the file that declares them. When the Recipe supplies its own `configFile`, omitted fields take their built-in defaults. To keep the Policy’s evidence filters or other restrictions, start with a copy of its configuration file.
-
-### Built-in defaults
-
-When Memory is enabled and neither the Recipe nor the Policy specifies a file, the settings are equivalent to this `memory.yaml`. All fields are optional.
+Keep workflow-specific constraints in the Policy. For example, Harness² uses execution evidence and excludes the final selector from Memory queries.
 
 ```yaml
-library: default
-targets: {}
-recommendation:
-  limit: 12
-  timeoutSeconds: 600
-trigger: { on: loop, every: 1 }
-evidence:
-  view: training
-  maxMaterialBytes: 262144
-implementation:
-  contract: contract.memory
-  ref: memory.experience
-  config:
-    policyRef: policy.memory.dreaming
-budget: {}
+defaults:
+  memory:
+    evidence: { view: execution }
+    targets: { exclude: [selector] }
 ```
 
-- **Recipients** depend on `targets`. An empty object `{}` allows all business components that call an Agent to receive findings.
-- **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
-- **Recommendations** can each supply up to 12 findings and take up to 600 seconds. Tool calls have no default count limit.
-- **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
-- **Choose an Agent** that can use the supplied Memory tools and read local files. DSH and OpenCode can also perform consolidation and recommendation.
-- **Sharing** is off by default. Omit both `shared` and `sharedBranch` to keep the library local.
+A Policy can also use `memory: { configFile: ./memory.yaml }`. Choose either inline settings or a file. Resource paths resolve relative to the declaring file. A Recipe accepts a boolean or `configFile` only. A Recipe file replaces the entire Policy Memory configuration, so retain any necessary evidence filters and access restrictions.
 
-### Customize the configuration
-
-Set `memory: { configFile: ./memory.yaml }` in the Recipe, then save `memory.yaml` beside it. This example uses the `batch-tuning` library and consolidates every two iterations. Among business components, only `proposer` receives findings. Substitute a binding name declared by your Policy.
-
-```yaml
-library: batch-tuning
-targets: { include: [proposer] }
-trigger: { on: loop, every: 2 }
-```
-
-This example turns off recommendations and keeps on-demand search. After each training step it reviews only execution material from that step. Replace `train` with the actual step ID.
-
-```yaml
-recommendation: false
-trigger: { on: after-step, step: train }
-evidence:
-  view: execution
-  includeSteps: [train]
-budget: { timeoutSeconds: 300 }
-```
-
-| Setting | Usage |
-| --- | --- |
-| `library`, `shared`, `sharedBranch` | Use a single directory name for the library. For a Git repository and optional branch, see [Enable sharing](#enable-sharing). |
-| `targets.include`, `targets.exclude` | Specify business binding names. Include first, then exclude. `include: []` selects no business bindings. Enabled Reflection participates separately. |
-| `trigger` | Set the [consolidation timing and frequency](#consolidation-timing-and-frequency). The default is once per top-level iteration. |
-| `evidence.view` | `training` includes training feedback and execution material. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
-| `includeSteps`, `excludeSteps`, `includeBindings`, `excludeBindings` under `evidence` | Filter sources by arrays of step IDs or binding names. Exclusions win. `targets` controls who receives findings. |
-| `evidence.maxMaterialBytes` | The default limit is 256 KiB per new evidence item, including name, view and text. Larger items remain readable and cannot be attached as truncated evidence. |
-| `implementation.contract`, `implementation.ref` | Register any replacement for the built-in plugin under `contract.memory`. |
-| `policyRef`, `agentRef` under `implementation.config` | `policyRef` selects the consolidation workflow. `agentRef` selects an Agent binding declared by the Policy. |
-| `budget.timeoutSeconds` | Set an extra time limit in seconds per consolidation. |
+- The Organizer may revise categories and summaries, move findings or merge topics. Group findings by problem and record models and hardware in the conditions.
+- `targets.include` and `targets.exclude` select business bindings that get tools. `include: []` selects none. Scope the source material separately with `evidence.includeBindings`, `excludeBindings`, `includeSteps` and `excludeSteps`. Step filters apply to YAML only. `training-summary` restricts the candidate and feedback surface. `execution` restricts training feedback.
+- All writers are off by default. Only an authorized caller gets `write_session_note` and a short optional writing instruction. Business callers append `AgentMemory`. Reflection and Watchdog can add notes separately when permitted. The Runtime records only an activated change as a Reflection decision. It records Watchdog incidents and updates the recovery outcome from replay receipts even without a writing Agent. A hypothesis never overwrites those records.
+- The built-in plugin `memory.experience` uses `policy.memory.dreaming`. Set `implementation.config.agentRef` to select a declared Agent. Otherwise it reuses the sole Agent binding or falls back to the default Pi Agent. Replacement operations must implement [the Memory contract](../../../src/contracts/plugin-types/memory.ts).
 
 ### Consolidation timing and frequency
 
-`trigger` determines **when to consolidate**. Omitting it is equivalent to `trigger: { on: loop, every: 1 }`, which runs after each top-level iteration. `on` selects what to count. `every` is a positive integer and defaults to `1`.
-
-| `trigger.on` | What counts | `trigger.step` |
-| --- | --- | --- |
-| `loop` (default) | Count completed top-level iterations and consolidate when the count reaches a multiple of `every`. Without a top-level loop, consolidate at normal completion. | Omit this field. |
-| `after-step` | Count completions of the selected step. If the step is a loop, exiting the whole loop counts once. | Required. Use an ID that identifies one serial step outside parallel `foreach` branches. |
-
-- **Every two iterations.** Set `trigger: { on: loop, every: 2 }`. In a five-iteration experiment, Memory consolidates after iterations 2 and 4 and checks remaining calls from iteration 5 at completion.
-- **After every third training step.** Set `trigger: { on: after-step, step: train, every: 3 }`. Replace `train` with the actual step ID. To review records from that step alone, also set `evidence.includeSteps` to `[train]`.
-- **Only at completion.** Without a top-level loop, keep the defaults. With a top-level loop, use `after-step` to select the last business step if every execution path reaches it exactly once. Without such a step, you cannot guarantee a single trigger at completion.
-
-**Normal completion checks pending calls independently** before generating the final output, even if the count falls short of `every`. A coincident final trigger runs only once. Ordinary triggers skip previously failed or unassigned calls whose material is unchanged. Completion retries those calls once. [Backfill](#backfill-an-existing-experiment) can retry any that remain pending.
-
-### Choose an Agent for recommendations (Recommender)
-
-Recommendations are on by default and reuse the consolidation Agent. To choose a different Agent, set `recommendation.agentRef` to a `contract.agent` binding declared in the Policy’s `require` section. The binding supplies the model, backend and credentials.
-
-Suppose the Policy declares two Agents, `agent` and `reviewer`. This `memory.yaml` uses `agent` for consolidation and `reviewer` for recommendations. Omit `recommendation.agentRef` to adjust only the limits.
-
-```yaml
-implementation:
-  config:
-    agentRef: agent
-recommendation:
-  agentRef: reviewer
-  limit: 6
-  timeoutSeconds: 60
-  maxToolCalls: 4
-```
-
-| Option | Meaning |
+| Memory trigger | When it runs |
 | --- | --- |
-| `recommendation` | Omit it, set it to `true` or provide a settings object to enable recommendations. Set it to `false` to keep consolidation and read-only tools without recommendations. |
-| `agentRef` | Defaults to the consolidation Agent. Unknown bindings and bindings of the wrong type fail at startup. |
-| `limit` | Maximum findings to deliver, default 12. |
-| `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
-| `maxToolCalls` | Optional cap on Memory tool calls per recommendation. Omit it for no call count limit. Time limits still apply. A batch read counts once. Parallel requests count separately. Pagination and failed requests also count. The Agent manages its own native tools separately. |
+| Omit `trigger` or set `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
+| `trigger: { on: loop, every: 3 }` | Every third top-level iteration or TypeScript checkpoint boundary. |
+| `trigger: { on: after-step, step: select, every: 2 }` | Every second completion of this serial YAML step or TypeScript checkpoint. |
 
-The Recommender has at most one supplement within the same deadline. `submit_result` consumes no `maxToolCalls` allowance. The caller's `metadata.memory.delivery` records launches, session reuse, and the number, serialized bytes and duration of Runtime journal writes. Match `callId` and `round` to `usage.reported` in the recommendation trace. Follow the backend's cumulative or incremental token accounting. Usage is unknown when the backend omits it.
+With periodic triggers, completion checks for remaining changes. The Runtime skips an unchanged snapshot even when the last successful review produced no new finding. A new measurement can reopen an earlier Session. Explicit backfill can review unchanged material.
 
-Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
+The Lead starts with the experiment identity, brief goal and metric fields when available, and counts for up to 20 changed Sessions. It can page through all visible Sessions with `session_index`. The initial prompt omits bulk Policy inputs and call lists. With no tasks and no findings, only the Lead runs. A direct finding proceeds to the Organizer. Delegated questions may overlap or omit Sessions. Each Analyzer reads only its assigned Sessions. Organizer runs once if there are any findings. Every finding needs conditions and proof from a verified detail read. An unavailable reference or malformed submission fails review. Unselected material carries no claim of review.
+
+`budget.timeoutSeconds`, `budget.evidenceBytes` and `budget.tokens` apply to the consolidation. Native calls may report usage only at the end. A token cap checks total reported usage, including cache reads, before further dispatch and publication. Missing usage blocks further dispatch under a token cap. Inspect `knownTokens`, `unknownRounds`, `cachedInputTokens` and `uncachedTokens` in the evolution run. An unavailable cache breakdown stays unknown. Query bytes are diagnostic. Do not add them to reported tokens. Interrupted stages resume from durable receipts without republishing an already confirmed version.
 
 ## Backfill an existing experiment
-
-Use backfill if Memory was disabled, consolidation stopped early or you want to review the records for a different library. You can do this without rerunning the experiment.
 
 ```sh
 arsi memory backfill batch-01 --dry-run
@@ -217,63 +175,16 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Use `--dry-run` to check the configuration source, library, Git repository, effective branch, Agent and pending calls without writing to the library, calling a model or contacting Git. If the library is bound to a different repository or branch, the preview reports a warning and leaves `pending` empty without checking that library’s processing state. Experiment startup and actual backfill stop on this mismatch. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
-
-Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
-
-Press Ctrl+C to cancel backfill. The CLI exits with code `130`. Unfinished calls stay `pending`. Repeat the command with the same settings and call selection to reuse completed reviews when the source material is unchanged.
+Preview `sources` and the selected Agent before running. Actual backfill can make model calls and publish a new version. It uses the saved configuration or built-in defaults if Memory was disabled. `--config` replaces the settings. Use `--call` for a scoped review.
 
 ## Enable sharing
 
-To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository and branch. Set `library` to the local library name and `shared` to the URL of an existing repository. With `shared` set, `sharedBranch` defaults to `arsi-memory`. To choose another branch, enter its short name without `refs/heads/`. Setting `sharedBranch` requires `shared`.
+To bring findings from a named library such as `team` into the project default, export with `arsi memory export ./team.json --library team`, review the contents and run `arsi memory import ./team.json`. The named library is preserved. For an older SQLite library, export with the previous CLI first, retain a backup and import the bundle into a fresh library. The importer discards legacy relation edges. `--replace` replaces a local library and is refused on a Git-bound library.
 
-**The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local.
-
-```yaml
-library: team
-shared: git@github.com:my-team/my-project.git
-sharedBranch: memory/team
-```
-
-```mermaid
-flowchart LR
-    G["Git · memory/team"] -->|"Pull at startup and before review"| M["Three-way merge"]
-    M -->|"Clean"| K[("Local library")]
-    M -->|"Conflict"| O["Organizer checks evidence"]
-    O -->|"Resolved"| K
-    K -->|"Push changes once conflicts are resolved"| G
-```
-
-- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push creates the selected branch if it is missing. Keep tokens out of URLs and YAML.
-- Each branch holds its own graph. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
-- If ARSI cannot verify the local binding, startup stops. Once the binding is verified, consolidation can continue locally during a network outage.
-- The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
-- Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
-
-### Transfer offline
-
-```sh
-arsi memory export ./team.json --library team
-arsi memory import ./team.json --library review
-```
-
-`--library` defaults to `default`. An ordinary import rejects the whole bundle if the same ID has different content. Only a local library that has never been bound to a repository permits `--replace`. Import leaves experiment processing state intact.
+For Git sharing, use `shared: git@github.com:my-team/my-project.git` and a dedicated `sharedBranch: memory/team`. The default branch is `arsi-memory`. Use the same library and branch on each machine. Review the topics and evidence before the first push. Shared content includes `catalog/index.json`, topics and their referenced evidence. Conflicts retain local work and require reconciliation before publication. Use a fresh branch when transferring from an older layout.
 
 ## Browse and edit project Memory
 
-Run `arsi dashboard` and open **Workspace → Memory**. Search ranks a full match in one finding first, followed by a match split between that finding and its topic or aliases, then a topic-only match. Terms from separate findings never combine.
+The dashboard shows topics, summaries, findings and evidence. Review per-call Memory metadata to distinguish access to tools, queries and actual replies. Reading a finding alone cannot establish that it influenced a decision.
 
-In the sample library below, choose `team` and search for `Concurrency 116`. The alias matches the first term and a finding matches the second. **Matches only** keeps the original numbering. Open the [execution log](../assets/memory-evidence.png) under **Evidence** to verify the conditions.
-
-![Dashboard showing a combined alias and finding match, conditions, advice, evidence and directed links](../assets/memory-search.png)
-
-- Use **New topic** to create a topic with its first finding, **Add finding** for another and **Add link** for related topics. Edit incoming links at their source. Choose **Save changes** to update the selected library. On a conflict, compare the retained draft with the latest content. Keep at least one finding per topic.
-- In an experiment, **Reflection & Memory → Memory** shows consolidation results and pending reasons. **Open project Memory** selects the corresponding library.
-- In **Call history**, open the Agent and expand [Injected findings and Agent lookups](../assets/memory-delivery.png). **Recommender** shows its own queries. If the recommendation was skipped or failed, check the reason and whether the Agent searched on its own. Delivery confirms receipt. To establish use, check subsequent actions, candidate changes and measurements.
-
-## Precautions
-
-- `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
-- Compare measured models, versions, hardware and workloads. `updatedAt` records editing time.
-- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` and `sharedBranch` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
-- When migrating, remove `goal`, `directory` and `implementation.config.prompt` from `memory.yaml`. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.
+Global libraries live under `.rsi/memory/<library>/`. `HEAD.json` points to an immutable version containing `index.md`, `manifest.json`, `sources.json` and `topics/<id>.md`. Evidence lives in `evidence/`. `I09/E01` identifies an evidence item within that version and topic. Session `E1` identifies a call attempt. Use the dashboard or a validated publication to change the catalog. Hand-editing a published file invalidates the version.

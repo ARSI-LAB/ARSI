@@ -52,7 +52,10 @@ import {
 } from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { prepareHarnessRecipe } from './harness-recipe.js';
+import {
+  inspectHarnessBinding,
+  prepareHarnessRecipe,
+} from './harness-recipe.js';
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
 
@@ -60,7 +63,7 @@ export interface RecipeLoadOptions {
   lockedTrust?: JsonObject;
   packageInputs?: TrustLock['packageInputs'];
   localRegistry?: Registry;
-  lockedProgram?: JsonObject;
+  runtimeLock?: JsonObject;
   nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
@@ -114,7 +117,7 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
-  readonly programSelector: string | undefined;
+  readonly requestedRuntime: JsonObject | undefined;
   readonly application: Binding;
   readonly policyExecution?: RecipeDeclaration['policyExecution'];
   readonly policy: Policy;
@@ -147,7 +150,7 @@ export class Recipe {
     trust?: TrustLock;
     security: TrustOptions;
     evolutionDeclarations: JsonObject;
-    programSelector: string | undefined;
+    requestedRuntime: JsonObject | undefined;
     id: string;
     description?: string;
     sourcePath: string;
@@ -170,7 +173,8 @@ export class Recipe {
     this.localRegistry = options.localRegistry;
     this.trust = options.trust;
     this.security = freezeSnapshot(options.security);
-    this.programSelector = options.programSelector;
+    this.requestedRuntime =
+      options.requestedRuntime && freezeSnapshot(options.requestedRuntime);
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
@@ -213,8 +217,8 @@ export class Recipe {
   ): Promise<Recipe> {
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
     const raw = object(structuredClone(value), 'recipe');
-    const selection: { previous?: JsonObject; selector?: string } =
-      options.lockedProgram ? { previous: options.lockedProgram } : {};
+    const selection: { previous?: JsonObject; requested?: JsonObject } =
+      options.runtimeLock ? { previous: options.runtimeLock } : {};
     const short = shorthandIdentity(raw);
     if (!short) validate(recipeDeclarationSchema, raw, 'recipe');
     const data =
@@ -229,6 +233,7 @@ export class Recipe {
     if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
+    const delivery = data.delivery && object(data.delivery, 'recipe.delivery');
     const runtime =
       options.runtimeDirectory ??
       resolve(options.rootDirectory ?? directory, '.rsi');
@@ -342,6 +347,10 @@ export class Recipe {
         Object.assign(security, { [field]: data[field] });
     const protocol = security.evaluationProtocol;
     if (protocol) {
+      if (delivery && delivery.baselineMeasurementRef !== undefined)
+        throw new Error(
+          'delivery.baselineMeasurementRef is not supported with evaluationProtocol',
+        );
       const { evaluator } = protocol;
       const registered = registry.get(evaluator.plugin);
       validate(
@@ -428,8 +437,18 @@ export class Recipe {
     if (
       evaluator &&
       isHarnessEvaluation(application.pluginId, evaluator.pluginId)
-    )
+    ) {
       harnessCredentials(evaluator.config);
+      if (!short && !options.policy && !selection.requested) {
+        const config = await inspectHarnessBinding(
+          { ...applicationData },
+          { ...evaluator.toJSON() },
+          directory,
+          selection,
+        );
+        if (config) bindings.evaluator = evaluator.withConfig(config);
+      }
+    }
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
@@ -501,7 +520,7 @@ export class Recipe {
       trust,
       strategySource,
       localRegistry,
-      programSelector: selection.selector,
+      requestedRuntime: selection.requested,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined
@@ -514,11 +533,14 @@ export class Recipe {
       policyInput,
       bindings,
       budget,
-      ...(data.delivery
+      ...(delivery
         ? {
             delivery: {
-              candidateRef: string(object(data.delivery).candidateRef),
-              measurementRef: string(object(data.delivery).measurementRef),
+              candidateRef: string(delivery.candidateRef),
+              measurementRef: string(delivery.measurementRef),
+              ...(delivery.baselineMeasurementRef !== undefined && {
+                baselineMeasurementRef: string(delivery.baselineMeasurementRef),
+              }),
             },
           }
         : {}),

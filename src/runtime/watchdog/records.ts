@@ -12,11 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { attemptKey } from '../storage/history.js';
+import { isPrivateRecord } from '../../shared/secrets.js';
+import { attemptKey, type HistoryIndex } from '../storage/history.js';
 import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { object, string } from '../../shared/json.js';
+import { canonical, object, string, strings } from '../../shared/json.js';
 import type {
   WorkerExit,
   WorkerRequest,
@@ -45,6 +46,106 @@ export async function interruptedCalls(
       interrupted.push(call.callId);
   }
   return interrupted;
+}
+
+/** Project only the interrupted attempts and their immediate recovery evidence.
+ * Use the original parent attempt even if that call has since been retried. */
+export async function incidentReceipts(
+  index: HistoryIndex,
+  facts: Pick<FactStore, 'read'>,
+  experimentId: string,
+  ids: string[],
+  redact: (text: string) => string,
+): Promise<JsonObject[]> {
+  function field(value: JsonObject[string] | undefined, name: string) {
+    if (
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof value[name] === 'string'
+    )
+      return value[name];
+  }
+
+  function summary(call: JsonObject): JsonObject {
+    const error = call.error ?? call.errorPreview;
+    return {
+      callId: string(call.callId),
+      attemptId: attemptKey(call),
+      bindingId: call.bindingId ?? null,
+      status: call.status ?? null,
+      ...(typeof error === 'string' && {
+        errorPreview: redact(error).slice(0, 1024),
+      }),
+    };
+  }
+
+  const results: JsonObject[] = [];
+  const acquisitions = new Map<string, JsonObject>();
+  for (const callId of new Set(ids)) {
+    const call = index.calls.get(callId);
+    if (!call || call.experimentId !== experimentId || isPrivateRecord(call)) {
+      results.push({ callId, unavailable: true });
+      continue;
+    }
+    const result = summary(call);
+    results.push(result);
+    const acquire =
+      call.bindingId === '_application' && call.path === 'acquire';
+    if (acquire) result.release = null;
+    const key = index.parents.get(attemptKey(call));
+    const parent = key && index.attempts.get(key);
+    if (
+      !parent ||
+      parent.experimentId !== experimentId ||
+      isPrivateRecord(parent)
+    )
+      continue;
+    const owner = summary(parent);
+    result.parent = owner;
+    if (!acquire) continue;
+
+    const instance = field(call.input, 'instanceId');
+    if (instance) acquisitions.set(JSON.stringify([key, instance]), result);
+    const ref = field(parent.output ?? parent.outputLinks, 'measurementRef');
+    if (!ref) continue;
+    // Keep the other receipts available even if the published file is unreadable.
+    const published = index.objects.get('measurements')?.get(ref);
+    const measurement =
+      published?.attemptId === key
+        ? await facts.read('measurements', ref).catch(() => undefined)
+        : undefined;
+    if (
+      !measurement ||
+      measurement.experimentId !== experimentId ||
+      measurement.callId !== parent.callId ||
+      isPrivateRecord(measurement)
+    ) {
+      owner.measurement = { unavailable: true };
+      result.unavailable = true;
+    } else {
+      owner.measurement = {
+        ref,
+        status: measurement.status ?? null,
+        coverage: measurement.coverage ?? null,
+      };
+    }
+  }
+  if (!acquisitions.size) return results;
+  for (const [key, call] of index.attempts) {
+    if (
+      call.bindingId !== '_application' ||
+      call.path !== 'release' ||
+      call.experimentId !== experimentId ||
+      isPrivateRecord(call)
+    )
+      continue;
+    const match = acquisitions.get(
+      JSON.stringify([index.parents.get(key), field(call.input, 'instanceId')]),
+    );
+    if (match) match.release = summary(call);
+  }
+  return results;
 }
 
 export async function interruptedAttempts(
@@ -92,9 +193,34 @@ export async function saveIncident(
 ): Promise<void> {
   const incidents = await readWatchdog(facts, id);
   const previous = incidents.find((row) => row.id === incident.id);
-  if (previous) Object.assign(previous, incident);
-  else incidents.push(incident);
+  const scoped = scopeFacts(facts, id);
+  const index = await scoped.index?.();
+  const receipts: JsonObject = {};
+  for (const callId of new Set([
+    ...strings(incident.interruptedCalls ?? []),
+    ...Object.keys(object(incident.interruptedAttempts ?? {})),
+  ])) {
+    const receipt = index?.calls.get(callId);
+    if (receipt && receipt.experimentId === id)
+      receipts[callId] = attemptKey(receipt);
+  }
+  const progress = {
+    receipts,
+    outcome: incident.outcome ?? null,
+    decision: incident.decision ?? null,
+    replayProgress: incident.replayProgress ?? null,
+    attemptId: incident.attemptId ?? null,
+  };
+  const updates = Array.isArray(previous?.recoveryHistory)
+    ? previous.recoveryHistory
+    : [];
+  if (!updates.length || canonical(updates.at(-1)!) !== canonical(progress))
+    updates.push(progress);
+  if (previous) Object.assign(previous, incident, { recoveryHistory: updates });
+  else incidents.push({ ...incident, recoveryHistory: updates });
   await facts.write('watchdog', id, { experimentId: id, incidents });
+  const { projectIncident } = await import('../evolution/session-history.js');
+  await projectIncident(scoped, id);
 }
 
 async function finishAttempt(

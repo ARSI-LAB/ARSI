@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
+import { applicationContract } from '../../src/contracts/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -93,9 +93,8 @@ async function fixture(): Promise<{
     rootDirectory: root,
     registry,
   });
-  const removeApplication = runtime.registry.registerApplication({
+  runtime.registry.registerOperation({
     id: 'test.application',
-    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: {
@@ -113,8 +112,16 @@ async function fixture(): Promise<{
         },
       },
     },
+    contract: applicationContract,
+    async create() {
+      return {
+        async execute() {
+          return assert.fail('doctor cannot run the Application');
+        },
+        async dispose() {},
+      };
+    },
   });
-  registrations.set('test.application', removeApplication);
   const policy = join(root, 'policy.yaml');
   await writeFile(
     policy,
@@ -165,22 +172,6 @@ async function fixture(): Promise<{
       for (const [id, doctor] of Object.entries(overrides)) {
         const definition = registry.get(id);
         registrations.get(id)!();
-        if (id === 'test.application') {
-          const remove = registry.registerApplication({
-            id,
-            configSchema: definition.configSchema,
-            actions: unusedApplicationActions,
-            async create(_config, ctx) {
-              ctx.event.on('rsi/doctor', doctor);
-              return ctx.bindingId;
-            },
-            async dispose(bindingId: string) {
-              onDispose?.(bindingId);
-            },
-          });
-          registrations.set(id, remove);
-          continue;
-        }
         registry.registerOperation({
           ...definition,
           async create(_config, ctx) {
@@ -290,10 +281,10 @@ test('a rejected Target path skips the Application factory and still probes othe
   else await promisify(execFile)('mkfifo', [target]);
 
   let creations = 0;
-  f.runtime.registry.registerApplication({
+  f.runtime.registry.registerOperation({
     id: 'test.file-application',
     configSchema: f.runtime.registry.get('application.harness').configSchema,
-    actions: unusedApplicationActions,
+    contract: applicationContract,
     async create() {
       creations++;
       throw new Error('Invalid Target reached the factory');
@@ -410,7 +401,38 @@ test('doctor checks declared paths and continues with component diagnostics', as
   }
 });
 
-test('doctor accepts native tools for both Memory roles, including separate Agent bindings', async (t) => {
+test('read-only Memory checks the library without probing an unused fallback model', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  let probes = 0;
+  f.doctors({
+    'agent.pi': () => {
+      probes++;
+      return [];
+    },
+  });
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  recipe.memory = { configFile: './memory.yaml' };
+  recipe.reflection = false;
+  await writeFile(f.path, JSON.stringify(recipe));
+  await writeFile(join(f.root, 'memory.yaml'), 'dreaming: false\n');
+  const { checks } = await doctorRecipe(f.runtime, f.path);
+  assert.equal(checks.find((c) => c.id === 'memory.library')?.status, 'passed');
+  assert.equal(
+    checks.find((c) => c.id === 'memory.dreaming')?.status,
+    'unchecked',
+  );
+  assert.equal(probes, 0);
+  await writeFile(join(f.root, 'memory.yaml'), 'dreaming: true\n');
+  const active = await doctorRecipe(f.runtime, f.path);
+  assert.equal(
+    active.checks.find((c) => c.id === 'memory.prompts')?.status,
+    'passed',
+  );
+  assert.equal(probes, 1);
+});
+
+test('doctor accepts native tools for read-only Memory and a separate Dreaming binding', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
   f.doctors({
@@ -445,7 +467,11 @@ test('doctor accepts native tools for both Memory roles, including separate Agen
   const implementation = { config: { agentRef: 'reviewer' } };
   await writeFile(
     memoryPath,
-    JSON.stringify({ implementation, recommendation: { agentRef: 'agent' } }),
+    JSON.stringify({
+      implementation,
+      dreaming: false,
+      targets: { include: ['agent'] },
+    }),
   );
   assert.deepEqual(await failures(), []);
   await writeFile(memoryPath, JSON.stringify({ implementation }));

@@ -51,6 +51,16 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  /** Only requested by explicit summaries. Count each recorded measurement once, including retries. */
+  measurementCounts?: {
+    total: number;
+    complete: number;
+    incomplete: number;
+    failed: number;
+    cancelled: number;
+    unknown: number;
+  };
+  failedCall?: { callId: string; attemptId: string };
   official?: {
     score: number;
     testScore: number | null;
@@ -68,7 +78,6 @@ export interface ExperimentOverview extends ExperimentSummary {
   observedAt: string;
   usage: Record<string, number> | null;
   limits: Record<string, number>;
-  output: JsonPreview | null;
 }
 export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */
@@ -76,14 +85,7 @@ export interface CallSummary {
   revisionRef?: string | null;
   policyRevisionRef?: string;
   memoryRef?: string | null;
-  memory?: {
-    library: string;
-    status: string;
-    reason: string;
-    durationMs: number;
-    toolCalls: number;
-    injected: number;
-  };
+  memory?: { library: string; version: string | null; sessionId: string };
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
   triggerPath?: string | null;
   callId: string;
@@ -105,18 +107,12 @@ export interface AttemptSummary extends CallSummary {
   reusedByAttemptIds?: string[];
 }
 export interface CallDetail extends CallSummary {
-  memoryFindings?: {
-    id: string;
-    experienceId: string;
-    topic: string;
-    finding: string;
-    updatedAt: string;
-    advice: string | null;
-    conditions: string | null;
-    injected?: number;
-    total?: number;
+  memoryQueries?: {
+    name: string;
+    bytes: number;
+    status: string;
+    input: string;
   }[];
-  memoryQueries?: { name: string; status: string; input: string }[];
   input: JsonPreview | null;
   output: JsonPreview | null;
 }

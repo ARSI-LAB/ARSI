@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { watchdogMemory } from '../evolution/memory-delivery.js';
 import { loadStrategy } from '../loaders/strategy.js';
 import { shorthandWorker } from '../../policies/greedy/preset.js';
 import {
@@ -30,7 +31,9 @@ import type {
 } from '../../contracts/index.js';
 import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
-import { object, string } from '../../shared/json.js';
+import { redactConfiguration } from '../../shared/errors.js';
+import { incidentReceipts } from './records.js';
+import { object, string, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { watchdogAccess } from '../../shared/agent-delivery.js';
 import {
@@ -222,8 +225,9 @@ export async function diagnose(
         }
       }),
   );
+  const facts = manager.records(id);
   const context = manager.context.extend({
-    facts: manager.records(id),
+    facts,
     artifacts,
     workspaces: new FileWorkspaces(join(directory, 'workspaces'), artifacts),
     experimentId: id,
@@ -240,6 +244,17 @@ export async function diagnose(
   });
   const environment = await loadEnvironment(settings, request);
   const mode = incident.trigger === 'task-failed' ? 'inspect' : config.mode;
+  const ids = strings(incident.interruptedCalls ?? []);
+  const index = ids.length ? await facts.index?.() : undefined;
+  const receipts = index
+    ? await incidentReceipts(
+        index,
+        facts,
+        id,
+        ids,
+        redactConfiguration({ recipe, env: environment }),
+      )
+    : undefined;
   const files = {
     'settings/recipe.yaml': source,
     'settings/environment.json': JSON.stringify(environment, null, 2),
@@ -248,6 +263,7 @@ export async function diagnose(
         experimentId: id,
         mode,
         incident,
+        receipts,
         originalRecipe: recipePath,
         dataDirectory: manager.directory,
         workspace: manager.rootDirectory,
@@ -282,7 +298,13 @@ export async function diagnose(
             [watchdogAccess]: mode,
           });
           try {
-            const result = await op.execute(input, scope);
+            const attached = locked?.memory
+              ? await watchdogMemory(scope, input, locked, incident)
+              : undefined;
+            const result = await op.execute(
+              attached?.input ?? input,
+              attached?.context ?? scope,
+            );
             scope.signal.throwIfAborted();
             return result;
           } catch (error) {
@@ -296,6 +318,20 @@ export async function diagnose(
           }
         },
       );
+    if (
+      (report.decision === 'retry' || report.decision === 'request-repair') &&
+      receipts?.some(
+        (r) =>
+          r.unavailable ||
+          (r.release !== undefined &&
+            (r.release === null || object(r.release).status !== 'succeeded')),
+      )
+    )
+      return {
+        ...report,
+        decision: 'blocked',
+        reason: 'Incomplete incident receipts prevent automatic replay.',
+      };
     if (typeof snapshotRef === 'string') {
       const manifest = object(await artifacts.readJson(snapshotRef));
       const [item] = parseEditSnapshotItems(manifest.items);

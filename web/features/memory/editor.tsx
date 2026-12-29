@@ -18,16 +18,15 @@ import type {
   Observation,
   MemoryEdit,
   Topic,
-  TopicLink,
 } from '../../../src/contracts/models/experience.js';
-import { nonempty, memoryPageSize } from '../../../src/shared/experience.js';
+import { nonempty } from '../../../src/shared/experience.js';
 import {
   reviewedEdit,
   saveMemory,
   ReviewRequired,
 } from '../../api/memory-client';
 import { useGuardedDialog } from '../../hooks/use-guarded-dialog';
-import { QueryError, Pagination } from '../../components/observation-feedback';
+import { QueryError } from '../../components/observation-feedback';
 import { useMemory } from './use-memory';
 import { Icon } from './icons';
 import { FindingFields, findingFromForm } from './finding-fields';
@@ -35,20 +34,26 @@ import { FindingFields, findingFromForm } from './finding-fields';
 export type Target =
   | { kind: 'create' }
   | { kind: 'topic'; topic: ExperienceDetail }
-  | { kind: 'finding'; topic: ExperienceDetail; item?: Observation }
-  | { kind: 'link'; topic: ExperienceDetail; link?: TopicLink };
+  | { kind: 'finding'; topic: ExperienceDetail; item?: Observation };
 
 function topicFromForm(form: FormData, original?: Topic): Topic {
   const topic = nonempty(form.get('topic'), 'Topic').trim();
+  const category = String(form.get('category') ?? '').trim();
+  const summary = String(form.get('summary') ?? '').trim();
+  const header = {
+    topic,
+    ...(category ? { category } : {}),
+    ...(summary ? { summary } : {}),
+  };
   const aliases = String(form.get('keywords') ?? '');
   if (original && aliases === original.keywords?.join(', '))
-    return { topic, keywords: original.keywords };
+    return { ...header, keywords: original.keywords };
   const keywords = aliases
     .split(/[,，\n]/)
     .map((word) => word.trim())
     .filter(Boolean);
   return {
-    topic,
+    ...header,
     ...(keywords.length ? { keywords: [...new Set(keywords)] } : {}),
   };
 }
@@ -66,30 +71,24 @@ function change(
       ...topicFromForm(form),
       first: findingFromForm(form),
     };
-  const { id, topic, keywords } = target.topic;
+  const { id, topic, keywords, category, summary } = target.topic;
   if (target.kind === 'topic') {
     const next = topicFromForm(form, target.topic);
     const after: Partial<Topic> = {};
+    if (category !== next.category)
+      after.category = nonempty(next.category, 'Category');
+    if (summary !== next.summary)
+      after.summary = nonempty(next.summary, 'Summary');
     if (topic !== next.topic) after.topic = next.topic;
     if (JSON.stringify(keywords ?? []) !== JSON.stringify(next.keywords ?? []))
       after.keywords = next.keywords ?? [];
     if (!Object.keys(after).length) throw new Error('No changes to save.');
-    return { library, op: 'topic', id, before: { topic, keywords }, after };
-  }
-  if (target.kind === 'link') {
-    const link = target.link;
-    if (remove && link)
-      return { library, op: 'link', id, to: link.to, before: link.reason };
-    const to = nonempty(form.get('to'), 'Linked topic');
-    const reason = nonempty(form.get('reason'), 'Reason');
     return {
       library,
-      op: 'link',
+      op: 'topic',
       id,
-      to: link?.to ?? to,
-      before: link?.reason,
-      after: reason,
-      ...(link && link.to !== to ? { newTo: to } : {}),
+      before: { topic, keywords, category, summary },
+      after,
     };
   }
   if (!target.item)
@@ -107,84 +106,6 @@ function change(
   };
   if (!Object.keys(after).length) throw new Error('No changes to save.');
   return { library, op: 'finding', id, before, after };
-}
-
-function LinkTarget({
-  topic,
-  library,
-  original,
-}: {
-  topic: ExperienceDetail;
-  library: string;
-  original?: TopicLink;
-}): React.JSX.Element {
-  const [q, setQ] = useState('');
-  const [offset, setOffset] = useState(0);
-  const { data, loading, error, refresh } = useMemory({
-    q: q.trim(),
-    library,
-    offset,
-  });
-  const choices = data?.items.filter(
-    (item) =>
-      item.id !== topic.id &&
-      !topic.relations.some((link) => link.to === item.id),
-  );
-  return (
-    <>
-      <label className="memory-field">
-        Search topics
-        <input
-          type="search"
-          maxLength={512}
-          placeholder="Find a related topic"
-          value={q}
-          onChange={(event) => {
-            setOffset(0);
-            setQ(event.target.value);
-          }}
-        />
-      </label>
-      <QueryError error={error} refresh={refresh} />
-      <label className="memory-field">
-        Linked topic
-        <select
-          name="to"
-          required
-          defaultValue={original?.to ?? ''}
-          key={q + '-' + offset}
-        >
-          {original ? (
-            <option value={original.to}>{original.topic} (current)</option>
-          ) : null}
-          <option value="">
-            {loading
-              ? 'Searching…'
-              : choices?.length
-                ? 'Choose a topic'
-                : 'No available topics'}
-          </option>
-          {choices?.map((item) => (
-            <option value={item.id} key={item.id}>
-              {item.topic}
-            </option>
-          ))}
-        </select>
-      </label>
-      {data && (offset > 0 || data.nextOffset !== null) ? (
-        <Pagination
-          page={{
-            items: data.items,
-            total: data.matches,
-            nextOffset: data.nextOffset,
-          }}
-          offset={offset}
-          setOffset={setOffset}
-          pageSize={memoryPageSize}
-        />
-      ) : null}
-    </>
-  );
 }
 
 function Latest({
@@ -216,10 +137,7 @@ function Latest({
     target.kind !== 'create' &&
     !!detail &&
     detail.id === target.topic.id &&
-    (!itemId || observations.length > 0) &&
-    (target.kind !== 'link' ||
-      !target.link ||
-      detail.relations.some((link) => link.to === target.link?.to));
+    (!itemId || observations.length > 0);
   return (
     <div className="memory-latest">
       <QueryError error={error} refresh={refresh} />
@@ -227,8 +145,10 @@ function Latest({
         <>
           <strong>Latest saved content</strong>
           <p>
+            {detail.category ? detail.category + ' · ' : ''}
             {detail.topic} {detail.keywords?.join(' · ')}
           </p>
+          {detail.summary ? <p>{detail.summary}</p> : null}
           {itemId && !observations.length ? (
             <p>This finding was removed or moved to another topic.</p>
           ) : null}
@@ -262,13 +182,7 @@ function Latest({
                 </div>
               ))
             : null}
-          {target.kind === 'link'
-            ? detail.relations.map((link) => (
-                <p key={link.to}>
-                  {link.topic} · {link.reason}
-                </p>
-              ))
-            : null}
+
           {canApply && itemId && !review.remove ? (
             <p>
               Only edited fields will be replaced. Conditions and evidence are
@@ -333,25 +247,18 @@ export function Editor({
   const dialog = useGuardedDialog(dirty, saving, onClose);
   const topic = target.kind === 'create' ? undefined : target.topic;
   const item = target.kind === 'finding' ? target.item : undefined;
-  const linked = target.kind === 'link' && target.link;
   const title =
     target.kind === 'create'
       ? 'New topic'
       : target.kind === 'topic'
         ? 'Edit topic'
-        : target.kind === 'finding'
-          ? item
-            ? 'Edit finding'
-            : 'Add finding'
-          : linked
-            ? 'Edit link'
-            : 'Add link';
+        : item
+          ? 'Edit finding'
+          : 'Add finding';
   const remove =
     item && target.kind === 'finding' && target.topic.observations.length > 1
       ? 'finding'
-      : linked
-        ? 'link'
-        : null;
+      : null;
   function cancel(): void {
     if (saving) return;
     if (confirm) setConfirm(null);
@@ -450,6 +357,24 @@ export function Editor({
                   />
                 </label>
                 <label className="memory-field">
+                  Category
+                  <input
+                    name="category"
+                    required={!!topic?.category}
+                    defaultValue={topic?.category}
+                    placeholder="Group similar topics"
+                  />
+                </label>
+                <label className="memory-field">
+                  Summary
+                  <input
+                    name="summary"
+                    required={!!topic?.summary}
+                    defaultValue={topic?.summary}
+                    placeholder="Describe what this topic covers"
+                  />
+                </label>
+                <label className="memory-field">
                   Aliases
                   <input
                     name="keywords"
@@ -465,25 +390,6 @@ export function Editor({
                 names={topic?.materialNames}
                 onChange={changed}
               />
-            ) : null}
-            {target.kind === 'link' ? (
-              <>
-                <LinkTarget
-                  topic={target.topic}
-                  library={library}
-                  original={target.link}
-                />
-                <label className="memory-field">
-                  Reason
-                  <textarea
-                    required
-                    name="reason"
-                    rows={3}
-                    defaultValue={target.link?.reason}
-                    placeholder="Why should these topics be read together?"
-                  />
-                </label>
-              </>
             ) : null}
           </fieldset>
         </div>
@@ -508,11 +414,7 @@ export function Editor({
               <span>
                 {confirm === 'discard'
                   ? 'Discard unsaved changes?'
-                  : remove === 'link'
-                    ? 'Remove this link? Both topics will remain.'
-                    : 'Remove finding ' +
-                      item?.id +
-                      ' and detach its evidence?'}
+                  : 'Remove finding ' + item?.id + ' and detach its evidence?'}
               </span>
               <button
                 type="button"

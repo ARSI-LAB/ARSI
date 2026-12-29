@@ -12,24 +12,26 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type {
-  AgentTool,
-  JsonObject,
-  MemoryStage,
-} from '../../contracts/index.js';
+import type { AgentTool, JsonObject } from '../../contracts/index.js';
 
-const text = { type: 'string', minLength: 1 };
-const number = {
-  type: 'integer',
-  minimum: 1,
-  maximum: Number.MAX_SAFE_INTEGER,
+const text = { type: 'string', minLength: 1, maxLength: 512 };
+const paging = { page: { type: 'integer', minimum: 1, maximum: 1000000 } };
+const filter = {
+  sessionId: text,
+  keyword: text,
+  binding: text,
+  status: text,
+  outcome: { enum: ['accepted', 'rejected'] },
+  ...paging,
 };
-const list = { type: 'array', items: text, uniqueItems: true };
-function field(schema: JsonObject, description: string): JsonObject {
-  return { ...schema, description };
-}
+const detail = {
+  id: text,
+  view: { enum: ['detail', 'diff', 'materials'] },
+  material: text,
+  offset: { type: 'integer', minimum: 0 },
+};
 function tool(
-  name: string,
+  name: keyof typeof readHints | 'write_session_note',
   description: string,
   properties: JsonObject,
   required: string[] = [],
@@ -45,148 +47,98 @@ function tool(
     },
   };
 }
-const search = tool(
-  'memory_search',
-  'Find topics and findings. A title or alias match is only a lead.',
-  {
-    query: {
-      type: 'string',
-      maxLength: 512,
-      description: 'All space-separated terms must match. Omit to browse.',
-    },
-    page: field(number, 'Pages start at 1, with up to five topics.'),
-  },
-);
-const materialPath = tool(
-  'material_path',
-  'Get a sanitized file for native inspection this round. Cite only the ref.',
-  { ref: field(text, 'Visible material reference.') },
-  ['ref'],
-);
 
-function writeTool(organizer: boolean): AgentTool {
-  const change = {
-    type: 'object',
-    additionalProperties: false,
-    required: ['op'],
-    properties: {
-      op: {
-        type: 'string',
-        enum: [
-          'update_topic',
-          'add_observation',
-          'update_observation',
-          'remove_observation',
-          ...(organizer ? ['move_observation', 'merge_experience'] : []),
-          'upsert_relation',
-          'remove_relation',
-        ],
-      },
-      set: {
-        type: 'object',
-        description:
-          'Changed topic or finding fields. Null clears conditions or advice.',
-        additionalProperties: false,
-        properties: {
-          topic: text,
-          keywords: list,
-          finding: text,
-          conditions: { type: ['object', 'null'] },
-          advice: { type: ['string', 'null'] },
-        },
-      },
-      observation: {
-        type: 'object',
-        description: 'New finding for add_observation.',
-        additionalProperties: false,
-        required: ['finding'],
-        properties: {
-          finding: field(text, 'Observed result and any decisive comparison.'),
-          conditions: field({ type: 'object' }, 'Scope and limits.'),
-          advice: field(text, 'Next step supported by evidence.'),
-          evidence: field(
-            list,
-            'Supporting refs, ideally both sides of a comparison.',
-          ),
-        },
-      },
-      observationId: field(text, 'Existing finding ID.'),
-      addEvidence: field(list, 'Additional refs for update_observation.'),
-      removeEvidence: field(list, 'Refs to detach.'),
-      ...(organizer
-        ? {
-            fromId: field(
-              text,
-              'Read the source topic first. Moves require observationId. Merges require an existing target.',
-            ),
-          }
-        : {}),
-      to: field(text, 'Target topic ID. Read both endpoints.'),
-      reason: field(text, 'Link rationale for upsert_relation only.'),
-    },
-  };
-  return tool(
-    'memory_write',
-    'Read before editing by id. Create with topic and a finding. Reread to verify.' +
-      (organizer
-        ? ' Reuse only saved evidence.'
-        : ' Exclude readOnly items from evidence.'),
-    {
-      id: field(text, 'Existing topic ID.'),
-      topic: field(text, 'Title with distinguishing search terms.'),
-      keywords: field(list, 'Useful aliases.'),
-      conflictRef: field(
-        text,
-        organizer
-          ? 'Read the conflict and affected topics first.'
-          : 'After rereading, retry once by id or confirm with resolution.',
-      ),
-      resolution: {
-        type: 'string',
-        enum: organizer ? ['local', 'remote'] : ['local'],
-        description: organizer
-          ? 'Confirm without edits. Only shared conflicts allow remote.'
-          : 'Keep the current version without edits.',
-      },
-      changes: { type: 'array', minItems: 1, items: change },
-    },
-  );
+const readHints = {
+  session_index: 'lists visible sessions in this experiment.',
+  session_query:
+    'searches Session Memory for earlier attempts, measurements, decisions, and related materials.',
+  global_index: 'lists shared topics and categories across experiments.',
+  global_query:
+    'searches Global Memory by keyword or condition for past successes and failures. It can show linked evidence and candidate source snapshots when available.',
+};
+
+export function memoryGuidance(
+  available: (name: string) => boolean,
+): string | undefined {
+  const hints = Object.entries(readHints)
+    .filter(([name]) => available(name))
+    .map(([name, hint]) => `- \`${name}\` ${hint}`);
+  if (!hints.length) return;
+  return [
+    'Memory tools are available. You decide whether, when, and how to use them.',
+    ...hints,
+    'Consider Memory when exploring an unfamiliar problem, comparing approaches, forming hypotheses, or avoiding known pitfalls.',
+    'Treat past findings as hypotheses. Check the evidence and verify that they apply to the current task and environment before relying on them.',
+  ].join('\n');
 }
-const remove = tool(
-  'memory_remove',
-  'Remove a previously read topic and its links. Evidence and call history remain.',
-  { id: text, conflictRef: field(text, 'Pending local removal conflict.') },
-  ['id'],
-);
 
-export type MemoryRole = MemoryStage['role'] | 'recommender' | 'consumer';
-export function memoryTools(role: MemoryRole): AgentTool[] {
-  const dreaming = role !== 'consumer' && role !== 'recommender';
-  const organizer = role === 'organizer';
-  const tools = [
-    search,
+export function memoryTools(writable: boolean): AgentTool[] {
+  return [
     tool(
-      'memory_read',
-      'Read findings and links by topic id or ids. updatedAt records edits.',
+      'session_index',
+      'Open the current or named Session directory. Set list to see visible Sessions.',
+      { sessionId: text, list: { type: 'boolean' }, ...paging },
+    ),
+    tool(
+      'session_query',
+      'Search this experiment, or supply sessionId and id for a receipt. Use view diff for code, materials for available files, then material for one file.',
       {
-        id: text,
-        ids: { ...list, minItems: 1, maxItems: 5 },
-        ...(dreaming
-          ? {
-              origin: field(text, 'Experiment ID.'),
-              callId: field(text, 'Pair with origin to list materials.'),
-            }
-          : {}),
-        ...(organizer
-          ? {
-              conflictRef: field(text, 'Read one pending conflict.'),
-            }
-          : {}),
+        ...filter,
+        ...detail,
+        source: text,
+        file: { type: 'boolean' },
       },
     ),
-    materialPath,
+    tool(
+      'global_index',
+      'Browse categories and topics in the pinned library.',
+      { category: text, keyword: text, ...paging },
+    ),
+    tool(
+      'global_query',
+      'Find observations by topic or conditions. Treat findings as hypotheses and check cited evidence before reuse. Use topicId with candidateId (e.g. C13) for linked evidence and a file list. Add path for source, or use topicId with evidenceId for a receipt. Follow nextOffset or request file for a temporary copy. Use source history for authorized raw experiments.',
+      {
+        ...filter,
+        ...detail,
+        topicId: text,
+        topic: text,
+        category: text,
+        model: text,
+        framework: text,
+        hardware: text,
+        dtype: text,
+        shape: text,
+        environment: text,
+        findingId: text,
+        evidenceId: text,
+        candidateId: {
+          type: 'string',
+          pattern: '^C[1-9][0-9]*$',
+          maxLength: 64,
+        },
+        path: text,
+        file: { type: 'boolean' },
+        source: { enum: ['history', 'topics'] },
+        experimentId: text,
+      },
+    ),
+    ...(writable
+      ? [
+          tool(
+            'write_session_note',
+            'Optionally record a new hypothesis. References are IDs from the current Session.',
+            {
+              text: { type: 'string', minLength: 1, maxLength: 4096 },
+              refs: {
+                type: 'array',
+                items: text,
+                maxItems: 32,
+                uniqueItems: true,
+              },
+            },
+            ['text'],
+          ),
+        ]
+      : []),
   ];
-  if (organizer || role === 'analyzer') tools.push(writeTool(organizer));
-  if (organizer) tools.push(remove);
-  return structuredClone(tools);
 }

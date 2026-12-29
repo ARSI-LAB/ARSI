@@ -30,11 +30,23 @@ function hasCode(error: unknown, ...codes: string[]): boolean {
 }
 
 async function removeEmpty(path: string): Promise<void> {
-  try {
-    await rmdir(path);
-  } catch (error) {
-    // Another contender can already have installed a new, nonempty directory.
-    if (!hasCode(error, 'ENOENT', 'ENOTEMPTY', 'EEXIST')) throw error;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await rmdir(path);
+      return;
+    } catch (error) {
+      // Another contender can already have installed a new, nonempty directory.
+      if (hasCode(error, 'ENOENT', 'ENOTEMPTY', 'EEXIST')) return;
+      // Windows reports a transient EPERM while a second handle is closing
+      // the same empty lock directory. Never remove a successor's marker.
+      if (
+        process.platform !== 'win32' ||
+        !hasCode(error, 'EPERM') ||
+        attempt >= 3
+      )
+        throw error;
+      await delay(10 << attempt);
+    }
   }
 }
 
@@ -124,6 +136,9 @@ async function reclaim(path: string): Promise<boolean> {
     return true;
   } catch (error) {
     if (hasCode(error, 'ENOENT')) return true;
+    // A concurrent release can also leave the directory pending deletion
+    // during readdir. Retry only within the acquisition deadline.
+    if (process.platform === 'win32' && hasCode(error, 'EPERM')) return false;
     throw error;
   }
 }

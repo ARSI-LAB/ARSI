@@ -80,6 +80,12 @@ export async function executeAgentRound(
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
+      const query = agentDelivery?.query;
+      if (query?.tool.name === name) {
+        const result = await query.execute(data, signal);
+        signal.throwIfAborted();
+        return result;
+      }
       const development = agentDelivery?.development;
       if (development?.tools.some((t) => t.name === name)) {
         if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')
@@ -150,9 +156,18 @@ export async function executeAgentRound(
   }
   let succeeded = false;
   try {
+    // Keep the admitted task and its recovery digest intact. A resumed session
+    // already has the instructions, while a fresh fallback needs its own copy.
+    const input = structuredClone(request);
+    if (!input.sessionId) {
+      const guidance = internal?.initialGuidance?.(
+        (name) => tools.has(name) && internal.handles(name),
+      );
+      if (guidance) input.message = guidance + '\n\n' + input.message;
+    }
     const reply = object(
       await operation.execute(
-        structuredClone(request),
+        input,
         context.extend({
           callAgentTool,
           [agentToolProject]: internal?.project,

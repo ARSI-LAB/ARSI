@@ -38,6 +38,7 @@ interface Environment {
   frames: readonly ExecutionFrame[];
   locals: JsonObject;
   control?: string[];
+  branches?: string[];
   returned?: Set<string>;
 }
 
@@ -222,6 +223,8 @@ export async function runYaml(
             stepPath,
             parallel,
             dependencies,
+            undefined,
+            scope.branches ?? [],
           );
         },
         updateState(patch) {
@@ -235,6 +238,9 @@ export async function runYaml(
             children,
             {
               frames: scope.frames,
+              branches: settings.parallel
+                ? [...(scope.branches ?? []), `${stepPath}/${settings.scope}`]
+                : scope.branches,
               ...(origins ? { control: [...dependencies], returned } : {}),
               locals: { ...scope.locals, ...settings.locals },
             },

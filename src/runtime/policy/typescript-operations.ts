@@ -13,10 +13,17 @@
 // limitations under the License.
 
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import { isExhaustedResult } from '../../contracts/operation.js';
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from './policy.js';
 import type { PolicyRuntime } from './executor.js';
+import {
+  restoreCommand,
+  sessionCommand,
+  type PolicySessions,
+  type SessionCommand,
+} from './session.js';
 import { safeIdentifier } from './steps.js';
 
 export interface Invocation {
@@ -44,6 +51,7 @@ interface Pending {
   dependencies: string[];
   sourceBase?: string;
   prior?: JsonObject;
+  control?: SessionCommand;
 }
 
 type Ready = { item: Pending; outcome: JsonObject } | { error: unknown };
@@ -65,9 +73,10 @@ function checkOutcome(outcome: JsonObject, key: string, slot: string): void {
 export interface SegmentOperations {
   readonly size: number;
   readonly count: number;
+  readonly onlyCallExhausted: boolean;
   drain(): Promise<void>;
   next(calls: Invocation[]): Promise<() => void>;
-  restore(count: number, legacy: boolean): void;
+  restore(count: number, legacy: boolean): Promise<void>;
 }
 
 /** One segment owns all its calls. Only delivery transfers control back to JS. */
@@ -76,6 +85,7 @@ export function segmentOperations(
   path: string,
   sources: { added: string[]; base?: string } | undefined,
   remaining: Set<string>,
+  sessions: PolicySessions,
   saved: (path: string) => JsonObject | undefined,
   save: (path: string, output: JsonObject) => Promise<void>,
 ): SegmentOperations {
@@ -86,6 +96,7 @@ export function segmentOperations(
   let wake: (() => void) | undefined;
   let issued = 0;
   let delivered = 0;
+  let exhausted = false;
   let replaying = true;
 
   async function execute(item: Pending): Promise<JsonObject> {
@@ -100,15 +111,21 @@ export function segmentOperations(
     return host.admit(async () => {
       let outcome: JsonObject;
       try {
-        const value = await host.invoke(
-          request.binding,
-          () => request.input,
-          slot,
-          parallel,
-          dependencies,
-          sourceBase,
-        );
-        outcome = { key, value };
+        if (item.control) {
+          host.options.incrementalCheckpoint?.assertStateRecovered?.();
+          await sessions.apply(item.control, slot, false);
+          outcome = { key, value: null, control: request };
+        } else {
+          const value = await host.invoke(
+            request.binding,
+            () => request.input,
+            slot,
+            parallel,
+            dependencies,
+            sourceBase,
+          );
+          outcome = { key, value };
+        }
       } catch (error) {
         signal.throwIfAborted();
         if (
@@ -156,7 +173,10 @@ export function segmentOperations(
     const missing: Pending[] = [];
     const items = calls.map((call) => {
       const { request } = call;
-      checkRequest(policy, request);
+      const control = sessionCommand(request.binding, request.input);
+      if (!control) checkRequest(policy, request);
+      else if (parallel)
+        throw new Error('Await all calls before Session operations');
       const slot = path + '/op-' + issued++;
       const key = digest({
         version: policy.digest,
@@ -171,7 +191,7 @@ export function segmentOperations(
       // Share the previous input prefix, never its result. Siblings see the same deliveries.
       const dependencies = sources?.added ?? [];
       const sourceBase = sources?.base;
-      if (sources && dependencies.length) {
+      if (!control && sources && dependencies.length) {
         sources.base = slot;
         sources.added = [];
       }
@@ -183,13 +203,17 @@ export function segmentOperations(
         dependencies,
         sourceBase,
         prior,
+        control,
       };
       if (!intent) missing.push(item);
       if (prior) {
         if (missing.length)
           throw new Error('Missing TS Policy intent at ' + slot);
         checkOutcome(prior, key, slot);
-        host.options.traceSources?.(slot, dependencies, sourceBase);
+        if (control) {
+          if (!prior.control || digest(prior.control) !== digest(request))
+            throw new Error('Mismatched Session command');
+        } else host.options.traceSources?.(slot, dependencies, sourceBase);
       }
       pending.set(slot, item);
       return item;
@@ -207,6 +231,9 @@ export function segmentOperations(
     },
     get count() {
       return issued;
+    },
+    get onlyCallExhausted() {
+      return issued === 1 && exhausted;
     },
     async drain() {
       await Promise.all(active);
@@ -239,7 +266,14 @@ export function segmentOperations(
       }
       const { item, outcome } = result;
       pending.delete(item.slot);
-      sources?.added.push(item.slot);
+      if (issued === 1 && !item.control && outcome.value !== undefined)
+        exhausted = isExhaustedResult(
+          policy.requirements[item.call.request.binding]!,
+          outcome.value,
+        );
+      if (item.control) {
+        if (item.prior) await sessions.apply(item.control, item.slot, true);
+      } else sources?.added.push(item.slot);
       delivered++;
       return () => {
         if (outcome.rejection !== undefined) {
@@ -248,7 +282,8 @@ export function segmentOperations(
         } else item.call.resolve(structuredClone(outcome.value!));
       };
     },
-    restore(count: number, legacy: boolean) {
+    async restore(count: number, legacy: boolean) {
+      const controls = new Set<string>();
       const slots = new Map<string, string>();
       for (let n = 0; n < count; n++) {
         const slot = path + '/op-' + n;
@@ -258,6 +293,21 @@ export function segmentOperations(
           throw new Error('Missing TS Policy receipt at ' + slot);
         const key = string(intent.key);
         checkOutcome(prior, key, slot);
+        if (prior.control !== undefined) {
+          if (
+            legacy ||
+            key !==
+              digest({
+                version: policy.digest,
+                slot,
+                group: digest([prior.control]),
+                after: n,
+              })
+          )
+            throw new Error('Invalid recorded Session command at ' + slot);
+          await sessions.apply(restoreCommand(prior.control), slot, true);
+          controls.add(slot);
+        }
         slots.set(slot, key);
       }
       if (legacy) {
@@ -270,7 +320,7 @@ export function segmentOperations(
           throw new Error('Invalid TS Policy delivery at ' + path);
         const slot = string(record.slot);
         slots.delete(slot);
-        sources?.added.push(slot);
+        if (!controls.has(slot)) sources?.added.push(slot);
       }
     },
   };

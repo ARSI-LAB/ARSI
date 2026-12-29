@@ -14,8 +14,6 @@
 
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { parse } from 'yaml';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
@@ -28,21 +26,6 @@ async function loadWikiPolicy(t: TestContext): Promise<Policy> {
   await registerBuiltins(registry);
   return Policy.load('src/policies/wikiskill/policy.yaml', registry);
 }
-
-test('WikiSkill Memory observes training and excludes baseline and held-out steps', async (t) => {
-  const policy = await loadWikiPolicy(t);
-  assert.deepEqual(policy.defaults.memory, { configFile: './memory.yaml' });
-  const memory = object(
-    parse(await readFile('src/policies/wikiskill/memory.yaml', 'utf8')),
-  );
-  assert.deepEqual(memory.trigger, { on: 'after-step', step: 'train' });
-  assert.deepEqual(object(memory.evidence).excludeSteps, [
-    'baseline',
-    'baseline_score',
-    'validate',
-    'test',
-  ]);
-});
 
 test('WikiSkill skips no-change evaluation, retains the incumbent across rejection, stops at target and resumes without repeated calls', async (t) => {
   const policy = await loadWikiPolicy(t);

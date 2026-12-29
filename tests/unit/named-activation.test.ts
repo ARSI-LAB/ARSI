@@ -19,7 +19,15 @@ import {
 } from '../helpers/native-home.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, rm, readFile, writeFile, cp, stat } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  rm,
+  readFile,
+  writeFile,
+  cp,
+  stat,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   applyNativeHome,
@@ -56,6 +64,7 @@ for (const solver of directorySolvers) {
       const file = join(folder, 'SKILL.md');
       await mkdir(folder, { recursive: true });
       await writeFile(file, skill, { mode: 0o640 });
+      if (process.platform !== 'win32') await chmod(file, 0o640);
       await captureNativeHome(target, [id], baseline);
       await cp(baseline, candidate, { recursive: true });
       await writeFile(join(candidate, marker), off);

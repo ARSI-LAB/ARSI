@@ -240,7 +240,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
     },
     {
       register: (registry) =>
-        registry.registerApplication(kernelApplicationDefinition),
+        registry.registerOperation(kernelApplicationDefinition),
       budget: { operations: 2 },
     },
   );

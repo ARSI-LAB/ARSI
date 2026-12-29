@@ -7,9 +7,9 @@ description: Diagnose a paused or interrupted ARSI experiment and decide whether
 
 The Recipe binds plugins, the Policy orchestrates the steps that call them, and the Manager records call receipts and Policy checkpoints. Limit your investigation to the experiment identified by `experimentId` in `./incident.json`.
 
-Use `mode` and `userInstructions` in that file to judge what this experiment needs. A Memory or Reflection rejection by itself is a recorded outcome. Diagnose `task-failed`, `call-failed`, `call-unknown`, `experiment-failed` or `process-exit` incidents, including failures during evolution.
+Use `mode` and `userInstructions` in that file to judge what this experiment needs. A Memory or Reflection rejection by itself is a recorded outcome. For `evolution-failed`, inspect the referenced evolution records and diagnose repeated failures. The result is committed. Repair only for future cycles within your authority. Never replay or alter a committed result. Diagnose `task-failed`, `call-failed`, `call-unknown`, `experiment-failed` or `process-exit` incidents, including failures during evolution.
 
-Follow `incident.interruptedCalls` to the relevant receipts. A parent may have handled a child failure, so check what the fallback delivered. A startup crash can precede the experiment record and receipts. Check the locked definition (`experiment.json`), later definitions and checkpoints (`runtime/`) and artifacts (`artifacts/`) under `<dataDirectory>/experiments/<experimentId>/`.
+Check `receipts` in `./incident.json` for each interrupted call. A successful parent can record a failed measurement. Match a release to the same parent attempt and instance. Missing evidence leaves the outcome unconfirmed. A successful release alone cannot establish safe replay. A startup crash can precede the experiment record and receipts. Check the locked definition (`experiment.json`), later definitions and checkpoints (`runtime/`) and artifacts (`artifacts/`) under `<dataDirectory>/experiments/<experimentId>/`.
 
 ## Establish what failed
 
@@ -28,6 +28,8 @@ For a `task-failed` incident, the call already committed its result. Inspect it 
 For `retry`, cite why replay is safe **and** why it can make progress. A timeout or worker exit can occur after a service accepts a request. Use read-only lookups to reconcile possible submissions or writes. Replay can be safe if the call failed before dispatch, the operation has no side effects, the adapter retrieves the existing job, or the service deduplicates requests using the same persisted key. If another attempt could duplicate a job or write, return `blocked` even if you know the job ID.
 
 Compare the receipts for the same step and input with earlier decisions linked from committed `watchdog.incident` events in `history.jsonl`, including those from previous workers. A transient failure can justify a first safe retry. If the failure recurs, require an observed change that addresses it, such as a recovered dependency, an available result or a verified repair. Check whether earlier changes reached the affected operation and what happened afterward. If nothing relevant changed, return `blocked`. Never replay a committed result to improve its score.
+
+For a batch with mixed failures, group units by failing stage and dependency. Explain whether a first safe retry can produce a usable batch. Distinguish a transient gateway response from a persistent proxy configuration error. Use available read-only evidence of recovery for each blocking stage. A cached base image can resolve a registry failure while package downloads inside the build still fail. Report partial progress separately and identify the specific remaining blocker. In basic mode you may request a safe retry without making edits. Do not run a build, send a model request or change proxy settings to test recovery.
 
 ## Work within the recovery mode
 

@@ -65,6 +65,7 @@ async function fixture(t: TestContext) {
   const root = await mkdtemp(
     join(await realpath(tmpdir()), 'rsi-doctor-applications-'),
   );
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
   const baseline = join(root, 'baseline');
   await mkdir(baseline);
   await writeFile(
@@ -140,8 +141,172 @@ async function fixture(t: TestContext) {
     };
     return diagnoseBinding(registry, context);
   };
-  return { root, baseline, config, kernelConfig, runtime, controller, run };
+  return {
+    root,
+    baseline,
+    config,
+    kernelConfig,
+    runtime,
+    controller,
+    run,
+    registry,
+    recipe,
+  };
 }
+
+test('Codex Doctor verifies sandboxed command execution and the actual written file before passing', async (t) => {
+  const { root, registry, recipe, runtime, controller } = await fixture(t);
+  const executable = join(root, 'codex.mjs');
+  await writeFile(
+    executable,
+    'process.exit(process.argv[2] === "--help" ? 0 : 1);',
+  );
+  const check = async (mode: string, named = false) => {
+    const options = ['-c', 'windows.sandbox="unelevated"'];
+    const methods: string[] = [];
+    const proposer = named ? 'proposer.custom' : 'proposer.agent';
+    const result = await diagnoseBinding(registry, {
+      binding: {
+        name: 'agent',
+        pluginId: 'agent.codex',
+        definition: registry.get('agent.codex'),
+        config: { executable, options },
+      },
+      recipe: {
+        application: recipe.application,
+        policyConfig: {},
+        bindings: {
+          proposer: {
+            name: 'proposer',
+            pluginId: proposer,
+            definition: registry.get('proposer.agent'),
+            config: { agentRef: 'agent' },
+          },
+        },
+      },
+      registry,
+      directory: root,
+      signal: controller.signal,
+      runtime: runtime.extend({
+        async runAgentProcess(spec, onLine) {
+          assert.equal(spec.env?.CODEX_HOME, join(root, 'codex-home'));
+          assert.equal(spec.env?.CODEX_SQLITE_HOME, spec.env?.CODEX_HOME);
+          assert.deepEqual(spec.args.slice(-2), options);
+          const sent: JsonObject[] = [];
+          const reply = async (message: JsonObject) => {
+            await onLine(JSON.stringify(message), (request) => {
+              const row = object(request);
+              sent.push(row);
+              methods.push(String(row.method));
+            });
+          };
+          await reply({ id: 1, result: {} });
+          const config: JsonObject = named
+            ? { default_permissions: 'restricted' }
+            : {};
+          await reply({ id: 4, result: { config } });
+          const start = object(sent.at(-1)?.params);
+          assert.equal(start.approvalPolicy, 'never');
+          assert.equal(start.sandbox, named ? undefined : 'workspace-write');
+          assert.equal(start.ephemeral, true);
+          if (mode === 'init-error') {
+            await reply({
+              id: 2,
+              error: { code: -32603, message: 'setup helper: 1223 SECRET' },
+            });
+            return;
+          }
+          const sandbox = { type: 'workspaceWrite', networkAccess: false };
+          await reply({
+            id: 2,
+            result: {
+              thread: { id: 'ephemeral' },
+              sandbox,
+              approvalPolicy: 'never',
+              activePermissionProfile: named ? { id: 'restricted' } : null,
+            },
+          });
+          const request = sent.at(-1)!;
+          assert.equal(request.method, 'command/exec');
+          const params = object(request.params);
+          assert.equal(params.cwd, start.cwd);
+          assert.deepEqual(params.sandboxPolicy, named ? undefined : sandbox);
+          assert.equal(
+            params.permissionProfile,
+            named ? 'restricted' : undefined,
+          );
+          assert.ok(Array.isArray(params.command));
+          assert.match(
+            params.command.join(' '),
+            /doctor-input\.txt.*doctor-output\.txt/,
+          );
+          if (mode === 'handshake-only') return;
+          if (mode === 'rpc-error') {
+            await reply({
+              id: request.id!,
+              error: { code: -32601, message: 'SECRET' },
+            });
+            return;
+          }
+          const directory = String(params.cwd);
+          const token = await readFile(
+            join(directory, 'doctor-input.txt'),
+            'utf8',
+          );
+          if (mode !== 'no-file')
+            await writeFile(
+              join(directory, 'doctor-output.txt'),
+              mode === 'wrong-file' ? 'wrong' : token,
+            );
+          await reply({
+            id: request.id!,
+            result: {
+              ...(mode === 'missing-exit'
+                ? {}
+                : {
+                    exitCode:
+                      mode === 'canceled' ? -1 : mode === 'nonzero' ? 7 : 0,
+                  }),
+              stdout: mode === 'wrong-stdout' ? 'wrong' : token,
+              stderr:
+                mode === 'canceled'
+                  ? 'orchestrator_helper_launch_canceled: ShellExecuteExW failed to launch setup helper: 1223 SECRET'
+                  : 'SECRET',
+            },
+          });
+        },
+      }),
+    });
+    const workspace = result.checks.find((c) => c.id === 'edit-workspace')!;
+    assert.equal(
+      workspace.status,
+      mode === 'success' ? 'passed' : 'failed',
+      JSON.stringify(result),
+    );
+    assert.doesNotMatch(workspace.reason ?? '', /SECRET/);
+    if (mode === 'canceled' || mode === 'init-error')
+      assert.match(workspace.reason ?? '', /1223/);
+    if (mode === 'nonzero') assert.match(workspace.reason ?? '', /exit code 7/);
+    assert.ok(!methods.includes('turn/start'));
+    assert.ok(
+      !(await readdir(root)).some((entry) => entry.startsWith('codex-edit-')),
+    );
+  };
+  await check('success', true);
+  for (const mode of [
+    'success',
+    'init-error',
+    'rpc-error',
+    'handshake-only',
+    'canceled',
+    'nonzero',
+    'missing-exit',
+    'wrong-stdout',
+    'no-file',
+    'wrong-file',
+  ])
+    await check(mode);
+});
 
 test('doctor verifies a configured kernel entry with an editable helper and reports a missing entry', async (t) => {
   const { baseline, kernelConfig, runtime, run } = await fixture(t);
@@ -413,7 +578,7 @@ test('doctor invokes native Codex diagnostics with configured model and inherite
     `import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd(), marker: existsSync(join(process.cwd(), '.rsi-project')), path: process.env.PATH }) + '\\n');
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd(), marker: existsSync(join(process.cwd(), '.rsi-project')), path: process.env.PATH, home: process.env.CODEX_HOME, sqlite: process.env.CODEX_SQLITE_HOME }) + '\\n');
 if (args[0] === '--help') process.stdout.write('Commands:\\n  doctor  Diagnose local health\\n');
 else if (args[0] === 'doctor' && args[1] === '--help') process.stdout.write('Options:\\n  --json Emit redacted JSON\\n  --network-only Probe provider connections\\n');
 else if (args.includes('doctor') && args.includes('--json')) process.stdout.write(${JSON.stringify(JSON.stringify(report))});
@@ -472,6 +637,12 @@ else throw new Error('No model inference or session may start');
     ],
   );
   assert.ok(invocations.every((call) => call.path === process.env.PATH));
+  assert.ok(
+    invocations.every(
+      (call) =>
+        call.home === join(root, 'codex-home') && call.sqlite === call.home,
+    ),
+  );
   assert.ok(invocations.slice(0, 2).every((call) => call.cwd === root));
   const directory = invocations[2].cwd;
   assert.equal(typeof directory, 'string');

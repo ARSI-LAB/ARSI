@@ -31,8 +31,8 @@ import {
   managerFixture,
   registerManagerApplication,
 } from '../helpers/manager-fixture.js';
-import { unusedApplicationActions } from '../helpers/application.js';
 import {
+  applicationContract,
   agentContract,
   defineContract,
   memoryContract,
@@ -669,11 +669,19 @@ test('standalone cleanup previews saved Application and evolution bindings witho
       return [{ key: bindingId, status: 'preview' }];
     });
   }
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'test.app',
     configSchema: registry.get('test.application').configSchema,
-    create: attachPreview,
-    actions: unusedApplicationActions,
+    contract: applicationContract,
+    async create(config, ctx) {
+      await attachPreview(config, ctx);
+      return {
+        async execute() {
+          throw Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
+    },
   });
   for (const [id, contract] of [
     ['agent.pi', agentContract],

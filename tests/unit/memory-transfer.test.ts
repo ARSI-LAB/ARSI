@@ -22,7 +22,7 @@ import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.
 import {
   MemoryReads,
   writeExperience,
-} from '../../src/runtime/services/experience-graph.js';
+} from '../../src/runtime/services/experience-edits.js';
 import {
   exportMemory,
   importMemory,
@@ -95,20 +95,21 @@ test('Local writes, offline transfer and Git merge agree on accented topic names
   assert.equal(merged.items.length, 3);
 });
 
-test('Offline transfer validates the whole bundle before replacement and leaves processing state alone', async (t) => {
+test('Offline transfer validates complete versions, retains categories and leaves earlier snapshots readable', async (t) => {
   const { one, two, root, ref, x, edit } = await setup(t);
+  one.write((state) => {
+    state.categories = ['Evaluation', 'Troubleshooting & Recovery'];
+  });
   const file = join(root, 'bundle.json');
   await exportMemory(one, file);
   const data = snapshotLibrary(one);
   assert.deepEqual(Object.keys(data.materials), [ref]);
   assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), data);
-  two.write((db) =>
-    db
-      .prepare('INSERT INTO experiment_records VALUES(?,?,?)')
-      .run('origin', 'call', 'processed'),
-  );
+
   assert.equal((await importMemory(two, file)).changed, true);
   assert.equal((await importMemory(two, file)).changed, false);
+  const pinned = two.head().version;
+  assert.ok(pinned);
   edit(two, x, 'local change');
   assert.throws(() => importBundle(two, data), /Conflicting/);
   const before = snapshotLibrary(two);
@@ -136,12 +137,17 @@ test('Offline transfer validates the whole bundle before replacement and leaves 
   assert.deepEqual(snapshotLibrary(two), before);
   importBundle(two, data, true);
   assert.deepEqual(snapshotLibrary(two), data);
-  assert.equal(
-    two.read(
-      (db) => db.prepare('SELECT status FROM experiment_records').get()!.status,
-    ),
-    'processed',
+  assert.deepEqual(two.snapshot(pinned).categories, data.categories);
+  assert.deepEqual(two.snapshot(pinned).topics, data.experiences);
+  assert.deepEqual(two.head().receipts, {});
+  await writeFile(
+    file,
+    JSON.stringify({
+      experiences: data.experiences.map((item) => ({ ...item, relations: [] })),
+      materials: data.materials,
+    }),
   );
+  assert.equal((await importMemory(two, file)).changed, false);
   for (const url of [
     'https://token@host/repo',
     'https://host/repo?key=value',
@@ -280,7 +286,11 @@ test(
         '--name-only',
         'arsi-memory',
       ).split(/\r?\n/),
-      ['evidence/' + ref + '.json', 'experiences/' + id + '.json'],
+      [
+        'catalog/index.json',
+        'evidence/' + ref + '.json',
+        'experiences/' + id + '.json',
+      ],
     );
     assert.equal(
       git('--git-dir', remote, 'rev-list', '--count', 'arsi-memory'),
@@ -357,7 +367,7 @@ test(
     assert.equal(await prune.publish(), 'pushed');
     assert.equal(
       git('--git-dir', remote, 'ls-tree', '-r', '--name-only', 'arsi-memory'),
-      'experiences/' + id + '.json',
+      'catalog/index.json\nexperiences/' + id + '.json',
     );
     assert.match(
       git(

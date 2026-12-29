@@ -138,7 +138,7 @@ try {
   );
   assert.match(help, /reflection/);
   assert.match(help, /memory/);
-  assert.match(help, /^\s+doctor \[options\] <recipe\.yaml>/m);
+  assert.match(help, /^\s+doctor \[options\] <target> \[name\]/m);
   assert.doesNotMatch(help, /^\s+validate(?:\s|$)/m);
   assert.throws(
     () =>
@@ -250,7 +250,7 @@ try {
     `
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
-import {proposerContract} from 'arsi/contracts';
+import {applicationContract,proposerContract} from 'arsi/contracts';
 export const customDefinition={
  id:'proposer.consumer-doctor',contract:proposerContract,
  configSchema:{type:'object',properties:{inputFile:{type:'string','x-rsi-path':'file'}},required:['inputFile']},
@@ -275,9 +275,9 @@ export const customDefinition={
 export function register(registry){
  registry.registerOperation(customDefinition);
  const unexpected=async()=>{throw Error('unexpected Application execution');};
- registry.registerApplication({
-  id:'consumer.doctor-application',configSchema:{type:'object'},
-  actions:{initialize:unexpected,validate:unexpected,commit:unexpected,acquire:unexpected,release:unexpected},
+ registry.registerOperation({
+  id:'consumer.doctor-application',contract:applicationContract,configSchema:{type:'object'},
+  async create(){return {execute:unexpected,async dispose(){}};},
  });
  registry.registerPolicy('consumer.doctor',fileURLToPath(new URL('./policy.json',import.meta.url)));
 }
@@ -549,6 +549,7 @@ export function register(registry) {
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'verifier.harness',
     ],
     'all built-in plugin definitions ship in the archive',
   );
@@ -673,34 +674,35 @@ export function register(registry) {
     join(lifecycleExtension, 'index.mjs'),
     `
 import assert from 'node:assert/strict';
-import {defineContract} from 'arsi';
+import {applicationContract,defineContract} from 'arsi';
 export const lifecycle=[],deliveries=[],admissions=[],applicationDisposals=[];
 export let creations=0,disposals=0;
 export const contract=defineContract({id:'contract.consumer-worker',input_schema:{type:'object'},output_schema:{type:'object'}});
 export function register(registry){
- const unsupported=async()=>{throw Error('The consumer fixture supports only baseline initialization and validation');};
- registry.registerApplication({
-  id:'consumer.application',configSchema:{type:'object'},
+ registry.registerOperation({
+  id:'consumer.application',contract:applicationContract,configSchema:{type:'object'},
   async create(_config,factoryCtx){
    factoryCtx.event.on('rsi/experiment-started',event=>lifecycle.push(['started',event.recipeId]));
    factoryCtx.event.on('rsi/experiment-finished',event=>{lifecycle.push(['finished',event.recipeId]);});
-   return {baselineRef:null,validations:0};
+   let baselineRef=null,validations=0;
+   return {
+    async execute(input,ctx){
+     if(input.action==='initialize'){
+      const artifact=await ctx.artifacts.putJson({kind:'file-tree',files:[]});
+      baselineRef=await ctx.recordCandidate(artifact,null);
+      return {action:input.action,target:{},capabilities:[],initialCandidateRef:baselineRef};
+     }
+     if(input.action==='validate'){
+      assert.equal(input.parentCandidateRef,baselineRef);
+      assert.equal(input.artifactRef,(await ctx.readCandidate(baselineRef)).artifactRef);
+      validations++;
+      return {action:input.action};
+     }
+     throw Error('The consumer fixture supports only baseline initialization and validation');
+    },
+    async dispose(){applicationDisposals.push(validations);},
+   };
   },
-  actions:{
-   async initialize(input,ctx,state){
-    const artifact=await ctx.artifacts.putJson({kind:'file-tree',files:[]});
-    state.baselineRef=await ctx.recordCandidate(artifact,null);
-    return {action:input.action,target:{},capabilities:[],initialCandidateRef:state.baselineRef};
-   },
-   async validate(input,ctx,state){
-    assert.equal(input.parentCandidateRef,state.baselineRef);
-    assert.equal(input.artifactRef,(await ctx.readCandidate(state.baselineRef)).artifactRef);
-    state.validations++;
-    return {action:input.action};
-   },
-   commit:unsupported,acquire:unsupported,release:unsupported,
-  },
-  async dispose(state){applicationDisposals.push(state.validations);},
  });
  registry.registerOperation({
   id:'consumer.worker',contract,configSchema:{type:'object',additionalProperties:false},
@@ -782,15 +784,19 @@ for(const [id,template] of [
 assert.equal(runtime.context.traceId,'consumer');
 const authoring = await import('arsi/policy');
 assert.equal(typeof authoring.definePolicy,'function');
-const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;return ctx.checkpoint({value:ctx.config.value});}});"});
+const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;await ctx.session.start('first');await ctx.memory.write({id:'plan',text:'Test the public SDK.'});await ctx.session.end();return ctx.checkpoint({value:ctx.config.value});}});"});
 assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
 try {
+ let harnessRecipe;
  for(const name of ['dsh-harness2','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
   const recipe=await Recipe.load(resolve(${JSON.stringify(outside)},name,'recipe.yaml'),runtime.registry);
   assert.equal(recipe.schemaVersion,'rsi.recipe/v1','installed package resolves example bindings and Policy schemas');
-  if(name==='dsh-harness2')assert.equal(recipe.memory.plugin,'memory.experience','installed consumer assembles managed Memory');
+  if(name==='dsh-harness2'){
+   assert.equal(recipe.memory.plugin,'memory.experience','installed consumer assembles managed Memory');
+   harnessRecipe=recipe.toJSON();
+  }
   if(name==='dsh-gepa'){
    assert.equal(recipe.policy.id,'policy.gepa');
    assert.equal(recipe.bindings.evolutionProposer.pluginId,'proposer.pareto-evolution','installed consumer assembles built-in GEPA without an extension directory');
@@ -903,8 +909,7 @@ try {
  assert.equal((await createProjectSubagentTool(project,async()=>({text:'Consumer finding'}))).name,'subagent','installed delegation tool loads without source checkout resources');
  for(const goal of ['generic','proposer','proposer-office','memory','selector']){
   const goalFile=fileURLToPath(new URL('plugins/reflection-agent/goals/'+goal+'/prompt.md',installed));
-  const recipePath=resolve(${JSON.stringify(outside)},'dsh-harness2','recipe.yaml');
-  const recipe=(await Recipe.load(recipePath,runtime.registry)).toJSON();
+  const recipe={...harnessRecipe};
   const configFile=resolve(${JSON.stringify(outside)},'reflection-config-'+goal+'.json');
   await writeFile(configFile,JSON.stringify({trigger:{on:'loop'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
   recipe.reflection={configFile};
@@ -920,7 +925,7 @@ try {
   assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
   if(id==='policy.memory.dreaming'){
    assert.equal(policy.requirements.stage.id,'contract.memory.stage');
-   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system']){
+   for(const name of ['lead_system','analyzer_system','organizer_system']){
     const file=await packageResource(fileURLToPath(new URL('plugins/memory-agent/'+name+'.md',installed)));
     assert.ok((await readFile(file,'utf8')).trim());
    }
@@ -983,7 +988,9 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     env: consumerEnv,
     cwd: outside,
     stdio: 'inherit',
-    timeout: 30000,
+    // This process checks the installed Recipes, runtime bindings, Reflection
+    // goals and Policy catalog, then runs a complete experiment.
+    timeout: process.platform === 'win32' ? 120000 : 30000,
   });
   const installedCleanup = (...args) =>
     JSON.parse(
@@ -1099,9 +1106,8 @@ new Registry().registerOperation(definition);
   await writeFile(
     join(consumer, 'contracts-consumer.ts'),
     `
-import { RuntimeContext, type OperationDefinition } from 'arsi/contracts';
-import type { ApplicationActions, ApplicationDefinition, IterativeProposerInput, IterativeProposerOutput, Registry } from 'arsi';
-import type { ApplicationActions as ContractApplicationActions, ApplicationDefinition as ContractApplicationDefinition } from 'arsi/contracts';
+import { applicationContract, RuntimeContext, type OperationDefinition } from 'arsi/contracts';
+import type { ApplicationInput, ApplicationOutput, IterativeProposerInput, IterativeProposerOutput, Registry } from 'arsi';
 import type { IterativeProposerInput as ContractIterativeProposerInput, IterativeProposerOutput as ContractIterativeProposerOutput } from 'arsi/contracts';
 import { runtimeEvolutionFileSchema, type RuntimeEvolutionTrigger, type RuntimeEvolutionDeclaration } from 'arsi';
 import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema } from 'arsi/contracts';
@@ -1121,7 +1127,12 @@ export const memory:RuntimeEvolutionDeclaration = { configFile:'./memory.yaml' }
 export const reflection:RuntimeEvolutionDeclaration = true;
 export const modules:Pick<RecipeDeclaration,'memory'|'reflection'>={memory,reflection};
 export function retain(event:MemoryConsolidatedEvent):string { return event.library; }
-export const proposal:MemoryOutput = {status:'updated', processedRefs:[{origin:'one',callId:'example'}],reason:'saved'};
+export async function group(ctx:import('arsi/policy').PolicyContext<{}>):Promise<void>{
+ await ctx.session.start('first');
+ await ctx.memory.write({id:'goal',text:'Check the candidate.',refs:[ctx.application.initialCandidate]});
+ await ctx.session.end();
+}
+export const proposal:MemoryOutput = {status:'updated', taskCount:0,findingCount:1,globalMemoryVersion:'version',reason:'saved'};
 declare module 'arsi/contracts' {
  interface RuntimeContext { contractsOnlyTrace?: string; }
 }
@@ -1137,13 +1148,20 @@ export function checkIterativeProposerOutput(output:IterativeProposerOutput):Con
  return output;
 }
 type ApplicationConfig={baseline:string};
-export function registerApplication(registry:Registry,actions:ApplicationActions<ApplicationConfig>):void {
- const contractActions:ContractApplicationActions<ApplicationConfig>=actions;
- const definition:ApplicationDefinition<ApplicationConfig,ApplicationConfig>={
-  id:'consumer.typed-application',configSchema:{type:'object'},async create(config){return config;},actions:contractActions,
+export function registerBaseline(registry:Registry):void {
+ const definition:OperationDefinition<ApplicationInput,ApplicationOutput,ApplicationConfig>={
+  id:'consumer.typed-application',contract:applicationContract,configSchema:{type:'object'},
+  async create(config){
+   return {
+    async execute(input){
+     if(input.action!=='initialize')throw Error('Unexpected Application action');
+     return {action:input.action,target:{},capabilities:[],initialCandidateRef:config.baseline};
+    },
+    async dispose(){},
+   };
+  },
  };
- const contractDefinition:ContractApplicationDefinition<ApplicationConfig,ApplicationConfig>=definition;
- registry.registerApplication(contractDefinition);
+ registry.registerOperation(definition);
 }
 export function checkOperation(definition:OperationDefinition):void {
  const operation=definition.create({},context);

@@ -21,6 +21,11 @@ import { join } from 'node:path';
 import { lockHistory } from './history-lock.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { canonical, object, string } from '../../shared/json.js';
+import {
+  isPrivateRecord,
+  payloadSecrets,
+  redactText,
+} from '../../shared/secrets.js';
 import { RecordIndex } from './record-index.js';
 import { atomic, safeId } from './index.js';
 
@@ -239,7 +244,20 @@ export class HistoryIndex {
         ('metadataRef' in patch && !('memoryVersion' in patch))
       )
         delete receipt.memoryVersion;
-      if ('output' in patch) delete receipt.outputLinks;
+      if ('outputRef' in patch) {
+        for (const key of [
+          'outputLinks',
+          'selectionAccepted',
+          'decisionPreview',
+        ])
+          if (!(key in patch)) delete receipt[key];
+      }
+      if ('output' in patch) {
+        delete receipt.outputLinks;
+        delete receipt.selectionAccepted;
+        delete receipt.decisionPreview;
+      }
+      if ('input' in patch) delete receipt.inputLinks;
       if (!('errorRef' in receipt)) delete receipt.errorPreview;
       const callId = string(receipt.callId);
       const parent = event.parentAttemptId;
@@ -572,6 +590,38 @@ export function attemptKey(record: JsonObject): string {
     : callId;
 }
 
+export function selectionAccepted(
+  output: JsonValue | undefined,
+): boolean | undefined {
+  if (
+    !output ||
+    typeof output !== 'object' ||
+    Array.isArray(output) ||
+    isPrivateRecord(output)
+  )
+    return;
+  if (typeof output.accepted === 'boolean') return output.accepted;
+}
+
+/** Retain a bounded copy of the recorded action when the rest of the output is detached. */
+export function decisionPreview(
+  output: JsonValue | undefined,
+): string | undefined {
+  if (!output || typeof output !== 'object' || Array.isArray(output)) return;
+  if (isPrivateRecord(output)) return;
+  for (const key of [
+    'reason',
+    'rationale',
+    'summary',
+    'description',
+    'message',
+  ]) {
+    const text = output[key];
+    if (typeof text === 'string' && text.trim())
+      return redactText(text.trim(), payloadSecrets(output)).slice(0, 340);
+  }
+}
+
 export function candidateLinks(output: JsonValue | undefined): JsonObject {
   const links: JsonObject = {};
   if (!output || typeof output !== 'object' || Array.isArray(output))
@@ -597,5 +647,47 @@ export function candidateLinks(output: JsonValue | undefined): JsonObject {
     batch.every((ref) => typeof ref === 'string')
   )
     links.candidateRefs = batch;
+  return links;
+}
+
+/** Keep only explicit links from the compact business input. No artifact reads for the Lead. */
+export function memoryInputRefs(raw: JsonValue | undefined): JsonObject {
+  const asObject = (value: JsonValue | undefined): JsonObject =>
+    value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const input = asObject(raw);
+  const links = candidateLinks(input);
+  for (const field of [
+    'parent',
+    'parentRef',
+    'parentRefs',
+    'measurementRefs',
+    'incumbentMeasurementRef',
+    'candidateMeasurementRef',
+    'evidenceRefs',
+  ]) {
+    const value = input[field];
+    if (
+      typeof value === 'string' ||
+      (Array.isArray(value) && value.every((ref) => typeof ref === 'string'))
+    )
+      links[field] = value;
+  }
+  for (const field of ['candidates', 'sources']) {
+    const items = input[field];
+    if (!Array.isArray(items)) continue;
+    for (const ref of ['candidateRef', 'measurementRef']) {
+      if (field === 'candidates' && ref === 'candidateRef') continue;
+      const values = items
+        .map((item) => asObject(item)[ref])
+        .filter((value) => typeof value === 'string');
+      const key =
+        field === 'sources'
+          ? ref === 'candidateRef'
+            ? 'sourceCandidateRefs'
+            : 'sourceMeasurementRefs'
+          : 'measurementRefs';
+      if (values.length) links[key] = values;
+    }
+  }
   return links;
 }

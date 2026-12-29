@@ -12,7 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { JsonValue } from '../contracts/json.js';
+import type { JsonObject, JsonValue } from '../contracts/json.js';
+
+/** A private record must not be projected into either a short preview or detailed evidence. */
+export function isPrivateRecord(value: JsonObject): boolean {
+  return (
+    value.access === 'private' ||
+    value.visibility === 'private' ||
+    value.private === true ||
+    value.role === 'system' ||
+    value.type === 'thinking' ||
+    value.type === 'reasoning'
+  );
+}
 
 export const secretField =
   /api[-_]?key|token|secret|password|authorization|credential/i;

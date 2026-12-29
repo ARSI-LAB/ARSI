@@ -189,9 +189,10 @@ Read context/input.json and context/measurements.json. Treat context and sources
       message,
       cwd,
       capture,
-      ...(delivery?.inspectFiles || delivery?.development
+      ...(delivery?.inspectFiles || delivery?.development || delivery?.query
         ? {
             tools: [
+              ...(delivery.query ? [delivery.query.tool] : []),
               ...(delivery.development?.tools ?? []),
               ...(delivery.inspectFiles
                 ? Object.entries({

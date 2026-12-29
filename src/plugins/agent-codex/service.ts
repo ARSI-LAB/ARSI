@@ -26,7 +26,21 @@ import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkCodexAgent } from './doctor.js';
 
 import { configSchema, type AgentCodexConfig } from './schema.js';
-import { runSession } from '../shared/app-server/session.js';
+import { codexEnvironment } from './home.js';
+import {
+  runSession as runAppServerSession,
+  type SessionOptions,
+} from '../shared/app-server/session.js';
+
+// Prepare one environment for all startup attempts. Keep the registered factory
+// stable so existing experiments can still match their locked Agent identity.
+async function runSession(options: SessionOptions): Promise<AgentOutput> {
+  const env = await codexEnvironment(options.context);
+  return runAppServerSession({
+    ...options,
+    command: { ...options.command, env },
+  });
+}
 
 export const createAgentCodex: OperationDefinition<
   AgentInput,

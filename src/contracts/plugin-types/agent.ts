@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { FileTreeArtifact, FileTreeFile } from '../models/file-tree.js';
-import type { JsonObject } from '../json.js';
+import type { JsonObject, JsonValue } from '../json.js';
 import { defineContract } from '../contract.js';
 
 export type AgentTool = {
@@ -29,6 +29,11 @@ export type AgentToolCall = {
 
 /** Business checks run inside one Agent call. They may reject input but must not publish effects. */
 export interface AgentDeliveryOptions {
+  /** A read-only query scoped to the caller. Its result never confirms a delivery. */
+  query?: {
+    tool: AgentTool;
+    execute(input: JsonObject, signal: AbortSignal): Promise<JsonValue>;
+  };
   /** Read-only tool mode for a single candidate workspace. Queries do not count as accepted deliveries. */
   inspectFiles?(
     name: string,
@@ -73,8 +78,6 @@ export type AgentInput = {
   message: string;
   cwd: string;
   role?: string;
-  /** Runtime-supplied reference material, separate from the original user task. */
-  memory?: { guidance: string; findings: JsonObject[] };
   tools?: AgentTool[];
   /** Supplied to the backend only by Runtime when continuing a confirmed round. */
   sessionId?: string;
@@ -97,15 +100,6 @@ export const agentContract = defineContract({
       cwd: { type: 'string', minLength: 1 },
       role: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' },
       message: { type: 'string', minLength: 1, pattern: '\\S' },
-      memory: {
-        type: 'object',
-        additionalProperties: false,
-        required: ['guidance', 'findings'],
-        properties: {
-          guidance: { type: 'string', minLength: 1 },
-          findings: { type: 'array', items: { type: 'object' } },
-        },
-      },
       tools: {
         type: 'array',
         items: {

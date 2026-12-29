@@ -43,7 +43,7 @@ function generator(
   };
 }
 const memory: JsonObject = {
-  recommendation: false,
+  trigger: { on: 'loop', every: 1 },
   implementation: { ref: 'test.memory' },
   evidence: { includeSteps: ['deliver'] },
 };
@@ -152,8 +152,9 @@ test('an evolution deadline permits the next step while the generator lease drai
           return {
             status: 'no-change',
             reason: 'Done',
-            processedRefs: [],
-            results: [],
+            taskCount: 0,
+            findingCount: 0,
+            globalMemoryVersion: null,
             warnings: [],
           };
         }),
@@ -181,35 +182,26 @@ test('an evolution deadline permits the next step while the generator lease drai
   const result = await fixture.run();
   assert.equal(deliveries, 2);
   assert.equal(object(result.evolution).memoryLibrary, 'default');
-  assert.equal(
-    (await fixture.manager.facts.list('evolution-runs'))[0]?.status,
-    'rejected',
+  // Policy completion can invoke Memory again, and the store does not order calls by time.
+  const run = (await fixture.manager.facts.list('evolution-runs')).find(
+    (entry) => entry.triggerPath === 'steps/deliver',
   );
-  assert.equal(
-    (await fixture.manager.facts.list('calls')).find(
-      (c) => c.bindingId === '_memory',
-    )?.status,
-    'cancelled',
-  );
+  assert.ok(typeof run?.callId === 'string');
+  assert.equal(run.status, 'rejected');
+  const receipt = await fixture.manager.facts.read('calls', run.callId);
+  assert.equal(receipt.bindingId, '_memory');
+  assert.equal(receipt.status, 'cancelled');
 });
 
-test('Memory refuses out-of-scope completion receipts and leaves the experiment runnable', async (t) => {
+test('Memory refuses a publication without a verified draft and leaves the experiment runnable', async (t) => {
   const fixture = await managerFixture(async () => ({}), {
     plugins: [
-      generator(async (input) => ({
+      generator(async () => ({
         status: 'updated',
-        reason: 'Wrong call',
-        warnings: [],
-        processedRefs: [{ origin: input.origin, callId: 'unrelated' }],
-        results: [
-          {
-            origin: input.origin,
-            callId: 'unrelated',
-            reason: 'wrong',
-            status: 'processed',
-            fingerprint: 'x',
-          },
-        ],
+        reason: 'Unverified publication',
+        taskCount: 1,
+        findingCount: 1,
+        globalMemoryVersion: 'forged',
       })),
     ],
     policy: policy(memory),
@@ -221,6 +213,6 @@ test('Memory refuses out-of-scope completion receipts and leaves the experiment 
   assert.equal(attempts.length, 3);
   for (const attempt of attempts) {
     assert.equal(attempt.status, 'rejected');
-    assert.match(String(attempt.reason), /out-of-scope/);
+    assert.match(String(attempt.reason), /Missing verified/);
   }
 });

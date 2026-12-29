@@ -20,7 +20,7 @@ import type { ObservationQueries } from '../../runtime/services/observation.js';
 /** Verify experiment ownership before exposing a snapshot or mutating its destination. */
 export function registerEvolutionRoutes(
   app: FastifyInstance,
-  manager: Pick<Manager, 'snapshots'>,
+  manager: () => Promise<Pick<Manager, 'snapshots'>>,
   queries: ObservationQueries,
   publicReadOnly = false,
 ): void {
@@ -90,7 +90,7 @@ export function registerEvolutionRoutes(
           };
         return queries.applicationPreview(
           params.id,
-          await manager.snapshots(snapshotKind).show(params.ref, {
+          await (await manager()).snapshots(snapshotKind).show(params.ref, {
             to: query.targetDir,
             experimentId: params.id,
           }),
@@ -104,9 +104,11 @@ export function registerEvolutionRoutes(
         if (body !== undefined)
           validate(destination, body, 'application destination');
         await assertOwnership(params);
-        const result = await manager.snapshots(snapshotKind).apply(params.ref, {
-          to: body?.targetDir,
-        });
+        const result = await (await manager())
+          .snapshots(snapshotKind)
+          .apply(params.ref, {
+            to: body?.targetDir,
+          });
         return { status: result.status };
       },
     );

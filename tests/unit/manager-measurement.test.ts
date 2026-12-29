@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { mkdir, writeFile, truncate, appendFile } from 'node:fs/promises';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { join } from 'node:path';
 import {
   defineContract,
@@ -338,3 +340,54 @@ for (const field of [
     );
   });
 }
+
+test('Manager publishes streamed candidate and measurement payloads without parsing the archive and rejects corruption', async () => {
+  const fixture = await managerFixture(async (ctx) => {
+    const store = ctx.artifacts;
+    assert.ok(store instanceof FileArtifacts);
+    const input = join(ctx.directory, 'input');
+    await mkdir(input, { recursive: true });
+    const file = join(input, 'payload');
+    await writeFile(file, '');
+    await truncate(file, 9 * 1024 * 1024);
+    const { treeRef } = await store.captureIndexed(input);
+    const measurement = await measurementFixture(ctx);
+    const index = object(
+      await store.readJson(string(measurement.evidenceIndexRef)),
+    );
+    assert.ok(Array.isArray(index.entries));
+    object(index.entries[0]).artifactRef = treeRef;
+    measurement.evidenceIndexRef = await store.putJson(index);
+    const read = store.readJson.bind(store);
+    store.readJson = async (ref, limit) => {
+      assert.notEqual(ref, treeRef);
+      return read(ref, limit);
+    };
+    try {
+      const candidate = await ctx.recordCandidate(treeRef, null);
+      const ref = await ctx.recordMeasurement(measurement);
+      assert.equal((await ctx.readCandidate(candidate)).artifactRef, treeRef);
+      assert.equal(
+        (await ctx.readMeasurement(ref)).evidenceIndexRef,
+        measurement.evidenceIndexRef,
+      );
+      await appendFile(join(store.directory, treeRef.slice(9) + '.json'), ' ');
+      await assert.rejects(
+        ctx.recordCandidate(treeRef, null),
+        /digest mismatch/,
+      );
+      await assert.rejects(
+        ctx.recordMeasurement(measurement),
+        /digest mismatch/,
+      );
+    } finally {
+      store.readJson = read;
+    }
+    return {};
+  });
+  try {
+    await fixture.run();
+  } finally {
+    await fixture.dispose();
+  }
+});

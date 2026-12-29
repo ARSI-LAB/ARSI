@@ -2,16 +2,33 @@
 
 ## Initial authoring in the user's workspace
 
-When a custom Policy is needed, write a single `policy.ts` and wire it into the user's YAML Recipe before running ARSI. The user's Agent does this work. The Runtime requires a Policy selection and does not call a model to create one.
+For an improvement target, complete the [required web research](policy-design.md#research-strategies) and summarize the design decisions before writing code, or state the applicable [exception](../SKILL.md#design-the-search-autonomously).
 
-- Inspect `arsi list plugins` and `arsi list policies` in the executing installation. Include the same global `--plugin-dir` options used by the Recipe. Use available TS or YAML Policies supplied by the user as examples. Match binding names and contract IDs to the actual installation. Keep credentials in the Recipe's environment references.
-- Use the Recipe's `policy.file` relative to its directory. Preserve its application, bindings, budgets and other user settings. Include supporting bindings such as the Reflection Agent in `require` when declared in the Recipe. Only use `policyExecution: { trust: cooperative }` for trusted code, including online revisions. TS executes in the Runtime process without a security sandbox.
-- Check the file with `arsi policy check policy.ts` and its wiring with `arsi policy check policy.ts --recipe recipe.yaml`. Resolve diagnostics before an authorized run. Static checks do not establish that a plugin or model can run. Do not start an experiment just to generate the file.
+For a new comparison write a single `policy.ts` alongside `recipe.yaml`. The user's Agent authors it before launch. The CLI loads and checks TypeScript directly. There is no need for a local Node project, package installation or separate transpilation.
+
+1. Translate the request into a decision rule. State the baseline, which alternatives are worth measuring, what disqualifies one, and when to stop. Encode these choices in `run`. An exported YAML starter or an unused TypeScript file leaves the job unfinished.
+2. Inspect `arsi list plugins` with the intended trusted extensions. Declare `require` as a map from your binding names to **contract IDs**. Map the same names in Recipe `bindings` to **plugin IDs** and settings. Include supporting Agent bindings when needed. A local Policy inherits no defaults from a registered Policy of a similar name. Supply required prompts and other resources explicitly.
+3. [Design the search](policy-design.md) from the objective and budget. Write it from scratch or adapt relevant mechanisms from the domain examples. The [minimal Policy](../assets/minimal/policy.ts) and [matching Recipe](../assets/minimal/recipe-ts.yaml) illustrate syntax for the [Quickstart](quickstart.md) smoke test. Use the following top-level fields in the actual Recipe. Remove any previous `policy.id`. Keep secrets in environment references. Review the Policy and all executable extensions before trusting them. Cooperative execution runs inside ARSI without security isolation.
 
 ```yaml
 policy: { file: ./policy.ts }
 policyExecution: { trust: cooperative }
 ```
+
+4. Run `arsi policy check policy.ts --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml` in the same workspace. Repeat each `--plugin-dir` on both commands and on launch. Compare `digest` and `policyDigest`. For compiler diagnostics alone run `arsi policy check policy.ts`. Static checks do not execute the decision branches or establish service readiness. Correct errors in the saved files and recheck after edits.
+5. For scalar decisions, derive expected outcomes from the requested rule. Cover an already qualified baseline, no eligible option, ties, conflicting objectives and constraints, and values on both sides of and exactly at the cutoff. A strict gain over 3% excludes exactly 3%. If no recommendation is valid, allow null winning references and omit mandatory `delivery`.
+6. For these scalar decisions, adapt the [example cases](../assets/minimal/policy-cases.yaml) and run `arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml` with the same plugin directories before launch. Match replies by binding and input. Give each required measurement scalar `metrics` and a `comparisonKey` identifying its test workload. Omit selector replies so the configured `selector.metric` computes each single comparison. Call order and checkpoint counts may vary. Fix failures and rerun.
+
+## Compose the calls
+
+Inspect the chosen operation's `input_schema` and `output_schema`. Pass only the declared fields. Configuration belongs in the Recipe. The Policy can invoke bindings and work with their returned data. It cannot read files, use the Manager or invoke another registered Policy.
+
+- Measure `ctx.application.initialCandidate` first. `contract.agentbench` needs a `candidateRef` and `taskIds`. `contract.inferencebench` needs a `candidateRef`. Both return a `measurementRef`. Use comparable workloads and keep each candidate paired with its measurement.
+- For fixed JSON settings use `proposer.grid` with `contract.proposer-grid`. Configure `path` and `searchSpace` on the binding. Start with `{ parent: ctx.application.initialCandidate, cursor: 0 }`, advance to `nextCursor` and stop at `exhausted` or the agreed cap, even if no point qualified. Reuse an identical baseline reference on the same workload.
+
+- For edits via `contract.proposer`, supply `parent`, `goal` and `evidenceRefs`. Handle `created`, `no-change` and any requested `batch`. Bound the number of evaluations including every candidate in a batch.
+- With `selector.metric`, pass `incumbentMeasurementRef` and `candidateMeasurementRef`. For hard constraints compare the baseline to itself to check `candidateFeasible`. If it fails, keep the best feasible pair empty. The first feasible candidate can win even if its objective trails an infeasible baseline. Thereafter require `accepted`. If none qualify, return an explicit outcome with null winning references. Keep rollback to a known baseline separate from recommending it.
+- For held-out confirmation, freeze the finalist, measure it and the original on the same reserved set, then apply the agreed release rule. Keep development and confirmation scores separate. For required comparisons, set `delivery.baselineMeasurementRef` to the output pointer for the original’s held-out measurement. Return top-level `candidateRef` and `measurementRef` for the actual winner, the baseline references and a useful decision reason. Retain the measurement matching the returned candidate even after a veto or tie.
 
 ## Authoring rules
 
@@ -47,6 +64,10 @@ export default definePolicy({
 - Keep local work deterministic and under one second between calls. Route effects through `ctx.invoke`. Node and browser APIs such as `fetch` and `setTimeout` are unavailable. Avoid time, randomness, mutable module state and unbounded loops. Narrow custom contract results before reading fields.
 - Bound concurrency to actual plugin capacity. Native `Promise.race` and `Promise.any` leave other calls running. Keep their promises and join every call before returning a result or checkpoint. Only confirmed business rejections are catchable.
 - Return the checkpoint token immediately. The shorthand `ctx.checkpoint(state)` uses `round-end`. Use `ctx.checkpoint('after-propose', state)` for another fixed name. The next call gets an owned copy as its second argument. Use `ctx.resume?.name` to distinguish stages. Preserve pending work, candidate/measurement pairs, counts and termination conditions. Plan checkpoints before work that should benefit from Reflection. Configure `targets: { policy: true }` and an `after-step` trigger naming a checkpoint in the Reflection configuration when requested.
+
+## Session Memory
+
+A checkpoint preserves the current Session. Use `await ctx.session.start('round-4')` and `await ctx.session.end()` to label rounds, or leave the whole run in the default Session. Await concurrent work before a marker. Use `await ctx.memory.write({ id: 'baseline', text: 'Use the retained parent.', refs: [parentRef, measurementRef] })` for a fixed Policy note. References must identify committed objects in this experiment. Replays retain the same IDs.
 
 ## Online Reflection
 

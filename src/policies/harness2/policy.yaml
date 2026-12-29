@@ -52,7 +52,9 @@ require:
   selector:
     contract: contract.selector-artifacts
 defaults:
-  memory: { configFile: ./memory.yaml }
+  memory:
+    evidence: { view: execution }
+    targets: { exclude: [selector] }
   reflection: { configFile: ./reflection.yaml }
   # Harness² paper §2.2–2.3 / appendix H: editors and experience extraction
   # use execution evidence, never verifier scores, rewards, rubrics or test verdicts.

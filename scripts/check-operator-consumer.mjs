@@ -119,7 +119,9 @@ console.log('Installed operator Proposer: Triton-Ascend and Ascend C packaged de
   execFileSync(process.execPath, [file], {
     cwd: consumer,
     stdio: 'inherit',
-    timeout: 60000,
+    // One Windows process runs three SDK searches and reopens a completed
+    // experiment. Allow a minute per search on Windows filesystems.
+    timeout: process.platform === 'win32' ? 180000 : 60000,
   });
   const report = JSON.parse(
     execFileSync(

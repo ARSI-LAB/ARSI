@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -26,6 +25,7 @@ import { readYaml } from '../../src/shared/yaml.js';
 import { object } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 import {
+  applicationContract,
   iterativeProposerContract,
   type JsonSchema,
   type OperationDefinition,
@@ -249,13 +249,13 @@ async function recipeFixture(t: test.TestContext): Promise<{
     await registry.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'application.test',
-    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: { source: { type: 'string', 'x-rsi-path': 'file' } },
     },
+    contract: applicationContract,
     async create() {
       throw new Error('Recipe loading created Application');
     },
@@ -440,6 +440,12 @@ test('GEPA example loads through built-in registration with recipe-relative reso
     recipe.bindings.proposer!.config.evidenceView,
     'training-summary',
   );
+  assert.equal(recipe.memory?.library, 'default');
+  assert.equal(recipe.memory?.categories, undefined);
+  assert.deepEqual(
+    recipe.memory?.observe.steps?.map((path) => path.split('/').at(-1)),
+    ['proposal', 'proposal_evaluation'],
+  );
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.ok(recipe.memory?.consumers.includes('proposer'));
@@ -577,6 +583,8 @@ test('Harness虏 uses the generic Reflection goal and limits evolution to its in
     'examples/harness/dsh-harness2/recipe.yaml',
     registry,
   );
+  assert.equal(recipe.memory?.library, 'default');
+  assert.equal(recipe.memory?.categories, undefined);
   assert.equal(recipe.memory?.evidenceView, 'execution');
   assert.ok(recipe.memory?.consumers.includes('invariantProposer'));
   assert.ok(!recipe.memory.consumers.includes('selector'));
@@ -667,7 +675,7 @@ test('bundled Recipes preserve time budgets and optional token limits', async (t
 test('Gym GAIA Recipe separates train_full search from holdout promotion', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  registry.registerApplication(harnessDefinition);
+  registry.registerOperation(harnessDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
   registerMemory(registry);
@@ -781,7 +789,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   const recipe = await Recipe.load(recipePath, registry);
   assert.deepEqual(recipe.reflection?.trigger, {
     on: 'loop',
-    every: 1,
+    every: 3,
   });
   assert.equal(recipe.reflection?.goal, 'Improve the selected resources.');
   assert.deepEqual(recipe.reflection?.config, { mode: 'safe' });

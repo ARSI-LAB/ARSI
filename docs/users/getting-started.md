@@ -220,7 +220,7 @@ Browse [Harness examples](../../examples/harness/README.md) by Harness, Policy a
 - [Diagnose an experiment with doctor](guides/doctor.md), including built-in checks, report interpretation and custom-component coverage.
 - [Run, observe, and recover experiments](guides/running-experiments.md) with the CLI and dashboard.
 - [Use Skills](guides/using-skills.md) with your personal coding Agent, the evaluated Agent, or the optimizer.
-- [Configure Memory](guides/memory.md) to consolidate execution experience and pass it to later optimization calls.
+- [Configure Memory](guides/memory.md) to record Sessions and let later Agents look up verified findings.
 - [Configure Reflection](guides/reflection.md) to improve plugins using execution evidence and use plugin revisions in the current or future experiments.
 - [Use Watchdog](guides/watchdog.md) to recover an interrupted experiment and check what happened after a retry.
 - Tune inference service parameters with the [grid](../../examples/artifacts/inference/parameter-grid/README.md) or [Optuna](../../examples/artifacts/inference/parameter-tpe/README.md) example.

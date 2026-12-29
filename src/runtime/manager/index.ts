@@ -1008,7 +1008,6 @@ export class Manager {
         get cleanup() {
           return cleanup.signal;
         },
-        revisionRefs: activation.revisionRefs,
         retryCalls,
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),

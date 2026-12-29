@@ -76,7 +76,6 @@ type DispatchOptions = Pick<
   | 'evidenceTime'
   | 'retryCalls'
   | 'retryRef'
-  | 'revisionRefs'
   | 'onReusedCall'
   | 'onFailure'
   | 'aliases'
@@ -175,7 +174,6 @@ export class ExperimentExecution {
       records,
       registry,
       aliases,
-      revisionRefs: options.revisionRefs,
       retryCalls: options.retryCalls,
       retryRef: options.retryRef,
       onReusedCall: options.onReusedCall,

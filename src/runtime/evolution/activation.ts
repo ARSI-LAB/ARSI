@@ -37,15 +37,16 @@ export function evolutionSummary(
 ): JsonObject {
   return {
     memoryLibrary: recipe.memory?.library ?? null,
-    revisionRefs: { ...activation?.revisionRefs },
-    strategy: activation?.reflectionRevisionRef ?? null,
+    strategy:
+      activation?.reflectionRevisionRef ??
+      recipe.strategySource?.manifest.revision ??
+      null,
   };
 }
 
 /** Stage a business graph without routing work until StrategyHead commits the revision. */
 export class RuntimeEvolutionActivation {
   private readonly bindingState: Record<string, Binding>;
-  readonly revisionRefs: Readonly<JsonObject> = Object.freeze({});
   private reflectionHead: string | null = null;
 
   constructor(private readonly options: RuntimeEvolutionActivationOptions) {
@@ -120,9 +121,7 @@ export class RuntimeEvolutionActivation {
             experimentId: id,
             activationId: revision,
             bindingIds: [...names],
-            revisionRefs: Object.fromEntries(
-              Object.keys(next).map((k) => [k, revision]),
-            ),
+            policyRevisionRef: revision,
           });
         } catch (error) {
           diagnose('rsi/revision-activated', error);

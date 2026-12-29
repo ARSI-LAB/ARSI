@@ -84,7 +84,6 @@ export class RuntimeEvolutionCoordinator {
       dataset,
       evidenceTime,
       bindings: activation.bindings,
-      revisionRefs: activation.revisionRefs,
     };
   }
   async start(events: ManagedEvents, continuing: boolean): Promise<void> {

@@ -201,7 +201,7 @@ test(
         parentCallId: 'root',
         bindingId: 'step',
         bindingRef: 'binding',
-        revisionRef: null,
+        policyRevisionRef: null,
         path: 'steps/first',
         status: 'failed',
       });

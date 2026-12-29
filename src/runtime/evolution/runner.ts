@@ -58,7 +58,6 @@ export interface CycleOptions {
   directory: string;
   summaryEvidence?: SummaryEvidence;
   dataset?: JsonValue;
-  revisionRefs: Readonly<JsonObject>;
   bindings: Readonly<Record<string, Binding>>;
   getDefinition(id: string): OperationDefinition;
   callId?(binding: string, input: JsonValue, path: string): string;
@@ -219,7 +218,7 @@ export async function runEvolutionCycle(
       evolutionId: identity,
       status,
       reason: data.error ?? data.reason ?? status,
-      revisionRefs: status === 'activated' ? (data.revisions ?? {}) : {},
+      revision: data.revision ?? null,
       memoryRef: data.memoryRef ?? null,
     });
     await save(status, {
@@ -294,7 +293,6 @@ export async function runEvolutionCycle(
         configDigest: config.digest,
         stepPath: invocation.stepPath,
         directory: options.directory,
-        currentRevisionRefs: options.revisionRefs,
         summaryEvidence: options.summaryEvidence,
         dataset: options.dataset,
         view: config.evidenceView,

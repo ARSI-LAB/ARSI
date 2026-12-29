@@ -133,7 +133,6 @@ export async function withSavedExperiment(
             bindings,
             retryCalls,
             retryRef: retryCalls ? 'retry-' + randomUUID() : undefined,
-            revisionRefs: {},
             cleanup: cleanup.signal,
             onFailure: (error, caller) => diagnose(caller.bindingId, error),
           });

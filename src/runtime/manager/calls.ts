@@ -107,7 +107,6 @@ export interface CallExecutorOptions {
   protocolDigest?: string;
   trainingScope?: TrainingScope;
   registry: Registry;
-  revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
   sources?: ReadonlyMap<string, CallSources>;
   /** Keep the call's logical identity while leasing the selected live binding. */
@@ -420,7 +419,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             call,
             bindingId,
             binding,
-            options.revisionRefs[instanceId] ?? null,
+            options.policyRevision?.() ?? null,
             agentInput,
             projectRef,
           ),
@@ -516,7 +515,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
       const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[instanceId];
       const policyRevisionRef = options.policyRevision?.();
       const bindingConfigDigest =
         policyRevisionRef !== undefined ? digest(binding.config) : undefined;
@@ -531,7 +529,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           prior.pluginId !== binding.plugin ||
           prior.policyRevisionRef !== policyRevisionRef ||
           prior.bindingConfigDigest !== bindingConfigDigest ||
-          prior.revisionRef !== (revisionRef ?? null) ||
           digest(prior.input) !== digest(input))
       )
         throw new Error(
@@ -558,7 +555,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           prior,
           bindingId,
           binding,
-          revisionRef ?? null,
+          policyRevisionRef ?? null,
           agentInput,
           projectArtifactRef,
         );
@@ -620,7 +617,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                 cwd: projectArtifactRef ?? agentInput.cwd,
               },
               binding,
-              revision: revisionRef ?? null,
+              revision: policyRevisionRef ?? null,
             });
         ctx = ctx.extend({
           [agentDeliveryKey]: deliveryKey,
@@ -635,7 +632,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         path: path ?? caller.callId,
         parentCallId: caller.callId,
         bindingRef: binding.plugin,
-        revisionRef: typeof revisionRef === 'string' ? revisionRef : null,
+        policyRevisionRef: policyRevisionRef ?? null,
       };
       if (evolutionCall || official) {
         optionalCalls.add(callId);
@@ -743,7 +740,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           contractId: definition.contract.id,
           status: 'running',
           ...(policyRevisionRef !== undefined
-            ? { policyRevisionRef, bindingConfigDigest: bindingConfigDigest! }
+            ? { bindingConfigDigest: bindingConfigDigest! }
             : {}),
           input,
           ...(deliveryKey
@@ -787,6 +784,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           return { durationMs, duration: formatDuration(durationMs) };
         };
         let committed = false;
+        let revisionDelivered = false;
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
         const commit = (value: CallOutcome): Promise<boolean> => {
@@ -797,6 +795,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
+              ...(revisionDelivered ? { revisionDelivered } : {}),
               ...(toolMetadata
                 ? {
                     metadata: {
@@ -894,9 +893,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             );
             await write;
           }
-          if (revisionRef && !evolutionCall) {
-            await records.confirmRevisionDelivery(receipt);
-          }
           if (
             options.protocolDigest &&
             definition.contract.id === 'contract.agentbench'
@@ -963,6 +959,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               });
             }
             ctx.signal.throwIfAborted();
+            revisionDelivered = Boolean(
+              strategy && policyRevisionRef && !bindingId.startsWith('_'),
+            );
             const result = await lease.operation.execute(input, ctx);
             output = checkedOutput(result);
             if (ctx.scope || callerSignal) ctx.signal.throwIfAborted();

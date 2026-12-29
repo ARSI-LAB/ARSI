@@ -63,7 +63,7 @@ export interface CallEventInfo {
   readonly parentCallId: string;
   readonly path: string;
   readonly bindingRef: string;
-  readonly revisionRef: string | null;
+  readonly policyRevisionRef: string | null;
 }
 export interface BeforeCallEvent extends CallEventInfo {
   readonly status: 'running';
@@ -130,8 +130,7 @@ export interface RevisionActivatedEvent {
   readonly experimentId: string;
   readonly activationId: string;
   readonly bindingIds: readonly string[];
-  readonly revisionRefs: Readonly<Record<string, string>>;
-  readonly policyRevisionRef?: string;
+  readonly policyRevisionRef: string;
 }
 export interface MemoryConsolidatedEvent {
   readonly experimentId: string;

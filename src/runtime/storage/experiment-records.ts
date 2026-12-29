@@ -134,13 +134,6 @@ export class ExperimentRecords {
     }
   }
 
-  confirmRevisionDelivery(receipt: JsonObject): Promise<void> {
-    return this.attempt(receipt, {
-      type: 'attempt.updated',
-      patch: { revisionDelivered: true },
-    });
-  }
-
   updateCallMetadata(receipt: JsonObject, metadata: JsonObject): Promise<void> {
     return this.attempt(receipt, {
       type: 'attempt.updated',

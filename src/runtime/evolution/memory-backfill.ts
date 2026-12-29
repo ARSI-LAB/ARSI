@@ -145,7 +145,6 @@ export function backfillMemory(
           context: root,
           directory: root.dataDirectory,
           bindings,
-          revisionRefs: {},
           trigger: 'backfill',
           callIds,
           priorAttempts: prior ? [prior] : undefined,

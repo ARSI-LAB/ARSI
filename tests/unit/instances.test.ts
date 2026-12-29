@@ -89,7 +89,6 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
     createCallExecutor({
       records: new ExperimentRecords(root.experimentId, f.facts),
       registry: f.registry,
-      revisionRefs: {},
       retryCalls,
       retryRef: retryCalls ? 'retry-test' : undefined,
       context: f.context,
@@ -164,7 +163,6 @@ test('prepared Agent active deduplication validates project ownership', async (t
   const calls = createCallExecutor({
     records: new ExperimentRecords(root.experimentId, f.facts),
     registry: f.registry,
-    revisionRefs: {},
     context: f.context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (id, binding) => f.instances.acquire(id, binding),
@@ -285,7 +283,6 @@ test('a new resume attempt retries incomplete calls and preserves receipts and c
         createCallExecutor({
           records: new ExperimentRecords('exp-instance', facts),
           registry,
-          revisionRefs: {},
           retryRef,
           context,
           binding: () => binding,
@@ -537,7 +534,7 @@ test('a call uses the revision and instance pinned before admission even if the 
       const version = Number(config.version);
       ctx.event.on('rsi/before-call', async (event, next) => {
         if (event.path === 'first') {
-          assert.equal(event.revisionRef, 'revision-old');
+          assert.equal(event.policyRevisionRef, 'revision-old');
           entered();
           await admissionGate;
         }
@@ -560,11 +557,11 @@ test('a call uses the revision and instance pinned before admission even if the 
     config: { version: 2 },
   });
   instances.activate('worker', original);
-  const revisionRefs = { worker: 'revision-old' };
+  let revision = 'revision-old';
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs,
+    policyRevision: () => revision,
     context,
     binding: () => binding,
     operation: (bindingId, activeBinding) =>
@@ -576,7 +573,7 @@ test('a call uses the revision and instance pinned before admission even if the 
   const first = calls.invoke('worker', {}, context('_root', 'root'), 'first');
   await admissionEntered;
   binding = { plugin: definition.id, config: { version: 2 } };
-  revisionRefs.worker = 'revision-new';
+  revision = 'revision-new';
   instances.activate('worker', replacement);
   const retirement = instances.dispose(original);
   assert.deepEqual(disposed, []);
@@ -593,9 +590,9 @@ test('a call uses the revision and instance pinned before admission even if the 
   const receipts = await facts.list('calls');
   const firstReceipt = receipts.find((receipt) => receipt.path === 'first')!;
   const nextReceipt = receipts.find((receipt) => receipt.path === 'second')!;
-  assert.equal(firstReceipt.revisionRef, 'revision-old');
+  assert.equal(firstReceipt.policyRevisionRef, 'revision-old');
   assert.deepEqual(firstReceipt.output, { version: 1 });
-  assert.equal(nextReceipt.revisionRef, 'revision-new');
+  assert.equal(nextReceipt.policyRevisionRef, 'revision-new');
   assert.deepEqual(nextReceipt.output, { version: 2 });
 });
 
@@ -622,7 +619,7 @@ test('a call selects its binding and revision after receipt recovery and before 
   };
   const { instances, registry, facts, context } = await fixture(t, definition);
   let binding: Binding = { plugin: definition.id, config: { version: 1 } };
-  const revisionRefs = { worker: 'revision-old' };
+  let revision = 'revision-old';
   const read = facts.read.bind(facts);
   let firstRead = true;
   facts.read = async (kind, id) => {
@@ -637,7 +634,7 @@ test('a call selects its binding and revision after receipt recovery and before 
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs,
+    policyRevision: () => revision,
     context,
     binding: () => binding,
     operation: (bindingId, selected) => {
@@ -653,11 +650,14 @@ test('a call selects its binding and revision after receipt recovery and before 
   binding = { plugin: definition.id, config: { version: 2 } };
   const replacement = await instances.prepare('worker', binding);
   instances.activate('worker', replacement);
-  revisionRefs.worker = 'revision-new';
+  revision = 'revision-new';
   resume();
   assert.deepEqual(await result, { version: 2 });
   assert.equal(leasedVersion, 2);
-  assert.equal((await facts.list('calls'))[0]?.revisionRef, 'revision-new');
+  assert.equal(
+    (await facts.list('calls'))[0]?.policyRevisionRef,
+    'revision-new',
+  );
 });
 
 test('failed disposal does not block other instances and reconciliation never repeats dispose', async (t) => {
@@ -728,7 +728,6 @@ test('CallExecutor normalizes defaults on a clone before identity and reuses the
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -782,7 +781,6 @@ test('CallExecutor validates cached outputs on an owned copy without repeating p
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -857,7 +855,6 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -917,9 +914,9 @@ test('Strategy calls sample independently, including equal nested inputs, while 
       stepPath: () => ['search', 'sample'],
     },
     sessionId: () => 'session-1',
+    policyRevision: () => 'revision-current',
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (name, binding) => instances.acquire(name, binding),
@@ -940,6 +937,9 @@ test('Strategy calls sample independently, including equal nested inputs, while 
   const samples = await facts.list('calls');
   assert.equal(samples.length, 4);
   for (const sample of samples) {
+    assert.equal(sample.policyRevisionRef, 'revision-current');
+    assert.equal(sample.revisionDelivered, true);
+    assert.equal('revisionRef' in sample, false);
     assert.equal(sample.sessionId, 'session-1');
     assert.equal(sample.sessionAttemptId, 'try-3');
     assert.deepEqual(sample.stepPath, ['search', 'sample']);
@@ -1198,7 +1198,6 @@ async function strategyFixture(
     },
     records: new ExperimentRecords('exp-instance', f.facts),
     registry: f.registry,
-    revisionRefs: {},
     context: (binding, id, caller) =>
       f.context(binding, id).extend({ signal: caller.signal }),
     binding: () => ({ plugin: 'sample', config: {} }),

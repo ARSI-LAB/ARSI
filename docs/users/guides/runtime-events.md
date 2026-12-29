@@ -8,12 +8,12 @@ Plugin instances subscribe to lifecycle events through `ctx.event` in `create(co
 
 ## 1. Four dispatch modes
 
-| Mode        | Meaning                                                                                                              | Example                                                                                                  |
-| ----------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `emit`      | Continue after publishing without waiting for asynchronous listeners.                                                | `rsi/candidate-recorded`: notify plugins to update statistics after a candidate is saved.                |
-| `parallel`  | Run listeners concurrently and wait for asynchronous listeners to finish.                                            | `rsi/experiment-finished`: wait for listeners to flush logs and release local resources.                 |
-| `serial`    | Run listeners in order, waiting for each to finish before starting the next; a throw prevents subsequent flow.       | `rsi/before-experiment`: run checks in order before the experiment starts.                               |
-| `waterfall` | Pass a value back through the listener chain. The publisher receives the final result. | `rsi/before-call`: decide whether to allow a binding's call, returning a `proceed` or `reject` decision. |
+| Mode        | Meaning                                                                                                        | Example                                                                                                  |
+| ----------- | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `emit`      | Continue after publishing without waiting for asynchronous listeners.                                          | `rsi/candidate-recorded`: notify plugins to update statistics after a candidate is saved.                |
+| `parallel`  | Run listeners concurrently and wait for asynchronous listeners to finish.                                      | `rsi/experiment-finished`: wait for listeners to flush logs and release local resources.                 |
+| `serial`    | Run listeners in order, waiting for each to finish before starting the next; a throw prevents subsequent flow. | `rsi/before-experiment`: run checks in order before the experiment starts.                               |
+| `waterfall` | Pass a value back through the listener chain. The publisher receives the final result.                         | `rsi/before-call`: decide whether to allow a binding's call, returning a `proceed` or `reject` decision. |
 
 - Listeners for `serial` lifecycle notifications must return only `undefined` or `Promise<undefined>`. Returning values such as `true`, `0`, a string, or an object ends that event dispatch early and skips subsequent listeners.
 
@@ -34,26 +34,26 @@ Ordinary listeners receive `(event, ctx)`. The two built-in call admission hooks
 
 **Events and event-specific parameters:**
 
-| Event                     | Publication point                                                                | Dispatch   | Event-specific parameters                                                                                                    |
-| ------------------------- | -------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `rsi/before-experiment`   | Before Application initialization or resumed execution.                          | `serial`   | `policyId: string`: ID of the Policy to execute.<br>`resumed: boolean`: Whether this run resumes an existing experiment.     |
-| `rsi/experiment-started`  | After the `running` record is saved, before the root Policy executes.            | `emit`     | `policyId: string`: ID of the Policy being executed.<br>`resumed: boolean`: Whether this run resumes an existing experiment. |
+| Event                     | Publication point                                                                | Dispatch   | Event-specific parameters                                                                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rsi/before-experiment`   | Before Application initialization or resumed execution.                          | `serial`   | `policyId: string`: ID of the Policy to execute.<br>`resumed: boolean`: Whether this run resumes an existing experiment.                                           |
+| `rsi/experiment-started`  | After the `running` record is saved, before the root Policy executes.            | `emit`     | `policyId: string`: ID of the Policy being executed.<br>`resumed: boolean`: Whether this run resumes an existing experiment.                                       |
 | `rsi/experiment-finished` | After new business calls are closed and the terminal experiment record is saved. | `parallel` | `status` is `succeeded`, `degraded`, `failed`, or `cancelled`. A degraded experiment finished its independent work with a required final Agent result unavailable. |
 
 ### Plugin calls
 
 **Common parameters:**
 
-| Field          | Type                                                               | Meaning                                                                                                               |
-| -------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `experimentId` | `string`                                                           | ID of the experiment.                                                                                                 |
-| `callId`       | `string`                                                           | ID of the observed plugin call.                                                                                       |
-| `bindingId`    | `string`                                                           | Name of the invoked binding, such as `evaluator`.                                                                     |
-| `parentCallId` | `string`                                                           | ID of the parent execution that initiated this call.                                                                  |
-| `path`         | `string`                                                           | Position of the call in the flow; usually a step path for Policy calls, or the caller's execution ID for other calls. |
-| `bindingRef`   | `string`                                                           | Plugin ID selected by the binding, such as `evaluator.agentbench`.                                                    |
-| `revisionRef`  | `string \| null`                                                   | Plugin revision used by this call, or `null` when no revision is active.                                              |
-| `status`       | `'running' \| 'succeeded' \| 'failed' \| 'cancelled' \| 'unknown'` | State of this call; `before-call` uses `running`, while the other events use the state in their names.                |
+| Field               | Type                                                               | Meaning                                                                                                               |
+| ------------------- | ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| `experimentId`      | `string`                                                           | ID of the experiment.                                                                                                 |
+| `callId`            | `string`                                                           | ID of the observed plugin call.                                                                                       |
+| `bindingId`         | `string`                                                           | Name of the invoked binding, such as `evaluator`.                                                                     |
+| `parentCallId`      | `string`                                                           | ID of the parent execution that initiated this call.                                                                  |
+| `path`              | `string`                                                           | Position of the call in the flow; usually a step path for Policy calls, or the caller's execution ID for other calls. |
+| `bindingRef`        | `string`                                                           | Plugin ID selected by the binding, such as `evaluator.agentbench`.                                                    |
+| `policyRevisionRef` | `string \| null`                                                   | Strategy revision at admission, or `null` for independent work with no active Strategy.                               |
+| `status`            | `'running' \| 'succeeded' \| 'failed' \| 'cancelled' \| 'unknown'` | State of this call; `before-call` uses `running`, while the other events use the state in their names.                |
 
 **Events and event-specific parameters:**
 
@@ -71,12 +71,12 @@ The Manager dispatches `rsi/before-agent-invoke` as a `waterfall` when a plugin 
 
 During Agent admission, the listener's `ctx.signal` includes the caller's cancellation and any configured deadline for the complete Agent invocation. Pass this signal to asynchronous work in either hook.
 
-| Field | Type | Meaning |
-| --- | --- | --- |
-| `experimentId` | `string` | ID of the current experiment. |
-| `callerBindingId` | `string` | Binding requesting Agent execution. |
-| `callerDirectory` | `string` | Execution directory owned by the caller. |
-| `agentRef` | `string` | Selected Agent binding. |
+| Field             | Type                   | Meaning                                                                                                                                                                    |
+| ----------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `experimentId`    | `string`               | ID of the current experiment.                                                                                                                                              |
+| `callerBindingId` | `string`               | Binding requesting Agent execution.                                                                                                                                        |
+| `callerDirectory` | `string`               | Execution directory owned by the caller.                                                                                                                                   |
+| `agentRef`        | `string`               | Selected Agent binding.                                                                                                                                                    |
 | `input`           | `Readonly<AgentInput>` | Deeply frozen request snapshot with `message` and `cwd`. Optional fields include `tools` for business actions, `role` for delegation, and `capture` for direct file edits. |
 
 ### Agent conversation observation
@@ -137,12 +137,12 @@ Both boundaries report `completedSessions`, counting only Sessions that finished
 
 **Events and event-specific parameters:**
 
-| Event                      | Publication point                                                                                                  | Dispatch | Event-specific parameters                                                                                                                                                                                                                                                                                                                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rsi/candidate-recorded`   | After the candidate is saved.                                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`candidateRef: string`: Reference to the saved candidate.<br>`parentRef: string \| null`: Parent candidate reference, or `null` for an initial candidate.                                                                                                                        |
-| `rsi/measurement-recorded` | After the measurement is validated and saved.                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`measurementRef: string`: Reference to the saved measurement.                                                                                                                                                                                                                    |
-| `rsi/revision-activated`   | After activation persistence, effective binding updates, and subscription switching for existing plugin instances. | `emit`   | `activationId: string`: ID of this revision activation record.<br>`bindingIds: readonly string[]`: Names of the bindings affected by this activation.<br>`revisionRefs: Readonly<Record<string, string>>`: Map of revisions activated in this operation, keyed by binding name.<br>`policyRevisionRef?: string`: Optional Policy revision reference reserved by the contract; the current Runtime does not set it. |
-| `rsi/memory-consolidated` | After recording a completed Memory review. | `emit` | `experimentId`, `evolutionId`, `library`, `sourceSnapshot`, `taskCount`, `findingCount` and `globalMemoryVersion`. |
+| Event                      | Publication point                                                            | Dispatch | Event-specific parameters                                                                                                                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rsi/candidate-recorded`   | After the candidate is saved.                                                | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`candidateRef: string`: Reference to the saved candidate.<br>`parentRef: string \| null`: Parent candidate reference, or `null` for an initial candidate. |
+| `rsi/measurement-recorded` | After the measurement is validated and saved.                                | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`measurementRef: string`: Reference to the saved measurement.                                                                                             |
+| `rsi/revision-activated`   | After publishing the revision and switching business bindings and instances. | `emit`   | `activationId` and `policyRevisionRef` identify the active Strategy version. `bindingIds` lists the affected business bindings.                                                                                                                                                             |
+| `rsi/memory-consolidated`  | After recording a completed Memory review.                                   | `emit`   | `experimentId`, `evolutionId`, `library`, `sourceSnapshot`, `taskCount`, `findingCount` and `globalMemoryVersion`.                                                                                                                                                                          |
 
 ### Plugin diagnostics and resource cleanup
 

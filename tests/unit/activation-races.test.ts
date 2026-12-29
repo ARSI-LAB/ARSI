@@ -100,7 +100,9 @@ async function fixture(
         delivered.push(version);
         await options.listener?.(version);
       });
-      services.event.on('rsi/revision-activated', () => {
+      services.event.on('rsi/revision-activated', (event) => {
+        assert.equal(event.policyRevisionRef, activation.reflectionRevisionRef);
+        assert.equal('revisionRefs' in event, false);
         notifications.push({
           version,
           revisionRef: activation.reflectionRevisionRef,

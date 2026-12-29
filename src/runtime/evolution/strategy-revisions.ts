@@ -74,9 +74,19 @@ export class StrategyRevisions {
     strategyLayout(source);
     return source;
   }
-  private async resolve(loaded: LoadedStrategy) {
+  /** Draft checks, publication and cold recovery share one configuration and identity check. */
+  static async resolve(
+    loaded: LoadedStrategy,
+    policyId: string,
+    input: JsonObject,
+    grants: readonly string[],
+  ): Promise<{
+    bindings: Record<string, BindingData>;
+    config: JsonObject;
+    source: StrategySource;
+  }> {
     const { policy, registry } = loaded;
-    if (policy.id !== this.recipe.policy.id)
+    if (policy.id !== policyId)
       throw new Error('Changing the registered Policy ID is not allowed');
     const { policyConfig: config, bindings: resolved } = resolveStrategyConfig(
       policy,
@@ -90,10 +100,10 @@ export class StrategyRevisions {
         binding.toJSON(),
       ]),
     );
-    assertServiceAuthority(this.grants, bindings, registry);
+    assertServiceAuthority(grants, bindings, registry);
     validate(
       policy.inputSchema,
-      { ...policy.inputDefaults, ...this.recipe.policyInput },
+      { ...policy.inputDefaults, ...input },
       'policy.input',
     );
     const source = await sealStrategy(
@@ -143,7 +153,12 @@ export class StrategyRevisions {
         for (const file of tree.files)
           if (!included.has(file.path))
             throw new Error('Excluded file in Strategy draft: ' + file.path);
-        const { source } = await this.resolve(loaded);
+        const { source } = await StrategyRevisions.resolve(
+          loaded,
+          this.recipe.policy.id,
+          this.recipe.policyInput,
+          this.grants,
+        );
         return { source, changes: diff(original, checked) };
       } finally {
         await loaded.registry.dispose();
@@ -170,7 +185,12 @@ export class StrategyRevisions {
     });
     try {
       const { policy } = loaded;
-      const { bindings, config } = await this.resolve(loaded);
+      const { bindings, config } = await StrategyRevisions.resolve(
+        loaded,
+        this.recipe.policy.id,
+        this.recipe.policyInput,
+        this.grants,
+      );
       if (policy.implementation.kind !== 'strategy')
         throw new Error('Expected a Strategy');
 

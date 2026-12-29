@@ -35,6 +35,7 @@ import { pointerParent } from '../loaders/config.js';
 import { graderPaths } from '../loaders/trust.js';
 import { officialBinding } from './official-evaluation.js';
 import type { Recipe } from '../loaders/recipe.js';
+import { selectAgentRef } from '../loaders/agent-binding.js';
 import { serviceGrants } from '../evolution/strategy-services.js';
 import type { StrategySource } from '../loaders/strategy.js';
 import type { Registry } from '../registry/index.js';
@@ -244,6 +245,24 @@ export async function lockDefinition(
     });
     evolution[kind] = data;
   }
+  // Only system dependencies outlive R0. Each Strategy manifest records its own business graph.
+  const systemPlugins = new Set([recipe.application.pluginId]);
+  if (grader) systemPlugins.add(grader.plugin);
+  const watchdogAgent =
+    recipe.watchdog &&
+    selectAgentRef(
+      recipe.bindings,
+      recipe.watchdog.agentRef,
+      'watchdog.agentRef',
+    );
+  for (const ref of [
+    watchdogAgent,
+    recipe.memory?.config.agentRef,
+    recipe.reflection?.config.agentRef,
+  ]) {
+    if (typeof ref === 'string')
+      systemPlugins.add(recipe.bindings[ref]!.pluginId);
+  }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
     ...(credentialVariables.length ? { credentialVariables } : {}),
@@ -251,6 +270,7 @@ export async function lockDefinition(
     ...lockCodexHome(plugins),
     request: recipe.request,
     services: serviceGrants(recipe),
+    systemPlugins: [...systemPlugins].sort(),
     watchdogInstructions,
     ...(recipe.trust ? { trust: recipe.trust } : {}),
     ...(graderConfig && { graderConfig }),

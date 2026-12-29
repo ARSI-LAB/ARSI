@@ -166,7 +166,7 @@ arsi run --id terminal-skills-01 --resume
 
 Runtime 加载已保存的 Strategy 修订和最近一次已发布的检查点，然后[再次调用 `run(ctx)`](writing-policies_zh.md#保存与恢复)。Policy 可以根据保存的状态选择下一步，也可以在新的尝试中继续保存的 Session。采样结果、分支选择和调用顺序都可能变化。先前的调用仍计入用量，新的调用可能重复产生外部影响。
 
-- 保留原来的信任设置和系统插件。若提示实现发生变更，请使用原来的扩展版本。Memory 使用实验绑定的经验库版本和授权历史。
+- 保留原来的信任设置、系统插件及其依赖的 Agent。恢复时需要提供当前生效版本使用的已注册业务插件。仅旧版本使用的扩展可以省略。Memory 使用实验绑定的经验库版本和授权历史。
 - 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。此操作要求显式信任 Strategy。Runtime 会在切换前检查新版本能否使用已保存的状态。
 - 恢复时可以复用匹配的已封存 Agent 交付结果和原有用量。若 Agent 执行结果未知，需先核实原操作的结果，才能再次请求模型。
 - 重试保留已记录的用量和原始开始时间。若实验耗尽预算，可以增加 Recipe 中的预算。

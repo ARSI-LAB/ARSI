@@ -19,7 +19,12 @@ import { join } from 'node:path';
 import { StrategyHead } from '../../src/runtime/policy/strategy-head.js';
 import { digest, object } from '../../src/shared/json.js';
 import { withSavedExperiment } from '../../src/runtime/manager/saved-experiment.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  registerManagerApplication,
+} from '../helpers/manager-fixture.js';
+import { Manager } from '../../src/runtime/manager/index.js';
+import { Registry } from '../../src/runtime/registry/index.js';
 
 test('manual Strategy replacement validates and migrates the last checkpoint, supersedes Pending and preserves expenditure', async (t) => {
   let count = 0;
@@ -232,9 +237,20 @@ test('manual revisions validate resources and resume only the active implementat
   await rm(join(root, 'policy.ts'));
   await rm(target, { recursive: true });
   await rm(join(root, '.rsi', 'strategies'), { recursive: true });
-  assert.deepEqual((await resume()).output, {
-    policy: {},
-    worker: { limit: null, prompt: 'saved revision' },
+  // The original business plugin and registered Policy no longer exist on this host.
+  const registry = new Registry();
+  registerManagerApplication(registry);
+  const restarted = new Manager({ registry, rootDirectory: root });
+  t.after(async () => {
+    await restarted.dispose();
+    await registry.dispose();
   });
+  assert.deepEqual(
+    (await restarted.run('', { id: 'test', resume: true })).output,
+    {
+      policy: {},
+      worker: { limit: null, prompt: 'saved revision' },
+    },
+  );
   await assert.rejects(readFile(marker), { code: 'ENOENT' });
 });

@@ -166,7 +166,7 @@ Resume requires a sealed Strategy with a complete configuration and an `rsi.defi
 
 The Runtime loads the saved Strategy revision and the last published checkpoint, then calls [`run(ctx)` again](writing-policies.md#save-and-resume). The Policy can use the saved state to choose its next action or continue a saved Session in a new attempt. Sampling results, branches and call order may change. Earlier calls still count toward usage. A new invocation can repeat external effects.
 
-- Keep the original trust settings and system plugins. Use the same extension versions if the Runtime reports a changed implementation. Memory uses the experiment’s pinned library version and authorized history.
+- Keep the original trust settings, system plugins and their Agent dependencies. Resume requires the registered business plugins used by the active revision. An extension used only by a retired revision can be omitted. Memory uses the experiment’s pinned library version and authorized history.
 - Ordinary resume ignores edits to local Strategy files. To replace the active revision of an unfinished experiment, export and review its source, then run `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`. This requires explicit Strategy trust. Runtime checks the replacement against saved state before switching.
 - Resume can reuse a matching sealed Agent delivery and its original charge. An unknown Agent outcome blocks another model request until the original operation can be reconciled.
 - Retry preserves recorded usage and the original start time. Increase the Recipe budget if the experiment exhausted it.

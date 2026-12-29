@@ -23,14 +23,10 @@ import { digest, object, string, strings } from '../../shared/json.js';
 import { parseConfig, validate } from '../../shared/schema.js';
 import { lockHarnessRuntime } from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
 import { lockedEvolution } from '../evolution/schema.js';
-import { assertServiceAuthority } from '../evolution/strategy-services.js';
+import { StrategyRevisions } from '../evolution/strategy-revisions.js';
 import { Recipe, recipeRequest } from '../loaders/recipe.js';
 import { shorthandIdentity } from '../loaders/greedy-recipe.js';
 import { loadStrategyDirectory } from '../loaders/strategy-directory.js';
-import {
-  resolveStrategyConfig,
-  sealStrategy,
-} from '../loaders/strategy-config.js';
 import type { StrategySnapshot } from '../policy/strategy-head.js';
 import type { Registry } from '../registry/index.js';
 import { readLockedStrategy, restoreResources } from './definition-lock.js';
@@ -102,8 +98,8 @@ export async function restoreDefinition(
         'Locked runtime evolution implementation changed: ' + module.plugin,
       );
   }
-  for (const [id, hash] of Object.entries(object(locked.plugins))) {
-    if (!id.startsWith('local.') && registry.identity(id) !== hash)
+  for (const id of strings(locked.systemPlugins)) {
+    if (registry.identity(id) !== object(locked.plugins)[id])
       throw new Error('Locked plugin implementation changed: ' + id);
   }
   await restoreResources(locked, artifacts, resources);
@@ -133,26 +129,17 @@ export async function restoreDefinition(
   });
   try {
     const { policy, registry: view } = loaded;
-    const resolved = resolveStrategyConfig(policy, view, loaded.config, true);
-    await sealStrategy(
-      source,
-      policy,
-      view,
-      resolved.policyConfig,
-      resolved.bindings,
-      false,
+    const selected = object(initial.policy);
+    const { config, bindings } = await StrategyRevisions.resolve(
+      loaded,
+      string(selected.id),
+      object(selected.input ?? {}),
+      strings(locked.services),
     );
-    const bindings = Object.fromEntries(
-      Object.entries(resolved.bindings).map(([key, binding]) => [
-        key,
-        binding.toJSON(),
-      ]),
-    );
-    assertServiceAuthority(strings(locked.services), bindings, view);
     const effective = structuredClone(initial);
     // The SDK and system-owned resource snapshots have already been materialized for R0.
     if (!isInitial) {
-      object(effective.policy).config = resolved.policyConfig;
+      object(effective.policy).config = config;
       effective.bindings = object(bindings);
     }
     effective.budget = budget;

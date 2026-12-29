@@ -150,7 +150,7 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `pluginRuntime` | No | Configure plugin execution. | Set `execution`, `maxAddedBindings` and `workerTimeoutSeconds`. Use `bindings` to grant `services` and `invoke` per alias, and `added` for new plugins. |
 | `evaluationProtocol` | No | Configure official evaluation. | Specify the evaluator, dataset, splits, scoring, coverage, acceptance and feedback. Leave `stopAtScore` unset for WikiSkill. |
 
-A TypeScript Policy without a `delivery` declaration can still return a comparison. Outside `evaluationProtocol`, when `candidateRef`, `measurementRef` and `baselineMeasurementRef` are all nonempty top-level strings, ARSI checks both measurements and requires the initial candidate and the delivered result to use the same nonempty comparison key. An empty recommendation does not trigger this check. Use `delivery` to require specific references on every successful run.
+When both `delivery` and `evaluationProtocol` are absent, ARSI also checks the baseline when a TypeScript Policy returns `candidateRef`, `measurementRef` and `baselineMeasurementRef` as nonempty top-level strings. An empty recommendation skips this check.
 
 Enable [dynamic plugins](writing-plugins.md#dynamic-plugins-in-the-runtime-process) only for code trusted to run inside the Runtime process. The following example grants no services to new plugins. `workerTimeoutSeconds` bounds asynchronous waits. It cannot stop a blocking loop. Recipes that require `separateProcess` or stronger isolation fail admission. Keep earlier checkpoints with their original executor.
 

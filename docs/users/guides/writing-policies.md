@@ -106,19 +106,9 @@ arsi policy check policy.ts --recipe recipe.yaml
 
 The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
 
-### Check decisions before launch
+Add `--cases policy-cases.yaml` to the second command to run trusted TypeScript against [synthetic measurements and expected results](../../../skills/arsi/assets/minimal/policy-cases.yaml). The configured `selector.metric` computes single scalar comparisons. Other calls use scripted replies.
 
-Derive expected results from the business rule. Include an already qualified baseline, no eligible candidate, conflicting objective and constraint rankings, ties and exact threshold values. A strict gain over 3% excludes exactly 3%. If no recommendation is valid, allow null winning references and omit mandatory `delivery`.
-
-```sh
-arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
-```
-
-Adapt the [example cases](../../../skills/arsi/assets/minimal/policy-cases.yaml). Each case specifies `name`, `initialCandidate`, ordered `calls`, a `checkpoints` count (default zero) and a nonempty `expect` mapping of result fields. Each call specifies `binding` and exact `input`. Supply `output` for non-selector calls and add top-level scalar `metrics` for AgentBench or InferenceBench evaluations. For a single `selector.metric` comparison, omit the output so the configured selector computes the decision.
-
-The check executes trusted TypeScript using synthetic measurements. It checks call order, checkpoints, delivery references and expected fields. It skips external evaluations, proposer effects and recovery. Use the same trusted plugin directories on all checks. See the [branch examples](../../../skills/arsi/references/typescript-policy.md#check-decision-branches).
-
-For `contract.proposer-grid`, pass only `parent` and `cursor`. Configure `path` and `searchSpace` in the Recipe. When the grid returns `exhausted`, return a result or move to a different state. A TypeScript segment that only queries an exhausted grid and returns its unchanged checkpoint stops with an error before spending more operations on that cursor.
+Pass only `parent` and `cursor` to `proposer.grid`. Set `path` and `searchSpace` on the Recipe binding. A segment fails if its only call returns an exhausted grid and it returns the unchanged checkpoint.
 
 ## What a YAML Policy file contains
 

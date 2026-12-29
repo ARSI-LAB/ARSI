@@ -106,19 +106,9 @@ arsi policy check policy.ts --recipe recipe.yaml
 
 第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
 
-### 启动前检查决策分支
+在第二条命令后加 `--cases policy-cases.yaml` 可执行可信的 TypeScript Policy，用[模拟测量和预期结果](../../../skills/arsi/assets/minimal/policy-cases.yaml)检查决策分支。单次标量比较由配置的 `selector.metric` 计算，其他调用按用例返回。
 
-从业务规则独立推导预期结果，覆盖原版已达标、没有合格候选、目标与约束的排名相反、平局和阈值边界。要求严格改善超过 3% 时，恰好改善 3% 不达标。如果业务允许不推荐任何方案，请允许胜出候选和测量引用为 null，并省略强制交付配置 `delivery`。
-
-```sh
-arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
-```
-
-参考[用例示例](../../../skills/arsi/assets/minimal/policy-cases.yaml)。每个用例填写 `name`、`initialCandidate`、有序的 `calls`、检查点次数 `checkpoints`（默认零次）和非空的预期结果字段映射 `expect`。每次调用写明绑定 `binding` 和精确输入 `input`。为非选择器调用提供 `output`，为 AgentBench 或 InferenceBench 评测补充顶层标量指标 `metrics`。单次 `selector.metric` 比较省略输出，由实际配置的选择器计算决策。
-
-该检查使用模拟测量执行可信的 TypeScript 代码，核对调用顺序、检查点次数、交付引用和预期字段。它跳过外部评测、候选生成的实际操作和恢复流程。各项检查都使用相同的可信插件目录。详见[分支示例](../../../skills/arsi/references/typescript-policy.md#check-decision-branches)。
-
-调用 `contract.proposer-grid` 时只传 `parent` 和 `cursor`，将 `path` 和 `searchSpace` 配置在 Recipe 中。网格返回 `exhausted` 后，请直接返回结果或推进状态。如果 TypeScript 分段仅查询一次已耗尽的网格，随后返回与上次完全相同的检查点，运行时会报错停止，避免在同一游标上继续消耗操作预算。
+调用 `proposer.grid` 只传 `parent` 和 `cursor`，在 Recipe 绑定中配置 `path` 和 `searchSpace`。若一个分段只调用一次网格并收到 `exhausted`，随后返回原检查点，运行时会报错停止。
 
 ## YAML Policy 文件包含什么
 

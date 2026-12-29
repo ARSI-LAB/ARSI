@@ -99,11 +99,9 @@ arsi show terminal-skills-01
 
 ## Read results and evidence
 
-Check `measurementCounts` in `arsi show <experiment-id> --summary` even if the run succeeded. The counts separate successful measurements with complete and incomplete coverage from failed, cancelled and unknown outcomes. Each recorded measurement counts once.
+Even after a successful run, check `measurementCounts` in `arsi show <experiment-id> --summary` for failed or incomplete measurements. If the interactive GEPA summary flags the baseline artifact, differences between retests cannot establish a gain.
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
-
-For `policy.gepa`, the interactive summary flags a selection that matches the baseline candidate or its artifact. In `arsi show <experiment-id>`, compare `output.baselineCandidateRef` and `output.bestCandidateRef`. For different IDs, match each to `output.candidates[].ref` and compare the two `artifactRef` values. Separate test runs can assign different candidate IDs to identical files. Score differences between repeats of the same artifact cannot establish a GEPA gain. `bestAggregateScore` is the selection score. Report independent test scores separately.
 
 With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.
 

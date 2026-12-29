@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
-import { join, posix } from 'node:path';
+import { join } from 'node:path';
 import type {
   ArtifactStore,
   Binding as BindingData,
@@ -49,45 +49,6 @@ import { strategyMigration } from '../registry/strategy-plugin.js';
 import { assertServiceAuthority } from './strategy-services.js';
 import type { RuntimeEvolutionActivation } from './activation.js';
 
-export type StrategyLimits = {
-  policy?: boolean;
-  plugins?: { create?: boolean; exclude?: string[] };
-};
-
-/** Check imports as well as paths: a helper under plugins/ can also belong to the Policy. */
-async function policyFiles(
-  tree: FileTreeArtifact,
-  entry: string,
-): Promise<Set<string>> {
-  const { default: ts } = await import('typescript');
-  const modules = new Map(tree.files.map((file) => [file.path, file]));
-  const seen = new Set<string>();
-  function visit(path: string) {
-    if (seen.has(path)) return;
-    seen.add(path);
-    const file = modules.get(path);
-    if (!file) return;
-    const code = Buffer.from(file.base64, 'base64').toString();
-    for (const { fileName } of ts.preProcessFile(code, true, true)
-      .importedFiles) {
-      if (!fileName.startsWith('.')) continue;
-      const target = posix.join(posix.dirname(path), fileName);
-      const base = target.replace(/\.[cm]?js$/, '');
-      for (const candidate of [
-        target,
-        base + '.ts',
-        base + '.mts',
-        base + '.cts',
-        base + '.js',
-        base + '/index.ts',
-        base + '/index.js',
-      ])
-        if (modules.has(candidate)) visit(candidate);
-    }
-  }
-  visit(entry);
-  return seen;
-}
 export class StrategyRevisions {
   constructor(
     private readonly recipe: Recipe,
@@ -144,7 +105,6 @@ export class StrategyRevisions {
   async check(
     parent: StrategySource,
     raw: FileTreeArtifact,
-    limits: StrategyLimits,
     signal: AbortSignal,
   ) {
     const { entry, tree: original } = strategyLayout(parent);
@@ -153,18 +113,6 @@ export class StrategyRevisions {
     if (!changes.length) throw new Error('Strategy is unchanged');
     if (changes.includes(layoutFile))
       throw new Error('Strategy layout is fixed');
-    const root = posix.dirname(entry);
-    if (limits.policy === false) {
-      const protectedFiles = await policyFiles(original, entry);
-      for (const path of changes) {
-        const relative = posix.relative(root, path);
-        if (
-          protectedFiles.has(path) ||
-          (relative !== 'bindings.ts' && !relative.startsWith('plugins/'))
-        )
-          throw new Error('Policy or shared source is protected: ' + path);
-      }
-    }
     await mkdir(this.directory, { recursive: true });
     const temporary = await mkdtemp(join(this.directory, 'strategy-draft-'));
     try {
@@ -185,35 +133,7 @@ export class StrategyRevisions {
         application: object(this.recipe.application.toJSON()),
       });
       try {
-        const { bindings } = this.resolve(loaded);
-        const previous = this.activation.bindings;
-        if (limits.plugins?.create === false) {
-          const identify = (id: string) =>
-            (id.startsWith('local.') ? 'local:' : 'registered:') +
-            logicalPluginId(id);
-          const known = new Set(
-            Object.entries(previous)
-              .filter(([n]) => !n.startsWith('_'))
-              .map(([, v]) => identify(v.plugin)),
-          );
-          for (const [name, binding] of Object.entries(bindings))
-            if (
-              !Object.hasOwn(previous, name) ||
-              !known.has(identify(binding.plugin))
-            )
-              throw new Error('Creating a plugin is disabled: ' + name);
-        }
-        for (const name of limits.plugins?.exclude ?? []) {
-          const old = previous[name],
-            next = bindings[name];
-          if (
-            !old ||
-            !next ||
-            old.plugin !== next.plugin ||
-            digest(old.config) !== digest(next.config)
-          )
-            throw new Error('Protected plugin changed: ' + name);
-        }
+        this.resolve(loaded);
         return { source: loaded.source, changes };
       } finally {
         await loaded.registry.dispose();

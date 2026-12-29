@@ -84,30 +84,7 @@ export type MemoryConfiguration = Omit<
   };
   targets?: { include?: string[]; exclude?: string[] };
 };
-export const componentLimitsSchema = {
-  type: 'object',
-  additionalProperties: false,
-  properties: {
-    policy: { type: 'boolean' },
-    plugins: {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        create: { type: 'boolean' },
-        exclude: {
-          type: 'array',
-          uniqueItems: true,
-          items: { type: 'string', minLength: 1 },
-        },
-      },
-    },
-  },
-};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
-  permissions?: {
-    policy?: boolean;
-    plugins?: { create?: boolean; exclude?: string[] };
-  };
   goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
 };
@@ -176,6 +153,14 @@ export function runtimeEvolutionFileSchema(
       ...common,
       ...(kind === 'memory'
         ? {
+            targets: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                include: runtimeEvolutionNames,
+                exclude: runtimeEvolutionNames,
+              },
+            },
             library: name,
             shared: name,
             sharedBranch: name,
@@ -228,18 +213,6 @@ export function runtimeEvolutionFileSchema(
         },
         additionalProperties: false,
       },
-      ...(kind === 'reflection'
-        ? { permissions: componentLimitsSchema }
-        : {
-            targets: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                include: runtimeEvolutionNames,
-                exclude: runtimeEvolutionNames,
-              },
-            },
-          }),
     },
   };
 }

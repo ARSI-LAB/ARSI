@@ -417,12 +417,8 @@ export async function validateManifest(
         { view: 'training', includeSteps: ['train', 'propose'] },
         'training evidence',
       );
-    const permissions = object(reflection.permissions ?? {});
-    if (
-      permissions.policy === false ||
-      object(permissions.plugins ?? {}).create === false
-    )
-      throw new Error('G3 requires Policy editing and plugin creation');
+    if ('permissions' in reflection)
+      throw new Error('Use whole-Strategy authorization for Reflection');
     equal(
       digest(await readFile(resolve(root, string(reflection.goal)), 'utf8')),
       declaration.goalDigest,

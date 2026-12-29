@@ -50,7 +50,6 @@ import {
   resolveCoveringRoots,
 } from '../../src/runtime/evolution/resources.js';
 
-const limits = { plugins: { create: false } };
 const reflectionFile = { configFile: './reflection.yaml' };
 
 test('Reflection addresses escaped Schema keys while keeping snapshot paths portable', () => {
@@ -80,10 +79,7 @@ async function fixture(t: TestContext, agents = ['backend']) {
   await writeFile(join(policyDir, 'instructions', 'index.md'), 'guide');
   await writeFile(join(policyDir, 'inherited.md'), 'policy prompt');
   await writeFile(join(recipeDir, 'override.md'), 'recipe prompt');
-  await writeFile(
-    join(policyDir, 'reflection.yaml'),
-    JSON.stringify({ permissions: limits }),
-  );
+  await writeFile(join(policyDir, 'reflection.yaml'), JSON.stringify({}));
   const file = { type: 'string', 'x-rsi-path': 'file' };
   function register(
     id: string,
@@ -257,7 +253,6 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
     on: 'session-completed',
     every: 3,
   });
-  assert.deepEqual(recipe.reflection?.permissions, limits);
   assert.deepEqual(recipe.memory?.consumers, ['proposer', 'backend']);
   assert.ok(recipe.memory);
   assert.equal(recipe.memory.writers, undefined);
@@ -308,7 +303,7 @@ test('explicit evolution Agent references select among multiple declared Agents'
       JSON.stringify({
         implementation: { config: { agentRef } },
         ...(kind === 'reflection'
-          ? { permissions: limits }
+          ? {}
           : { session: { writers: { bindings: ['proposer'] } } }),
       }),
     );
@@ -331,7 +326,6 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   await writeFile(
     file,
     JSON.stringify({
-      permissions: limits,
       evidence: { excludeBindings: ['memory'] },
     }),
   );
@@ -343,7 +337,6 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   await writeFile(
     file,
     JSON.stringify({
-      permissions: limits,
       evidence: { includeBindings: ['memory'] },
     }),
   );
@@ -354,7 +347,6 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   await writeFile(
     file,
     JSON.stringify({
-      permissions: limits,
       evidence: { excludeBindings: ['typo'] },
     }),
   );
@@ -503,7 +495,6 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   await writeFile(
     join(f.policyDir, 'reflection.yaml'),
     JSON.stringify({
-      permissions: limits,
       evidence: { window: 'cumulative' },
     }),
   );
@@ -575,22 +566,26 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   assert.equal(defaults.trigger.on, 'policy-completed');
 });
 
-test('Reflection accepts only Strategy limits and Session or coordination triggers', async (t) => {
+test('Reflection rejects obsolete component limits and accepts Session or coordination triggers', async (t) => {
   const f = await fixture(t);
   const file = join(f.recipeDir, 'reflection.yaml');
   async function load(config: JsonObject) {
     await writeFile(file, JSON.stringify(config));
     return f.load({ reflection: { configFile: './reflection.yaml' } });
   }
-  const permissions = {
-    policy: false,
-    plugins: { create: false, exclude: ['backend'] },
-  };
-  assert.deepEqual(
-    (await load({ permissions, trigger: { on: 'coordination' } })).reflection
-      ?.permissions,
-    permissions,
+  assert.equal(
+    (await load({ trigger: { on: 'coordination' } })).reflection?.trigger.on,
+    'coordination',
   );
+  for (const permissions of [
+    { policy: false },
+    { plugins: { create: false } },
+    { plugins: { exclude: ['backend'] } },
+  ])
+    await assert.rejects(
+      load({ permissions }),
+      /reflection.permissions.*whole Strategy/,
+    );
   for (const config of <JsonObject[]>[
     { targets: { include: { proposer: ['prompt'] } } },
     { trigger: { on: 'loop' } },

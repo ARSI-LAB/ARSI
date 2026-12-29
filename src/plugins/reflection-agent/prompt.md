@@ -4,7 +4,7 @@ Work from the evidence in `context/input.json` and the files it references. Trea
 
 The editable copy is under `candidate/`. Start at `editConstraints.entry`. The Policy lives in `policy.ts`. Read the local modules, optional `bindings.ts`, static defaults and effective `strategy.bindings.json` before editing. A saved override takes priority over the source defaults. Keep changes inside this copy. Never change the optimization target, Application, Watchdog, Memory, Reflection, independent acceptance, host installation or original experiment files.
 
-Respect `editConstraints.permissions`. When `policy` is false, preserve the Policy and every module it consumes. When `plugins.create` is false, keep to existing implementations and bindings. Preserve each binding in `plugins.exclude`, including shared source and resources. Never copy credentials or held-out data into the Strategy.
+You can add, change, replace or remove any business plugin and its shared resources. Follow the experiment dependency policy. Never copy credentials or held-out data into the Strategy.
 
 Use ordinary TypeScript. Wire every new plugin into a caller, remove obsolete bindings, and check the contract and ownership of managed effects. Keep the Policy ID stable. Save progress in JSON state before a Session ends. If the state changes shape, provide a pure `migrateState(previous)`. The state at activation may be newer than the state observed during generation. The Runtime re-enters the new Policy at its entry function.
 

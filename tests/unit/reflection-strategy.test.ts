@@ -42,7 +42,7 @@ const plugin = `import {definePlugin,defineBindings} from 'arsi/policy';
 for (const scenario of [
   'shared import',
   'new plugin',
-  'protected config',
+  'business config',
   'unchecked',
   'migration failure',
   'empty window',
@@ -54,7 +54,7 @@ for (const scenario of [
         ? 'bindings.ts'
         : scenario === 'shared import'
           ? 'plugins/shared.ts'
-          : scenario === 'protected config'
+          : scenario === 'business config'
             ? 'strategy.bindings.json'
             : 'policy.ts';
     const content =
@@ -62,7 +62,7 @@ for (const scenario of [
         ? plugin
         : scenario === 'shared import'
           ? 'export const initial=10'
-          : scenario === 'protected config'
+          : scenario === 'business config'
             ? JSON.stringify({
                 bindings: {
                   driver: { plugin: 'test.driver', config: { extra: true } },
@@ -134,20 +134,11 @@ for (const scenario of [
       'export const initial=1;',
     );
     await writeFile(join(root, 'policy.ts'), program);
-    const permissions =
-      scenario === 'shared import'
-        ? { policy: false }
-        : scenario === 'new plugin'
-          ? { plugins: { create: false } }
-          : scenario === 'protected config'
-            ? { plugins: { exclude: ['driver'] } }
-            : {};
     await writeFile(
       join(root, 'reflection.yaml'),
       JSON.stringify({
         implementation: { ref: 'reflection.fixture' },
         trigger: { every: 1 },
-        permissions,
         ...(scenario === 'empty window'
           ? { evidence: { excludeBindings: ['driver'] } }
           : {}),
@@ -177,11 +168,11 @@ for (const scenario of [
       );
     } else {
       assert.equal(run?.status, 'no-change', detail);
-      assert.equal(results[0]?.ok, false, detail);
+      assert.equal(results[0]?.ok, scenario !== 'unchecked', detail);
       if (scenario === 'unchecked') {
         assert.match(String(results[0]!.error), /TS2322/);
         assert.equal(results[1]?.ok, true, detail);
-      } else assert.match(String(results[0]!.error), /protect|disabled/i);
+      }
     }
   });
 }

@@ -18,17 +18,12 @@ reflection: true
 
 业务绑定可以复用启动时已授权的受管服务。Runtime 在检查、激活和恢复版本时一并核对服务地址与凭据引用。对于已锁定的版本，绑定工厂必须返回一致的声明。这些检查只覆盖受管调用，原生 Node.js 访问仍拥有宿主权限。
 
-## 限制修改范围或调整触发时机
+## 配置触发时机与证据范围
 
 在 Recipe 中使用 `reflection: { configFile: ./reflection.yaml }` 替换 Policy 预设。相对路径从声明它的文件所在目录解析。下例假设已有 `proposer` 和 `evaluator` 两个绑定。
 
 ```yaml
 trigger: { on: session-completed, every: 2 }
-permissions:
-  policy: false
-  plugins:
-    create: false
-    exclude: [evaluator]
 evidence:
   view: training
   window: incremental
@@ -39,7 +34,7 @@ budget:
   evidenceBytes: 65536
 ```
 
-- Reflection 默认可编辑整个 Strategy。设置 `policy: false` 固定 Policy。将插件实现放在 `plugins/` 中，通过 `bindings.ts` 绑定。Policy 使用的共享代码也受保护。`plugins.create: false` 禁止新增插件和绑定。`plugins.exclude` 保护指定绑定。影响受保护实现或配置的修改会在检查时被拒绝。
+- 授权范围覆盖整个 Strategy，包括共享模块和全部业务插件。旧 Reflection 配置中的 `permissions` 字段会导致加载失败。仅在同意上述修改范围后移除该字段。证据过滤规则仍然限制 Agent 能够读取的材料。
 - 无预设时，默认每正常完成三个 Session 检查一次。失败和取消的 Attempt 不计入。使用 `on: coordination` 还可在让出执行权、保存检查点和显式安全点时检查。Step 只用于归组观测记录。
 - 默认的证据视图为 `training`，也可选 `training-summary` 和 `execution`。绑定与 Step 的包含和排除条件只能缩小已授权的范围，排除条件优先。需要查看更早的材料时使用 `window: cumulative`，默认值为 `incremental`。
 - `goal` 可指向本地目标说明文件。`implementation.ref` 选择 Reflection 插件，默认使用 `reflection.agent`。通过 `implementation.config.agentRef` 选择 Agent。示例中的局部时间和证据上限仍受实验总预算约束。

@@ -137,6 +137,11 @@ export async function validateRuntimeEvolution(
     : (settings ?? {});
   const fileSchema = runtimeEvolutionFileSchema(kind);
   const label = kind + (file ? ' ' + file : '');
+  if (kind === 'reflection' && Object.hasOwn(raw, 'permissions'))
+    throw new Error(
+      label +
+        ': reflection.permissions is no longer supported. Remove it only after authorizing edits to the whole Strategy.',
+    );
   const parsed =
     kind === 'memory'
       ? {
@@ -363,13 +368,6 @@ export async function validateRuntimeEvolution(
     };
     return { ...result, digest: digest(result) };
   }
-  const permissions = parsed.declaration.permissions;
-  if (permissions?.plugins?.exclude)
-    checkNames(
-      permissions.plugins.exclude,
-      names,
-      'reflection.permissions.plugins.exclude',
-    );
   const goalFile = parsed.declaration.goal
     ? resolve(directory, parsed.declaration.goal)
     : fileURLToPath(
@@ -388,7 +386,6 @@ export async function validateRuntimeEvolution(
     ...(agentBinding ? { agentBinding } : {}),
     goal,
     goalFile,
-    ...(permissions ? { permissions } : {}),
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),

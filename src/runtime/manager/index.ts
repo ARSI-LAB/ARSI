@@ -1290,7 +1290,7 @@ export class Manager {
         const source = await revisions.read(prior);
         if (source.manifest.entry !== layout.entry)
           throw new Error('Replacement must use the exported source root');
-        const next = await revisions.check(source, layout.tree, {}, signal);
+        const next = await revisions.check(source, layout.tree, signal);
         const sourceRef = await artifacts.putJson(next.source.manifest);
         const replacement = await revisions.prepare(
           {

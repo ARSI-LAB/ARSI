@@ -20,7 +20,6 @@ import {
   runtimeEvolutionNames,
   memoryWritersSchema,
   type MemoryWriters,
-  componentLimitsSchema,
   runtimeEvolutionEvidenceViews,
   runtimeEvolutionEvidenceWindows,
   type ReflectionEvidenceWindow,
@@ -68,7 +67,6 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
-  permissions?: import('./strategy-revisions.js').StrategyLimits;
   goal: string;
   goalFile: string;
   policyGuide?: string;
@@ -185,7 +183,6 @@ export function parseLockedConfig(
               dreaming: { type: 'boolean' },
             }
           : {
-              permissions: componentLimitsSchema,
               goal: text,
               goalFile: text,
               policyGuide: text,

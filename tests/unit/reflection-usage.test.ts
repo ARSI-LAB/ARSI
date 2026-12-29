@@ -112,7 +112,10 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
                 ),
               ),
             );
-            assert.deepEqual(object(metadata.editConstraints).permissions, {});
+            assert.equal(
+              'permissions' in object(metadata.editConstraints),
+              false,
+            );
             await writeFile(
               join(string(request.cwd), 'candidate/propose.md'),
               'Verify applicability first.',

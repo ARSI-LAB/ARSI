@@ -32,7 +32,7 @@ const tools = [
   ['diffStrategy', 'Show files changed in the current Strategy draft.'],
   [
     'checkStrategy',
-    'Check the current TypeScript, imports, bindings, configuration and edit permissions.',
+    'Check the current TypeScript, imports, bindings, configuration and dependency permissions.',
   ],
   [
     'submitStrategy',
@@ -69,7 +69,6 @@ export function reflect(
       const parent = await revisions.read(snapshot);
       const { tree, entry } = strategyLayout(parent);
       const resourceRef = await context.artifacts.putJson(tree);
-      const limits = config.permissions ?? {};
       const input = {
         parentRevisionRefs: { strategy: snapshot.revision },
         resourceRef,
@@ -78,7 +77,6 @@ export function reflect(
         evidenceRefs: evidence.ref ? [evidence.ref] : [],
         editConstraints: {
           entry,
-          permissions: object(limits),
           completedSessions: snapshot.completed,
         },
       };
@@ -104,12 +102,7 @@ export function reflect(
           if (name === 'checkStrategy') {
             checked = undefined;
             try {
-              const next = await revisions.check(
-                parent,
-                current,
-                limits,
-                signal,
-              );
+              const next = await revisions.check(parent, current, signal);
               checked = { ...next, hash };
               return {
                 result: {

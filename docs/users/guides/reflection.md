@@ -18,17 +18,12 @@ This authorizes trusted code, including generated revisions, to run in the exper
 
 Business bindings can reuse the managed services authorized at startup. Runtime checks their addresses and credential references together when checking, activating or restoring a revision. Binding factories must return the same declarations for a locked version. These checks apply to managed calls. Native Node.js access still runs with host permissions.
 
-## Limit changes or adjust timing
+## Configure timing and evidence
 
 Set `reflection: { configFile: ./reflection.yaml }` in the Recipe to replace the Policy preset. Paths are relative to the file declaring them. This example assumes bindings named `proposer` and `evaluator`.
 
 ```yaml
 trigger: { on: session-completed, every: 2 }
-permissions:
-  policy: false
-  plugins:
-    create: false
-    exclude: [evaluator]
 evidence:
   view: training
   window: incremental
@@ -39,7 +34,7 @@ budget:
   evidenceBytes: 65536
 ```
 
-- By default Reflection can edit the whole Strategy. Set `policy: false` to keep the Policy fixed. Keep plugin implementations in `plugins/` and use `bindings.ts` to connect them. Shared code used by the Policy is protected. `plugins.create: false` prevents new plugins and bindings. `plugins.exclude` protects named bindings. A change affecting a protected implementation or its settings fails checking.
+- Authorization covers the whole Strategy, including shared modules and all business plugins. A Reflection file containing the old `permissions` section is rejected. Remove that section only if you approve this scope. Evidence filters still control what the Agent can read.
 - Without a preset the default interval is three normally completed Sessions. Failed or cancelled attempts do not count. Use `on: coordination` to also consider yields, checkpoints and explicit safe points. Steps group observations. They never schedule generation.
 - The default evidence view is `training`. The other views are `training-summary` and `execution`. Include and exclude filters for bindings and Steps can only narrow authorized evidence. Exclusions win. Use `window: cumulative` for earlier material or keep the default `incremental`.
 - Set `goal` to a local instruction file. `implementation.ref` selects a Reflection plugin, defaulting to `reflection.agent`. Its `implementation.config.agentRef` selects the Agent. The local time and evidence limits above share the enclosing experiment budget.

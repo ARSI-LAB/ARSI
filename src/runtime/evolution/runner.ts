@@ -198,7 +198,6 @@ export async function runEvolutionCycle(
     ...('goal' in config
       ? {
           parentRef: options.activeRevision ?? null,
-          permissions: config.permissions ?? {},
           evidenceView: config.evidenceView,
         }
       : {}),

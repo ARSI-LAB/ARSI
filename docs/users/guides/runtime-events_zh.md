@@ -113,24 +113,19 @@ ctx.event.emit('rsi/agent-observation', {
 
 **事件与专用参数：**
 
-| 事件                            | 发布时机                                          | 分发方式 | 专用参数                                                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rsi/policy-started`            | 输入、配置和恢复身份校验后，Policy 执行首个步骤前 | `serial` | `resumed: boolean`：是否从已保存的 Policy 检查点恢复。                                                                                                                                                                                            |
-| `rsi/policy-step-completed`     | Policy 中新执行步骤的检查点保存后                 | `emit`   | `stepPath: string`：完成步骤的完整路径，如 `steps/evaluate`。                                                                                                                                                                                     |
-| `rsi/policy-boundary-completed` | 串行执行到达边界、Policy 继续执行前 | `serial` | 见下表。 |
-| `rsi/policy-completed`          | Policy 最终输出校验后                             | `emit`   | 无，只有通用参数。                                                                                                                                                                                                                                |
+| 事件                            | 发布时机                                   | 分发方式 | 专用参数                                                             |
+| ------------------------------- | ------------------------------------------ | -------- | -------------------------------------------------------------------- |
+| `rsi/policy-started`            | 核对版本和检查点后，首次进入 `run(ctx)` 前 | `serial` | `resumed` 表示是否从保存的检查点恢复。                               |
+| `rsi/policy-step-completed`     | `ctx.step` 的回调成功返回后                | `emit`   | `stepPath` 是沿当前异步调用链拼接的名称路径，例如 `trial/evaluate`。 |
+| `rsi/policy-boundary-completed` | Session 正常结束或 Policy 正常返回时       | `serial` | 根据 `boundary` 区分下表中的两种情况。                               |
+| `rsi/policy-completed`          | 最终输出校验和结束时的协调工作完成后       | `emit`   | 只有通用参数。                                                       |
 
-监听 `rsi/policy-boundary-completed` 时，可以根据 `event.boundary` 处理不同边界。
+| `boundary`          | 触发时机                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `session-completed` | 保存 Session 完成记录和检查点之后，决定是否切换版本之前。`sessionId` 标识已结束的 Session。 |
+| `policy-completed`  | 校验最终输出并等待受管工作结束后。                                                          |
 
-| 边界 | 触发时机 |
-| --- | --- |
-| `iteration-completed` | 顶层循环每轮迭代完成后，`iteration` 从零开始。 |
-| `loop-completed` | 顶层循环结束时触发一次。 |
-| `step-starting` | 确定进入串行步骤后、输入求值前触发。并行 `foreach` 内各项的步骤不产生此边界。 |
-| `step-completed` | 串行步骤完成后触发，并行 `foreach` 内各项的步骤不产生此边界。 |
-| `policy-completed` | 最后一个顶层步骤完成后，Policy 确定最终输出前。 |
-
-步骤和循环边界通过 `stepId`、`stepPath` 标识对应步骤。`hasTopLevelLoop` 表示 Policy 是否声明顶层循环。
+两个边界都提供 `completedSessions`，只计算正常结束的 Session。Step 只用于分组和观测，可以嵌套或并行执行。Step 完成时不会自动保存检查点。单独调用 `ctx.yield()`、`ctx.checkpoint()` 或 `ctx.safePoint()` 也不会发布这两个边界事件。
 
 ### 候选、测量与版本
 

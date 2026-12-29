@@ -113,24 +113,19 @@ The framework saves observations to `agent/events.jsonl` under the call’s `ctx
 
 **Events and event-specific parameters:**
 
-| Event                           | Publication point                                                                      | Dispatch | Event-specific parameters                                                                                                                                                                                                                                                                                                                   |
-| ------------------------------- | -------------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rsi/policy-started`            | After input, configuration and recovery identity checks, before the first Policy step. | `serial` | `resumed: boolean`: Whether execution resumes a saved Policy checkpoint.                                                                                                                                                                                                                                                                    |
-| `rsi/policy-step-completed`     | After a newly executed Policy step's checkpoint is saved.                              | `emit`   | `stepPath: string`: Full path of the completed step, such as `steps/evaluate`.                                                                                                                                                                                                                                                              |
-| `rsi/policy-boundary-completed` | At a serial execution boundary, before the Policy proceeds. | `serial` | See the boundary values below. |
-| `rsi/policy-completed`          | After final Policy output validation.                                                  | `emit`   | None; common parameters only.                                                                                                                                                                                                                                                                                                               |
+| Event                           | Publication point                                                                          | Dispatch | Event-specific parameters                                                                       |
+| ------------------------------- | ------------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------------------------------------------- |
+| `rsi/policy-started`            | After checking the revision and checkpoint, before entering `run(ctx)` for the first time. | `serial` | `resumed` indicates whether execution resumes a saved checkpoint.                               |
+| `rsi/policy-step-completed`     | After a `ctx.step` callback returns successfully.                                          | `emit`   | `stepPath` joins names along the current asynchronous call chain, for example `trial/evaluate`. |
+| `rsi/policy-boundary-completed` | On normal Session or Policy completion.                                                    | `serial` | See the two values of `boundary` below.                                                         |
+| `rsi/policy-completed`          | After final output validation and completion of coordination.                              | `emit`   | Common parameters only.                                                                         |
 
-A `rsi/policy-boundary-completed` listener can branch on `event.boundary`:
+| `boundary`          | When it fires                                                                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session-completed` | After saving the Session completion and checkpoint, before deciding whether to activate a revision. `sessionId` identifies the closed Session. |
+| `policy-completed`  | After validating the final output and waiting for managed work to finish.                                                                      |
 
-| Boundary | When it fires |
-| --- | --- |
-| `iteration-completed` | After each iteration of a top-level loop. `iteration` is zero-based. |
-| `loop-completed` | Once when a top-level loop finishes. |
-| `step-starting` | Before evaluating the input of a serial step selected for execution. Parallel `foreach` item steps do not produce this boundary. |
-| `step-completed` | After a serial step. Parallel `foreach` item steps do not produce this boundary. |
-| `policy-completed` | After the last top-level step, before the Policy finalizes its output. |
-
-Step and loop boundaries identify the step with `stepId` and `stepPath`. `hasTopLevelLoop` reports whether the Policy declares a top-level loop.
+Both boundaries report `completedSessions`, counting only Sessions that finished normally. Steps group observations and can be nested or concurrent. Completing a Step does not save a checkpoint. Calling `ctx.yield()`, `ctx.checkpoint()` or `ctx.safePoint()` on its own emits neither boundary.
 
 ### Candidates, measurements, and revisions
 

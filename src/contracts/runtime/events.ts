@@ -179,9 +179,9 @@ declare module '@deepseek-ai/cordis' {
     'rsi/policy-started'(
       event: PolicyStartedEvent,
     ): undefined | Promise<undefined>;
-    /** @mode emit Notify a saved step; errors are diagnostics. */
+    /** @mode emit Report a completed Step callback independently of checkpoints. */
     'rsi/policy-step-completed'(event: PolicyStepCompletedEvent): void;
-    /** @mode serial Await extensions after checkpoint and revision activation. */
+    /** @mode serial Await Session or Policy completion listeners before any handoff. */
     'rsi/policy-boundary-completed'(
       event: PolicyBoundaryCompletedEvent,
     ): undefined | Promise<undefined>;

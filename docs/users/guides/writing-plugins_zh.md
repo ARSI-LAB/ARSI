@@ -376,6 +376,8 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## 使用 RuntimeContext
 
+Strategy 每次调用都分配独立的调用 ID，包括输入相同的并行和嵌套调用。Step 路径可以重复，只起标记作用。向外部服务重试写入前，应先核对原操作的结果。缺少确认消息不代表写入失败。即使新一轮搜索走不同的分支，Runtime 也会在恢复前核对结果不确定的受管操作。
+
 Runtime 将 `context` 传给插件的 `create` 和每次调用的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
 
 | 需要做什么         | 使用的字段或方法                                         | 作用                                                                     |

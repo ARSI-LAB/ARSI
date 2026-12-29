@@ -27,6 +27,7 @@ import {
   AgentDeliveryIncompleteError,
   OperationRejectedError,
 } from '../../contracts/runtime/errors.js';
+import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
@@ -79,7 +80,17 @@ export interface CallSources {
   memoryBranches?: string[];
 }
 
+/** Live Strategy metadata. Read on each admission, including after a handoff. */
+export interface StrategyCalls {
+  state(binding: string): JsonObject;
+  sessionAttempt?(): string | undefined;
+  stepPath?(): readonly string[];
+  delivered?(): readonly string[];
+  dataset?: JsonObject;
+}
+
 export interface CallExecutorOptions {
+  strategy?: StrategyCalls;
   policyRejections?: boolean;
   sessionId?(): string;
   evidenceTime?: () => number;
@@ -310,13 +321,25 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       options.onFailure(error, caller);
       throw error;
     }
+    const evolutionCall =
+      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
+    // A Strategy samples afresh even for identical inputs. Initialization and
+    // system operations have their own explicit reconciliation protocols.
+    const strategy =
+      !evolutionCall && bindingId !== '_official' && path !== 'initialize'
+        ? options.strategy
+        : undefined;
+    const sessionAttemptId = strategy?.sessionAttempt?.();
+    const stepPath = strategy?.stepPath?.();
     const retryReceipt =
+      !strategy &&
       path &&
       (caller.callId === 'root' || (agentInput && path.startsWith('agent/')))
         ? options.retryCalls?.get(path)
         : undefined;
-    const callId =
-      typeof retryReceipt?.callId === 'string'
+    const callId = strategy
+      ? 'call-' + randomUUID().replaceAll('-', '')
+      : typeof retryReceipt?.callId === 'string'
         ? retryReceipt.callId
         : callIdentity(
             id,
@@ -347,12 +370,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const sessionId = options.sessionId?.();
-    const evolutionCall =
-      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     const canReject =
-      options.policyRejections &&
-      caller.callId === 'root' &&
-      path?.startsWith('steps/ts-');
+      !!strategy ||
+      (options.policyRejections &&
+        caller.callId === 'root' &&
+        path?.startsWith('steps/ts-'));
     let handledRejection: OperationRejectedError | undefined;
     function rejection(name: string, message: string): OperationRejectedError {
       const error =
@@ -586,6 +608,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
+          ...(strategy ? { strategyCall: true } : {}),
+          ...(sessionAttemptId ? { sessionAttemptId } : {}),
+          ...(stepPath?.length ? { stepPath: [...stepPath] } : {}),
           ...(sessionId ? { sessionId: prior?.sessionId ?? sessionId } : {}),
           ...(options.protocolDigest
             ? { protocolDigest: options.protocolDigest }

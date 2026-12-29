@@ -20,6 +20,7 @@ import type {
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { isHandledEvolutionFailure } from '../evolution/records.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from '../policy/policy.js';
 
@@ -97,7 +98,51 @@ export function assertRetryShape(locked: JsonObject, policy: Policy): void {
     );
 }
 
-/** Index Policy and Agent invocations by their stable logical paths. */
+/**
+ * Exact operation IDs are the only authority for uncertain independent calls.
+ * A resumed strategy can skip this branch, so reconcile before entering it.
+ */
+async function reconcileStrategyCall(
+  facts: FactStore,
+  receipt: JsonObject,
+): Promise<void> {
+  if (receipt.status !== 'unknown' && receipt.status !== 'running') return;
+  const id = string(receipt.callId);
+  const current = await optionalFact(facts, 'calls', id);
+  if (
+    current &&
+    current.callId === id &&
+    current.experimentId === receipt.experimentId &&
+    current.attemptId === receipt.attemptId &&
+    current.bindingId === receipt.bindingId &&
+    current.parentCallId === receipt.parentCallId &&
+    current.strategyCall === true &&
+    (current.status === 'succeeded' ||
+      current.status === 'failed' ||
+      current.status === 'cancelled')
+  )
+    return;
+  if (
+    receipt.contractId === agentContract.id &&
+    receipt.agentDeliveryKey === id
+  ) {
+    const journal = await optionalFact(facts, 'agent-delivery', id);
+    if (
+      journal &&
+      journal.experimentId === receipt.experimentId &&
+      journal.phase === 'sealed' &&
+      typeof journal.traceAttemptId === 'string' &&
+      journal.result !== undefined
+    )
+      return;
+  }
+  throw Object.assign(
+    new Error('Cannot resume a Strategy with an unconfirmed outcome for ' + id),
+    { status: 'unknown' },
+  );
+}
+
+/** Index replayable control operations and reconcile independent Strategy calls. */
 export async function readRetryCalls(
   facts: FactStore,
   id: string,
@@ -107,7 +152,12 @@ export async function readRetryCalls(
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
     const { path } = call;
-    if (call.experimentId !== id || typeof path !== 'string') continue;
+    if (call.experimentId !== id) continue;
+    if (call.strategyCall === true) {
+      if (!rootCallId) await reconcileStrategyCall(facts, call);
+      continue;
+    }
+    if (typeof path !== 'string') continue;
     if (
       rootCallId &&
       call.callId !== rootCallId &&

@@ -376,6 +376,8 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## Use RuntimeContext
 
+Each Strategy invocation has a fresh call ID, including parallel or nested calls with identical input. A Step path is a label and may repeat. When you retry a write to an external service, reconcile the original operation first. A missing acknowledgement alone cannot prove that a write failed. The Runtime checks unresolved managed operations before resuming, even if the new search will take a different branch.
+
 Runtime passes `context` to `create` and to each call to `execute`. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
 
 | Task                                 | Field or method                                          | Purpose                                                                                                                                  |

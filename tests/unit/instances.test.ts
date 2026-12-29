@@ -890,3 +890,72 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
   assert.equal(executions, 1);
   assert.equal((await facts.list('calls')).length, 1);
 });
+
+test('Strategy calls sample independently, including equal nested inputs, while initialization is stable', async (t) => {
+  let executions = 0;
+  const definition: OperationDefinition = {
+    id: 'instance.samples',
+    contract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute() {
+          return { sample: ++executions };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const { instances, registry, facts, context } = await fixture(t, definition);
+  const executor = createCallExecutor({
+    strategy: {
+      state: () => ({}),
+      sessionAttempt: () => 'try-3',
+      stepPath: () => ['search', 'sample'],
+    },
+    sessionId: () => 'session-1',
+    records: new ExperimentRecords('exp-instance', facts),
+    registry,
+    revisionRefs: {},
+    context,
+    binding: () => ({ plugin: definition.id, config: {} }),
+    operation: (name, binding) => instances.acquire(name, binding),
+    admit: (_ctx, publish) => publish(),
+    diagnose: () => {},
+    onFailure: () => {},
+  });
+  const root = context('_root', 'root');
+  const run = () => executor.invoke('worker', {}, root, 'steps/repeated');
+  const first = await run();
+  assert.notDeepEqual(await run(), first);
+  const nested = context('parent', 'parent-call');
+  const [a, b] = await Promise.all([
+    executor.invoke('worker', {}, nested),
+    executor.invoke('worker', {}, nested),
+  ]);
+  assert.notDeepEqual(a, b);
+  const samples = await facts.list('calls');
+  assert.equal(samples.length, 4);
+  for (const sample of samples) {
+    assert.equal(sample.sessionId, 'session-1');
+    assert.equal(sample.sessionAttemptId, 'try-3');
+    assert.deepEqual(sample.stepPath, ['search', 'sample']);
+  }
+  const init = () => executor.invoke('worker', {}, root, 'initialize');
+  assert.deepEqual(await init(), await init());
+  const retry = await readRetryCalls(facts, root.experimentId);
+  assert.deepEqual([...retry.keys()], ['initialize']);
+  const child = samples.find((item) => item.parentCallId === 'parent-call')!;
+  for (const status of ['running', 'unknown']) {
+    await facts.write('calls', String(child.callId), { ...child, status });
+    await assert.rejects(
+      readRetryCalls(facts, root.experimentId),
+      /unconfirmed outcome/,
+    );
+  }
+  await facts.write('calls', String(child.callId), child);
+  assert.deepEqual(
+    [...(await readRetryCalls(facts, root.experimentId)).keys()],
+    ['initialize'],
+  );
+});

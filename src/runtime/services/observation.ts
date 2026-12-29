@@ -1030,10 +1030,20 @@ export class ObservationQueries {
     };
     for (const header of rows.headers) {
       // Older journals only indexed identity and timing. Load those facts one at a time.
-      const row =
-        header.status !== undefined && header.coverage !== undefined
-          ? header
-          : await rows.load(header);
+      let row = header;
+      if (header.status === undefined || header.coverage === undefined) {
+        try {
+          row = await rows.load(header);
+        } catch (error) {
+          if (
+            !missing(error) &&
+            !(error instanceof Error && missing(error.cause))
+          )
+            throw error;
+          counts.unknown++;
+          continue;
+        }
+      }
       if (row.status === 'succeeded') {
         if (row.coverage === 'complete') counts.complete++;
         else counts.incomplete++;

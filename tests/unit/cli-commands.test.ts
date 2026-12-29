@@ -397,3 +397,34 @@ test('show --summary distinguishes a completed run from its failed measurements'
     unknown: 0,
   });
 });
+
+test('a missing legacy measurement leaves the rest of the summary readable', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const id = 'legacy-summary';
+  const store = manager.records(id);
+  await store.write('experiments', id, { id, status: 'succeeded' });
+  await store.write('measurements', 'good', {
+    status: 'failed',
+    coverage: 'none',
+  });
+  // Older publication headers contained no outcome fields.
+  await store.write('measurements', 'old', { ref: 'old', experimentId: id });
+  const path = join(
+    manager.directory,
+    'experiments',
+    id,
+    'measurements',
+    'old.json',
+  );
+  await rm(path);
+  const show = () => runCommand(['show', id, '--summary'], context);
+  const summary = JSON.parse((await show()).stdout ?? '');
+  assert.equal(summary.status, 'succeeded');
+  assert.partialDeepStrictEqual(summary.measurementCounts, {
+    total: 2,
+    failed: 1,
+    unknown: 1,
+  });
+  await writeFile(path, '{');
+  await assert.rejects(show(), SyntaxError);
+});

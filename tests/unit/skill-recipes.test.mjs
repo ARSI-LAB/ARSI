@@ -159,7 +159,7 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
   );
 });
 
-test('Policy cases exercise the selected objective, constraints and strict cutoff using scalar inputs', async (t) => {
+async function policyCaseFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'arsi-skill-cases-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await cp('skills/arsi/assets/minimal', root, { recursive: true });
@@ -171,15 +171,69 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
   t.after(() => runtime.dispose());
   const recipePath = join(root, 'recipe-ts.yaml');
   const file = join(root, 'policy-cases.yaml');
-  const signal = new AbortController().signal;
   const check = async () => {
     const recipe = await Recipe.load(recipePath, runtime.registry);
     try {
-      return await checkPolicyCases(recipe, file, signal);
+      return await checkPolicyCases(recipe, file, t.signal);
     } finally {
       await recipe.localRegistry?.dispose();
     }
   };
+  return { root, file, recipePath, check };
+}
+
+test('Policy cases verify delivered measurements even when expectations only name the winner', async (t) => {
+  const { root, file, recipePath, check } = await policyCaseFixture(t);
+  const recipe = await readYaml(recipePath);
+  const {
+    cases: [sample],
+  } = await readYaml(file);
+  sample.expect = { candidateRef: 'edited' };
+  sample.calls = sample.calls.filter((call) => call.binding === 'evaluator');
+  // Isolate delivery validation from the selector's own comparison checks.
+  recipe.bindings = { evaluator: recipe.bindings.evaluator };
+  recipe.policy.config = {};
+  await writeFile(
+    join(root, 'policy.ts'),
+    `
+    import { definePolicy } from 'arsi/policy';
+    export default definePolicy({
+      id: 'policy.delivery',
+      require: { evaluator: 'contract.agentbench' },
+      async run(ctx) {
+        const measure = (candidateRef: string) =>
+          ctx.invoke('evaluator', { candidateRef, taskIds: ['prompt-check'] });
+        const baseline = await measure(ctx.application.initialCandidate);
+        const winner = await measure('edited');
+        return { candidateRef: 'edited', measurementRef: winner.measurementRef,
+          baselineMeasurementRef: baseline.measurementRef };
+      },
+    });`,
+  );
+  const run = async () => {
+    await writeFile(file, JSON.stringify({ cases: [sample] }));
+    await writeFile(recipePath, JSON.stringify(recipe));
+    return check();
+  };
+  sample.calls[1].comparisonKey = 'other';
+  await assert.rejects(run(), (e) =>
+    /same nonempty comparisonKey/.test(e.cause?.message),
+  );
+  sample.calls[1].comparisonKey = sample.calls[0].comparisonKey;
+  recipe.delivery = {
+    candidateRef: '/candidateRef',
+    measurementRef: '/measurementRef',
+    baselineMeasurementRef: '/measurementRef',
+  };
+  await assert.rejects(run(), (e) =>
+    /initial candidate/.test(e.cause?.message),
+  );
+  recipe.delivery.baselineMeasurementRef = '/baselineMeasurementRef';
+  assert.equal((await run()).length, 1);
+});
+
+test('Policy cases exercise the selected objective, constraints and strict cutoff using scalar inputs', async (t) => {
+  const { root, file, recipePath, check } = await policyCaseFixture(t);
   assert.equal((await check()).length, 1);
   const {
     cases: [sample],

@@ -320,7 +320,12 @@ export async function diagnose(
       );
     if (
       (report.decision === 'retry' || report.decision === 'request-repair') &&
-      receipts?.some((r) => r.unavailable || r.release === null)
+      receipts?.some(
+        (r) =>
+          r.unavailable ||
+          (r.release !== undefined &&
+            (r.release === null || object(r.release).status !== 'succeeded')),
+      )
     )
       return {
         ...report,

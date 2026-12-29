@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { judge, protocol } from '../helpers/official-evaluation.js';
+import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
 import type { JsonObject } from '../../src/contracts/index.js';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -22,6 +24,27 @@ import {
   managerFixture,
   measurementFixture,
 } from '../helpers/manager-fixture.js';
+
+test('official evaluation rejects a baseline pointer before grading', async (t) => {
+  const calls: string[][] = [];
+  const f = await wikiFixture({
+    plugins: [judge(calls)],
+    patch: {
+      evaluationProtocol: protocol(),
+      delivery: {
+        candidateRef: '/candidateRef',
+        measurementRef: '/measurementRef',
+        baselineMeasurementRef: '/baselineMeasurementRef',
+      },
+    },
+  });
+  t.after(f.dispose);
+  await assert.rejects(
+    f.run(),
+    /delivery\.baselineMeasurementRef.*evaluationProtocol/,
+  );
+  assert.deepEqual(calls, []);
+});
 
 for (const mode of ['complete', 'wrong', 'absent'])
   test(

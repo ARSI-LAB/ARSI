@@ -21,22 +21,17 @@ import type { RecipeDeclaration } from '../../contracts/recipe.js';
 import { object, string } from '../../shared/json.js';
 import { pointerValue } from '../evolution/resources.js';
 
-async function verifiedMeasurement(
+async function publishedMeasurement(
   context: RuntimeContext,
   candidateRef: string,
   measurementRef: string,
-  label: string,
-): Promise<JsonObject> {
+): Promise<JsonObject | undefined> {
   try {
     const candidate = await context.readCandidate(candidateRef);
     const measurement = await context.readMeasurement(measurementRef);
     const call = await context.facts.read('calls', string(measurement.callId));
     if (
       candidate.ref === candidateRef &&
-      measurement.ref === measurementRef &&
-      measurement.candidateRef === candidateRef &&
-      measurement.status === 'succeeded' &&
-      measurement.coverage === 'complete' &&
       call.experimentId === context.experimentId &&
       call.status === 'succeeded' &&
       call.callId === measurement.callId
@@ -46,17 +41,43 @@ async function verifiedMeasurement(
     if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
       throw error;
   }
-  throw new Error(label);
+  return undefined;
 }
 
-export function deliveryReferences(
-  delivery: NonNullable<RecipeDeclaration['delivery']>,
-  output: JsonValue,
-): {
+const standardPair = {
+  candidateRef: '/candidateRef',
+  measurementRef: '/measurementRef',
+  baselineMeasurementRef: '/baselineMeasurementRef',
+};
+
+interface DeliveryReferences {
   candidateRef: string;
   measurementRef: string;
   baselineMeasurementRef?: string;
-} {
+}
+
+export function deliveryReferences(
+  delivery: RecipeDeclaration['delivery'],
+  output: JsonValue,
+  isTypescript: boolean,
+): DeliveryReferences | undefined {
+  // The two standard final pointers must not disable a top-level TS comparison.
+  // Custom pointers and explicitly required baselines keep their own meaning.
+  const paths = delivery ?? standardPair;
+  if (
+    isTypescript &&
+    paths.candidateRef === standardPair.candidateRef &&
+    paths.measurementRef === standardPair.measurementRef &&
+    !delivery?.baselineMeasurementRef &&
+    output &&
+    typeof output === 'object' &&
+    !Array.isArray(output) &&
+    Object.keys(standardPair).every(
+      (key) => typeof output[key] === 'string' && output[key],
+    )
+  )
+    delivery = standardPair;
+  if (!delivery) return;
   let label = 'final';
   try {
     const value = object(output);
@@ -76,11 +97,50 @@ export function deliveryReferences(
   }
 }
 
-const standardPair = {
-  candidateRef: '/candidateRef',
-  measurementRef: '/measurementRef',
-  baselineMeasurementRef: '/baselineMeasurementRef',
-};
+export function checkDeliveryMeasurements(
+  refs: DeliveryReferences,
+  winner: JsonObject | undefined,
+  baseline?: {
+    initialCandidateRef: string;
+    measurement: JsonObject | undefined;
+  },
+): void {
+  function matches(
+    measurement: JsonObject | undefined,
+    ref: string,
+    candidate: string,
+  ): measurement is JsonObject {
+    return (
+      measurement?.ref === ref &&
+      measurement.candidateRef === candidate &&
+      measurement.status === 'succeeded' &&
+      measurement.coverage === 'complete'
+    );
+  }
+  if (!matches(winner, refs.measurementRef, refs.candidateRef))
+    throw new Error(
+      'Required final measurement must be complete, successful and belong to the delivered candidate',
+    );
+  if (!refs.baselineMeasurementRef) return;
+  if (
+    !baseline ||
+    !matches(
+      baseline.measurement,
+      refs.baselineMeasurementRef,
+      baseline.initialCandidateRef,
+    )
+  )
+    throw new Error(
+      'Required baseline measurement must be complete, successful and belong to the initial candidate',
+    );
+  if (
+    !baseline.measurement.comparisonKey ||
+    baseline.measurement.comparisonKey !== winner.comparisonKey
+  )
+    throw new Error(
+      'Required baseline measurement must have the same nonempty comparisonKey as the final measurement',
+    );
+}
 
 export async function verifyFinalMeasurement(
   delivery: RecipeDeclaration['delivery'],
@@ -88,49 +148,24 @@ export async function verifyFinalMeasurement(
   context: RuntimeContext,
   isTypescript: boolean,
 ): Promise<void> {
-  // The two standard final pointers must not disable a top-level TS comparison.
-  // Custom pointers and explicitly required baselines keep their own meaning.
-  const paths = delivery ?? standardPair;
-  if (
-    isTypescript &&
-    paths.candidateRef === standardPair.candidateRef &&
-    paths.measurementRef === standardPair.measurementRef &&
-    !delivery?.baselineMeasurementRef &&
-    output &&
-    typeof output === 'object' &&
-    !Array.isArray(output) &&
-    Object.keys(standardPair).every(
-      (key) => typeof output[key] === 'string' && output[key],
-    )
-  )
-    delivery = standardPair;
-  if (!delivery) return;
-  const {
-    candidateRef,
-    measurementRef,
-    baselineMeasurementRef: baselineRef,
-  } = deliveryReferences(delivery, output);
-  const winner = await verifiedMeasurement(
+  const refs = deliveryReferences(delivery, output, isTypescript);
+  if (!refs) return;
+  const winner = await publishedMeasurement(
     context,
-    candidateRef,
-    measurementRef,
-    'Required final measurement must be complete, successful and belong to the delivered candidate',
+    refs.candidateRef,
+    refs.measurementRef,
   );
-  if (baselineRef === undefined) return;
-  const initial = string(
+  if (!refs.baselineMeasurementRef)
+    return checkDeliveryMeasurements(refs, winner);
+  const initialCandidateRef = string(
     (await context.applicationMetadata()).initialCandidateRef,
   );
-  const baseline = await verifiedMeasurement(
-    context,
-    initial,
-    baselineRef,
-    'Required baseline measurement must be complete, successful and belong to the initial candidate',
-  );
-  if (
-    !baseline.comparisonKey ||
-    baseline.comparisonKey !== winner.comparisonKey
-  )
-    throw new Error(
-      'Required baseline measurement must have the same nonempty comparisonKey as the final measurement',
-    );
+  checkDeliveryMeasurements(refs, winner, {
+    initialCandidateRef,
+    measurement: await publishedMeasurement(
+      context,
+      initialCandidateRef,
+      refs.baselineMeasurementRef,
+    ),
+  });
 }

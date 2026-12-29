@@ -25,7 +25,10 @@ import {
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { Recipe } from '../../runtime/loaders/recipe.js';
-import { deliveryReferences } from '../../runtime/manager/delivery.js';
+import {
+  checkDeliveryMeasurements,
+  deliveryReferences,
+} from '../../runtime/manager/delivery.js';
 import { FileArtifacts } from '../../runtime/storage/index.js';
 import { object, string, unknownKeys } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
@@ -116,6 +119,7 @@ async function checkCase(
       );
     return call;
   });
+  const initialCandidate = string(example.initialCandidate);
   const measurements = new Map<string, Measurement>();
   const context = new RuntimeContext().extend({
     signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
@@ -131,7 +135,7 @@ async function checkCase(
     checkpoints = 0;
   const result = object(
     await recipe.policy.execute({
-      application: { initialCandidate: string(example.initialCandidate) },
+      application: { initialCandidate },
       input: recipe.policyInput,
       config: recipe.policyConfig,
       policyExecution: recipe.policyExecution,
@@ -186,8 +190,18 @@ async function checkCase(
   // A correct fallback can still have skipped required evaluations.
   if (replies.some((call) => call.metrics !== undefined))
     throw new Error('Missing required measurement');
-  // Only check required output pointers here. The Manager verifies actual facts.
-  if (recipe.delivery) deliveryReferences(recipe.delivery, result);
+  const refs = deliveryReferences(recipe.delivery, result, true);
+  if (refs)
+    checkDeliveryMeasurements(
+      refs,
+      measurements.get(refs.measurementRef),
+      refs.baselineMeasurementRef
+        ? {
+            initialCandidateRef: initialCandidate,
+            measurement: measurements.get(refs.baselineMeasurementRef),
+          }
+        : undefined,
+    );
   for (const [field, value] of Object.entries(expect)) {
     if (!isDeepStrictEqual(result[field], value))
       throw new Error('Unexpected result field ' + field);

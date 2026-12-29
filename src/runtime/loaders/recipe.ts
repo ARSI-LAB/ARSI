@@ -347,6 +347,10 @@ export class Recipe {
         Object.assign(security, { [field]: data[field] });
     const protocol = security.evaluationProtocol;
     if (protocol) {
+      if (delivery && delivery.baselineMeasurementRef !== undefined)
+        throw new Error(
+          'delivery.baselineMeasurementRef is not supported with evaluationProtocol',
+        );
       const { evaluator } = protocol;
       const registered = registry.get(evaluator.plugin);
       validate(

@@ -22,14 +22,7 @@ import { object, string, freezeSnapshot } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
-import { configPathFields } from '../../shared/paths.js';
-import { evaluateTemplate } from '../policy/expression.js';
-import {
-  applyStrategyFields,
-  validateStrategyFields,
-  type ImportedBinding,
-} from './strategy.js';
-import { pointerParent, resolvePaths } from './config.js';
+import { resolvePaths } from './config.js';
 
 export interface BindingSource {
   /** Raw declaration data is validated before any internal merge. */
@@ -41,11 +34,8 @@ export interface ResolveBindingOptions {
   name: string;
   required: PluginContract;
   registry: Registry;
-  /** Validated application binding available to Policy default resource expressions. */
-  application?: BindingData;
   defaults?: BindingSource;
   override?: BindingSource;
-  strategy?: ImportedBinding;
 }
 
 const pointerPart = (part: string): string =>
@@ -62,38 +52,24 @@ export function mergeDeclarations(
 ): {
   value: JsonObject;
   directory(pointer: string): string;
-  expressions: ReadonlySet<string>;
 } {
   const origins = new Map<string, string>();
-  const expressions = new Set<string>();
   const recordOrigins = (
     value: JsonValue,
     pointer: string,
     directory: string | ((pointer: string) => string),
-    inherited = false,
   ): void => {
-    if (
-      inherited &&
-      typeof value === 'string' &&
-      value.trimStart().startsWith('${{')
-    )
-      expressions.add(pointer);
     origins.set(
       pointer,
       typeof directory === 'string' ? directory : directory(pointer),
     );
     if (Array.isArray(value))
       value.forEach((entry, index) =>
-        recordOrigins(entry, `${pointer}/${index}`, directory, inherited),
+        recordOrigins(entry, `${pointer}/${index}`, directory),
       );
     else if (isObject(value))
       for (const [key, entry] of Object.entries(value))
-        recordOrigins(
-          entry,
-          `${pointer}/${pointerPart(key)}`,
-          directory,
-          inherited,
-        );
+        recordOrigins(entry, `${pointer}/${pointerPart(key)}`, directory);
   };
   const merge = (
     base: JsonObject,
@@ -111,18 +87,16 @@ export function mergeDeclarations(
         for (const known of origins.keys())
           if (known === child || known.startsWith(`${child}/`)) {
             origins.delete(known);
-            expressions.delete(known);
           }
         recordOrigins(value, child, directory);
       }
     }
     return result;
   };
-  recordOrigins(defaults, '', defaultsDirectory, true);
+  recordOrigins(defaults, '', defaultsDirectory);
   const value = merge(defaults, override, '', overrideDirectory);
   return {
     value,
-    expressions,
     directory(pointer) {
       let current = pointer;
       while (!origins.has(current) && current.includes('/'))
@@ -163,16 +137,12 @@ export class Binding {
     registry: Registry,
     provided: JsonObject,
     recipeDirectory: string,
-    application?: BindingData,
-    strategy?: ImportedBinding,
   ): Binding {
     const defaults = object(policy.defaults.bindings ?? {});
     const binding = Binding.resolve({
       name,
       required: policy.requirements[name]!,
       registry,
-      application,
-      strategy,
       ...(Object.hasOwn(defaults, name) && {
         defaults: {
           declaration: defaults[name],
@@ -183,7 +153,6 @@ export class Binding {
         override: { declaration: provided[name], directory: recipeDirectory },
       }),
     });
-    if (strategy) validateStrategyFields(binding, strategy);
     if (Object.hasOwn(policy.bindingSchemas, name))
       validate(
         policy.bindingSchemas[name]!,
@@ -235,32 +204,11 @@ export class Binding {
       switched ? options.override!.directory : fallbackDirectory,
       options.override?.directory ?? fallbackDirectory,
     );
-    if (options.strategy) applyStrategyFields(merged.value, options.strategy);
-    if (options.application && merged.expressions.size) {
-      const environment = { application: { ...options.application } };
-      for (const { pointer, reference } of configPathFields(
-        definition.configSchema,
-        merged.value,
-        merged.expressions,
-      )) {
-        if (!merged.expressions.has(pointer)) continue;
-        const path = string(
-          evaluateTemplate(reference, environment),
-          `${label}.config${pointer}`,
-        );
-        const { parent, key } = pointerParent(merged.value, pointer);
-        if (Array.isArray(parent)) parent[Number(key)] = path;
-        else parent[key] = path;
-      }
-    }
     validate(definition.configSchema, merged.value, `${label}.config`);
     const config = resolvePaths(
       merged.value,
       definition.configSchema,
-      (pointer) =>
-        options.strategy && Object.hasOwn(options.strategy.resources, pointer)
-          ? options.override!.directory
-          : merged.directory(pointer),
+      merged.directory,
     );
     return new Binding(name, definition, config);
   }

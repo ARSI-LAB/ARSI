@@ -38,6 +38,12 @@ async function resources(from, to) {
   }
 }
 await resources(join(root, 'src'), join(root, 'dist/src'));
+// Strategy revisions require editable source as well as the compiled runtime.
+await cp(join(root, 'src/policies'), join(root, 'dist/src/policies'), {
+  recursive: true,
+  filter: (path) =>
+    !/(?:^|[/\\])(?:node_modules|dist|\.git|\.rsi|\.env(?:\..*)?)$/.test(path),
+});
 await cp(join(root, 'skills/arsi'), join(root, 'dist/skills/arsi'), {
   recursive: true,
 });

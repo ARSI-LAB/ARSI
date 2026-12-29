@@ -140,40 +140,33 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                                                                                      |
 | `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                                                                                          |
 | `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.harness`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。                                                                    |
-| `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 用 `id` 选择已注册的 Policy，或用 `file` 指定相对于 Recipe 的 YAML 或 TS 文件。按需填写 `config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
-| `policyExecution` | TS 必填 | 允许可信的 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 在 Runtime 进程中执行。 | 仅对可信源码和在线修订设置 `{ trust: cooperative }`。 |
-| `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
-| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。未配置 `evaluationProtocol` 时可加 `baselineMeasurementRef`，要求初始候选的测量完整、成功，且两次测量的 `comparisonKey` 相同、非空。使用标准指针或省略 `delivery` 时，若 TypeScript Policy 返回的三个顶层引用均非空，也会自动校验基线。 |
+| `policy` | 是 | 选择策略并提供参数。 | 用已注册的 `id` 或相对于 Recipe 的目录 `path`。按需指定 `config` 和 `input`。 |
+| `policyExecution` | 本地目录或启用 Reflection 时必填 | 授权在 Runtime 进程中加载并运行 [TS Policy](writing-policies_zh.md)。 | 仅对可信的整个 Strategy 和未来修订填写 `{ trust: strategy }`。 |
+| `permissions` | 否 | 限制受管依赖安装。 | `dependencies` 默认为 `locked`，可显式允许 `registry` 或 `unrestricted`。 |
+| `bindings` | 否 | 调整业务插件。 | 用绑定名选择已有操作。每项可指定 `plugin` 和 `config`。 |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。可加 `baselineMeasurementRef`，要求初始候选的测量完整、成功，且两次测量的 `comparisonKey` 相同、非空。使用标准指针或省略 `delivery` 时，若 TypeScript Policy 返回的三个顶层引用均非空，也会自动校验基线。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
 | `memory` | 否 | 控制 Session 记录、查询和 Dreaming。 | 省略时沿用 Policy 设置。用 `false` 关闭，`true` 开启，或用 `{ configFile: ./memory.yaml }` 整体替换设置。见 [Memory](memory_zh.md)。 |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
-| `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
-| `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
-| `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
-| `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
+| `reflection` | 否 | 允许 [Reflection](reflection_zh.md) 改进 Strategy。 | 默认为关闭。填写 `true` 或 `{ configFile: ./reflection.yaml }`，同时显式授权执行。 |
+| `evaluationProtocol` | 否 | 配置独立验收。 | 指定评估器、数据划分、评分、覆盖、验收和反馈。 |
 
-仅在信任代码可与 Runtime 共享进程时启用[动态插件](writing-plugins_zh.md#runtime-进程内的动态插件)。下例没有为新增插件授予服务权限。`workerTimeoutSeconds` 限制异步等待时间，无法中断阻塞循环。要求 `separateProcess` 或更强隔离的 Recipe 会在启动前被拒绝。旧检查点需要保留原执行后端。
+下面的 Recipe 片段选择一个本地目录。先检查整个目录及其依赖。授权涵盖模块顶层代码、检查、测试、运行和迁移。启用 Reflection 时也涵盖生成的修订。旧版的 `reflection: true` 本身不足以授权。
 
 ```yaml
-pluginRuntime:
-  execution:
-    trust: cooperative
-    minimumIsolation: []
-  maxAddedBindings: 1
-  workerTimeoutSeconds: 30
+policy:
+  path: ./search
+  include: [../shared-search]
+  exclude: [scratch]
+policyExecution: { trust: strategy }
+permissions: { dependencies: locked }
 ```
 
-- Recipe 中的 `config` 用来配置所选的 Application、Policy 或插件，具体字段和填写要求由各自的配置 Schema 定义。
-  - 填写时可以沿用 Schema 默认值，插件绑定还可继承 Policy 的默认配置；
-  - 在此基础上补齐仍缺少的必填参数，并按需调整其他设置。
+目录只需提供 `policy.ts`。可用 `bindings.ts` 声明业务插件，`definition.yaml` 仅存放静态元数据。`include` 加入共享文件或目录，`exclude` 支持路径模式。Runtime 不读取 `.gitignore` 来选择文件，自动跳过版本控制、安装目录、构建产物和常见凭据文件。不要放入实验数据或密钥，使用环境变量引用。禁止符号链接。
 
-- `application.plugin`、`policy.id` 和 `bindings.<name>.plugin` 均填写已注册的 ID。
-  - 例如，Policy 的评测步骤使用 `use: evaluator`，Recipe 就通过 `bindings.evaluator` 指定该步骤使用的 Evaluator 插件与配置。
-  - 加载插件包时，将 `bindings.<name>.package` 设为相对于 Recipe 的插件目录，省略 `plugin`，在 `pluginRuntime.bindings.<name>` 中授权。
-- Recipe 绑定覆盖 Policy 的 `defaults.bindings`：
-  - Policy 已提供默认输入时，可省略对应字段。省略 `plugin` 时继承默认实现。
-  - Recipe 和 Policy沿用同一实现时，普通对象递归合并；数组、标量和 null 替换原值。
-  - Policy 未提供默认绑定的动作，Recipe 需要在 `bindings` 中补齐。
+Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。导出目录内的 `strategy.bindings.json` 保存可修改的覆盖项。共享目录存在时，`strategy.layout.json` 指向入口。
+
+默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
 
 ## Agent 与环境变量
 

@@ -1,0 +1,300 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { readFile, writeFile, rename, rm } from 'node:fs/promises';
+import { isBuiltin } from 'node:module';
+import { dirname, join, relative, isAbsolute, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { promisify } from 'node:util';
+import { build } from 'esbuild';
+import type { StrategyDependencyPermission } from '../../contracts/recipe.js';
+import type { FileTreeArtifact } from '../../contracts/models/file-tree.js';
+import { object, string, digest } from '../../shared/json.js';
+import { exists, strategyFile } from './strategy-files.js';
+
+const execute = promisify(execFile);
+const sdk = fileURLToPath(new URL('../../', import.meta.url));
+const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+const sdkModules = new Map([
+  ['arsi/policy', join(sdk, 'contracts/typescript-policy' + extension)],
+  ['arsi/contracts', join(sdk, 'contracts/index' + extension)],
+  ['arsi', join(sdk, 'index' + extension)],
+]);
+
+const dependencyFields = [
+  'dependencies',
+  'devDependencies',
+  'optionalDependencies',
+  'peerDependencies',
+];
+function packages(text: string): Map<string, string> {
+  const manifest = object(JSON.parse(text), 'Strategy package.json');
+  const packages = new Map<string, string>();
+  for (const group of dependencyFields)
+    for (const [name, spec] of Object.entries(object(manifest[group] ?? {}))) {
+      packages.set(name, string(spec, 'dependency ' + name));
+    }
+  return packages;
+}
+
+function packageFile(tree: FileTreeArtifact, entry: string, name: string) {
+  return tree.files.find(
+    (f) => f.path === join(dirname(entry), name).split(sep).join('/'),
+  );
+}
+
+/** Validate the authorization before invoking the installer, including lock-only edits. */
+export function checkDependencyEdit(
+  tree: FileTreeArtifact,
+  entry: string,
+  permission: StrategyDependencyPermission,
+  prior?: FileTreeArtifact,
+): void {
+  const manifest = packageFile(tree, entry, 'package.json');
+  const lock = packageFile(tree, entry, 'pnpm-lock.yaml');
+  if (permission === 'locked' && prior) {
+    for (const name of ['package.json', 'pnpm-lock.yaml']) {
+      if (
+        packageFile(tree, entry, name)?.base64 !==
+        packageFile(prior, entry, name)?.base64
+      )
+        throw new Error(
+          'permissions.dependencies: locked cannot change ' + name,
+        );
+    }
+  }
+  if (!manifest) return;
+  const deps = packages(
+    Buffer.from(manifest.base64, 'base64').toString('utf8'),
+  );
+  if (deps.size && permission === 'locked' && !lock)
+    throw new Error('permissions.dependencies: locked requires pnpm-lock.yaml');
+  if (permission === 'registry') {
+    const declared = object(
+      JSON.parse(Buffer.from(manifest.base64, 'base64').toString('utf8')),
+    );
+    if (declared.pnpm || declared.resolutions)
+      throw new Error(
+        'permissions.dependencies: registry cannot override package resolution',
+      );
+
+    for (const [name, spec] of deps) {
+      if (!/^[\w.+*~^<>=| -]+$/.test(spec))
+        throw new Error(
+          'permissions.dependencies: registry cannot install ' +
+            name +
+            ' from ' +
+            spec,
+        );
+    }
+    if (
+      lock &&
+      /(?:tarball|directory|repo):\s*\S|(?:file|link|git\+https):/m.test(
+        Buffer.from(lock.base64, 'base64').toString('utf8'),
+      )
+    )
+      throw new Error(
+        'permissions.dependencies: registry cannot use an external package source',
+      );
+  }
+}
+
+export async function installStrategyPackages(
+  tree: FileTreeArtifact,
+  entry: string,
+  directory: string,
+  permission: StrategyDependencyPermission,
+  frozen: boolean,
+  signal?: AbortSignal,
+): Promise<void> {
+  const manifest = packageFile(tree, entry, 'package.json');
+  if (!manifest) return;
+  if (
+    !packages(Buffer.from(manifest.base64, 'base64').toString('utf8')).size &&
+    !packageFile(tree, entry, 'pnpm-lock.yaml')
+  )
+    return;
+  const args = [
+    'install',
+    '--ignore-workspace',
+    '--ignore-pnpmfile',
+    frozen ? '--frozen-lockfile' : '--no-frozen-lockfile',
+  ];
+  if (permission !== 'unrestricted') args.push('--ignore-scripts');
+  if (permission === 'registry' && !frozen) {
+    // Regenerate from the manifest so a crafted lock cannot substitute tarballs.
+    await rm(join(directory, 'pnpm-lock.yaml'), { force: true });
+  }
+  const pnpm = process.env.npm_execpath;
+  const native = pnpm && /(?:^|[/\\])pnpm\.(?:mjs|cjs|js)$/.test(pnpm);
+  try {
+    await execute(
+      native ? process.execPath : 'pnpm',
+      native ? [pnpm, ...args] : args,
+      {
+        cwd: directory,
+        timeout: 120000,
+        signal,
+        env: {
+          ...process.env,
+          pnpm_config_manage_package_manager_versions: 'false',
+        },
+      },
+    );
+  } catch (error) {
+    signal?.throwIfAborted();
+    const code =
+      error instanceof Error && 'code' in error
+        ? String(error.code)
+        : 'unknown';
+    throw new Error('Strategy dependency installation failed (' + code + ')');
+  }
+  if (!frozen) {
+    const prior = packageFile(tree, entry, 'pnpm-lock.yaml');
+    if (prior) tree.files.splice(tree.files.indexOf(prior), 1);
+    if (await exists(join(directory, 'pnpm-lock.yaml'))) {
+      tree.files.push(
+        strategyFile(
+          join(dirname(entry), 'pnpm-lock.yaml').split(sep).join('/'),
+          await readFile(join(directory, 'pnpm-lock.yaml')),
+        ),
+      );
+      tree.files.sort((a, b) =>
+        a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+      );
+    }
+  }
+}
+
+export async function checkStrategyTypes(
+  directory: string,
+  tree: FileTreeArtifact,
+): Promise<void> {
+  const { default: ts } = await import('typescript');
+  const roots = tree.files
+    .filter((f) => /\.[cm]?tsx?$/.test(f.path))
+    .map((f) => join(directory, f.path));
+  const program = ts.createProgram(roots, {
+    noEmit: true,
+    strict: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    allowImportingTsExtensions: true,
+    resolveJsonModule: true,
+    types: ['node'],
+    typeRoots: [
+      dirname(
+        dirname(fileURLToPath(import.meta.resolve('@types/node/package.json'))),
+      ),
+    ],
+    paths: Object.fromEntries(
+      [...sdkModules].map(([id, file]) => [
+        id,
+        [file.replace(/\.js$/, '.d.ts')],
+      ]),
+    ),
+  });
+  const diagnostics = roots.flatMap((path) => {
+    const file = program.getSourceFile(path);
+    if (!file)
+      throw new Error('Missing Strategy module: ' + relative(directory, path));
+    return [
+      ...program.getSyntacticDiagnostics(file),
+      ...program.getSemanticDiagnostics(file),
+    ];
+  });
+  if (diagnostics.length)
+    throw new Error(
+      ts.formatDiagnostics(diagnostics.slice(0, 20), {
+        getCanonicalFileName: (f) => f,
+        getCurrentDirectory: () => directory,
+        getNewLine: () => '\n',
+      }),
+    );
+}
+
+export interface StrategyModule {
+  policy: unknown;
+  bindings?: unknown;
+}
+
+/** Bundle one module graph per load, retaining native Node APIs and package imports. */
+export async function importStrategy(
+  root: string,
+  entry: string,
+): Promise<StrategyModule> {
+  const directory = dirname(join(root, entry));
+  const hasBindings = await exists(join(directory, 'bindings.ts'));
+  const result = await build({
+    absWorkingDir: directory,
+    stdin: {
+      contents:
+        "export {default as policy} from './policy.ts';" +
+        (hasBindings
+          ? "export {default as bindings} from './bindings.ts';"
+          : ''),
+      resolveDir: directory,
+      sourcefile: 'strategy.ts',
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    target: 'node24',
+    packages: 'external',
+    logLevel: 'silent',
+    sourcemap: 'inline',
+    plugins: [
+      {
+        name: 'strategy-imports',
+        setup(builder) {
+          builder.onResolve({ filter: /.*/ }, (args) => {
+            if (isBuiltin(args.path)) return;
+            const builtin = sdkModules.get(args.path);
+            if (builtin)
+              return { path: pathToFileURL(builtin).href, external: true };
+            if (!args.path.startsWith('.') && !isAbsolute(args.path)) return;
+            const resolved = relative(root, join(args.resolveDir, args.path));
+            if (
+              isAbsolute(args.path) ||
+              resolved === '..' ||
+              resolved.startsWith('..' + sep)
+            )
+              throw new Error(
+                'Strategy import outside selected sources: ' + args.path,
+              );
+          });
+        },
+      },
+    ],
+  });
+  const bytes = result.outputFiles[0].contents;
+  const moduleFile = join(
+    directory,
+    '.strategy-' + digest(Buffer.from(bytes).toString('base64')) + '.mjs',
+  );
+  const temporary = moduleFile + '.' + randomUUID();
+  try {
+    await writeFile(temporary, bytes, { flag: 'wx' });
+    await rename(temporary, moduleFile);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return import(pathToFileURL(moduleFile).href + '?instance=' + randomUUID());
+}

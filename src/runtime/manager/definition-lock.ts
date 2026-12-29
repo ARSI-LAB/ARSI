@@ -33,13 +33,27 @@ import { object, string, digest } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
 import type { Recipe } from '../loaders/recipe.js';
+import type { StrategySource } from '../loaders/strategy.js';
 import type { Registry } from '../registry/index.js';
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
 import { evolutionResourceSchemas } from '../evolution/schema.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
 
-export const definitionLockVersion = 'rsi.definition-lock/v3';
+export const definitionLockVersion = 'rsi.definition-lock/v4';
+
+/** Resolve source content by its immutable experiment artifact, without evaluating it. */
+export async function readLockedStrategy(
+  locked: JsonObject,
+  artifacts: ArtifactStore,
+): Promise<StrategySource | undefined> {
+  if (!locked.strategyOrigin) return;
+  const origin = object(locked.strategyOrigin);
+  const manifest = object(await artifacts.readJson(string(origin.manifestRef)));
+  if (origin.revision !== manifest.revision)
+    throw new Error('Locked Strategy revision mismatch');
+  return { request: string(origin.request), manifest };
+}
 
 export function definitionArchiveId(id: string, locked: JsonObject): string {
   return digest({ id, definition: locked.digest });
@@ -271,15 +285,6 @@ export async function lockDefinition(
       fields,
     });
     evolution[kind] = data;
-  }
-  if (previous && recipe.trust) {
-    for (const name of recipe.trust.grants.immutable) {
-      if (
-        previous.bindingVersions &&
-        object(previous.bindingVersions)[name] !== bindingVersions[name]
-      )
-        throw new Error('Retry cannot change immutable binding ' + name);
-    }
   }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,

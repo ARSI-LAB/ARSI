@@ -1,0 +1,310 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import assert from 'node:assert/strict';
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { applicationContract } from '../../src/contracts/index.js';
+import { Recipe } from '../../src/runtime/loaders/recipe.js';
+import { Registry } from '../../src/runtime/registry/index.js';
+
+async function setup(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'strategy-'));
+  const sourcePath = join(root, 'recipe.yaml');
+  const directory = join(root, 'search');
+  const runtimeDirectory = join(root, '.rsi');
+  const registry = new Registry();
+  t.after(async () => {
+    await registry.dispose();
+    await rm(root, { recursive: true, force: true });
+  });
+  await mkdir(directory);
+  registry.registerOperation({
+    id: 'application.fixture',
+    contract: applicationContract,
+    configSchema: { type: 'object' },
+    async create() {
+      throw new Error('Unexpected execution');
+    },
+  });
+  const data = {
+    schemaVersion: 'rsi.recipe/v1',
+    id: 'trusted',
+    application: { plugin: 'application.fixture' },
+    policy: { path: './search' },
+    memory: false,
+    reflection: false,
+    watchdog: false,
+  };
+  const load = async (changes: Record<string, unknown> = {}) => {
+    const result = await Recipe.fromJSON(
+      { ...data, policyExecution: { trust: 'strategy' }, ...changes },
+      registry,
+      { sourcePath, runtimeDirectory },
+    );
+    if (result.localRegistry) t.after(() => result.localRegistry?.dispose());
+    return result;
+  };
+  return {
+    root,
+    sourcePath,
+    directory,
+    runtimeDirectory,
+    registry,
+    data,
+    load,
+  };
+}
+
+test('Strategy loading authorizes execution before running policy or bindings modules', async (t) => {
+  const { directory, root, load, registry, sourcePath, data } = await setup(t);
+  const probe = join(root, 'executed');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+    import { writeFileSync } from 'node:fs';
+    writeFileSync(${JSON.stringify(probe)}, 'ran');
+    export default {id:'policy.test', async run() { return {} } };
+  `,
+  );
+  await assert.rejects(
+    Recipe.fromJSON(data, registry, { sourcePath }),
+    /policyExecution/,
+  );
+  await assert.rejects(
+    load({ policyExecution: { trust: 'cooperative' }, reflection: true }),
+    /policyExecution/,
+  );
+  await assert.rejects(access(probe), { code: 'ENOENT' });
+  const recipe = await load();
+  assert.equal(recipe.policy.id, 'policy.test');
+  assert.equal(await readFile(probe, 'utf8'), 'ran');
+});
+
+test('Strategy snapshots preserve included modules, fail closed on links and restore without the original directory', async (t) => {
+  const { root, directory, load, runtimeDirectory, registry } = await setup(t);
+  await mkdir(join(root, 'shared'));
+  await writeFile(
+    join(root, 'shared/data.ts'),
+    "export const id = 'policy.test'",
+  );
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+    import { definePolicy } from 'arsi/policy';
+    import { id } from '../shared/data.js';
+    export default definePolicy({ id, async run() { return {} } });
+  `,
+  );
+  await writeFile(join(directory, '.env'), 'PRIVATE=SECRET');
+  await writeFile(join(directory, 'ignored.txt'), 'private');
+  await writeFile(join(directory, '.gitignore'), 'policy.ts');
+  const settings = {
+    policy: {
+      path: './search',
+      include: ['../shared'],
+      exclude: ['ignored.txt'],
+    },
+  };
+  await symlink(join(root, 'shared'), join(directory, 'escape'));
+  await assert.rejects(load(settings), /symlink|symbolic link/i);
+  await rm(join(directory, 'escape'));
+  const result = await load(settings);
+  assert.equal(result.policy.id, 'policy.test');
+  assert.ok(result.strategySource);
+  assert.doesNotMatch(
+    JSON.stringify(result.strategySource),
+    /ignored\.txt|\.env/,
+  );
+  await rm(directory, { recursive: true });
+  await rm(join(root, 'shared'), { recursive: true });
+  const { restoreStrategyDirectory, exportStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const restored = await restoreStrategyDirectory(
+    result.strategySource,
+    registry,
+    runtimeDirectory,
+  );
+  assert.equal(restored.policy.id, 'policy.test');
+  await restored.registry.dispose();
+  const exported = await exportStrategyDirectory(
+    result.strategySource,
+    join(root, 'copy'),
+  );
+  const reloaded = await load({ policy: { path: exported.directory } });
+  assert.equal(reloaded.policy.id, 'policy.test');
+});
+
+test('Recipe overrides, resources and shared plugin identity survive export without the original Recipe', async (t) => {
+  const { directory, root, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+    import {definePolicy} from 'arsi/policy';
+    export default definePolicy({id:'policy.test',config:{limit:2},async run(){return {}}});
+  `,
+  );
+  await writeFile(
+    join(directory, 'bindings.ts'),
+    `
+    import {defineBindings,definePlugin} from 'arsi/policy';
+    const plugin=definePlugin({
+      id:'test.worker',
+      configSchema:{type:'object',properties:{prompt:{type:'string','x-rsi-path':'file'}}},
+      async execute(input){return input}
+    });
+    export default defineBindings({
+      first:{plugin,config:{prompt:'./base.md',options:{a:1,b:2}}},
+      second:{plugin,config:{prompt:'./base.md'}}
+    });
+  `,
+  );
+  await writeFile(join(directory, 'base.md'), 'base');
+  await writeFile(join(root, 'local.md'), 'local');
+  const original = await load({
+    policy: { path: './search', config: { limit: 5 } },
+    bindings: {
+      first: { config: { prompt: './local.md', options: { b: 4 } } },
+    },
+  });
+  assert.ok(original.strategySource);
+  assert.equal(
+    original.bindings.first.pluginId,
+    original.bindings.second.pluginId,
+  );
+  const { exportStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const saved = await exportStrategyDirectory(
+    original.strategySource,
+    join(root, 'exported'),
+  );
+  await rm(join(root, 'local.md'));
+  await rm(directory, { recursive: true });
+  const reloaded = await load({ policy: { path: saved.directory } });
+  assert.equal(reloaded.policyConfig.limit, 5);
+  assert.equal(
+    reloaded.bindings.first.pluginId,
+    original.bindings.first.pluginId,
+  );
+  assert.deepEqual(reloaded.bindings.first.config.options, { a: 1, b: 4 });
+  assert.equal(
+    await readFile(String(reloaded.bindings.first.config.prompt), 'utf8'),
+    'local',
+  );
+  assert.equal(
+    await readFile(String(reloaded.bindings.second.config.prompt), 'utf8'),
+    'base',
+  );
+  await assert.rejects(
+    exportStrategyDirectory(original.strategySource, saved.directory),
+    { code: 'EEXIST' },
+  );
+});
+
+test('invalid types are reported before top-level code executes', async (t) => {
+  const { directory, root, registry, runtimeDirectory } = await setup(t);
+  const marker = join(root, 'executed');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+   import {writeFileSync} from 'node:fs';
+   writeFileSync(${JSON.stringify(marker)},'ran');
+   const invalid: number = 'oops';
+   export default {async run(){return {}}};
+ `,
+  );
+  const { loadStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  await assert.rejects(
+    loadStrategyDirectory(directory, registry, {
+      trust: 'strategy',
+      runtimeDirectory,
+      check: true,
+    }),
+    /TS2322/,
+  );
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+});
+
+test('dependency changes require permissions and a local package installs only in the isolated Strategy', async (t) => {
+  const { directory, registry, runtimeDirectory, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'policy.test',async run(){return {}}}",
+  );
+  const initial = await load();
+  const { loadStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  await mkdir(join(directory, 'local'));
+  await writeFile(
+    join(directory, 'local/package.json'),
+    JSON.stringify({
+      name: 'fixture-package',
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+    }),
+  );
+  await writeFile(
+    join(directory, 'local/index.js'),
+    "export default 'policy.test'",
+  );
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({
+      name: 'example',
+      dependencies: { 'fixture-package': 'file:./local' },
+    }),
+  );
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "import id from 'fixture-package';export default {id,async run(){return {}}}",
+  );
+  await assert.rejects(
+    loadStrategyDirectory(directory, registry, {
+      trust: 'strategy',
+      runtimeDirectory,
+      parent: initial.strategySource,
+    }),
+    /locked cannot change/,
+  );
+  await assert.rejects(load(), /locked requires/);
+  await assert.rejects(
+    load({ permissions: { dependencies: 'registry' } }),
+    /registry cannot install/,
+  );
+  const revised = await load({ permissions: { dependencies: 'unrestricted' } });
+  assert.equal(revised.policy.id, 'policy.test');
+  assert.match(JSON.stringify(revised.strategySource), /pnpm-lock.yaml/);
+  await assert.rejects(access(join(directory, 'node_modules')), {
+    code: 'ENOENT',
+  });
+  await assert.rejects(access(join(directory, 'pnpm-lock.yaml')), {
+    code: 'ENOENT',
+  });
+});

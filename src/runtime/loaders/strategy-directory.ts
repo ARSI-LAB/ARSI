@@ -53,6 +53,7 @@ export interface StrategyDirectoryOptions {
   include?: readonly string[];
   exclude?: readonly string[];
   systemPaths?: readonly string[];
+  diagnoseResources?: ReadonlySet<string>;
   permissions?: StrategyPermissionsDeclaration;
   locked?: StrategySource;
   /** Retry with a caller-supplied directory must identify the original selection. */
@@ -308,6 +309,7 @@ export async function loadStrategyDirectory(
         options.include,
         options.exclude,
         options.systemPaths,
+        options.diagnoseResources,
       );
   const { entry, tree } = layout;
   const permission = options.permissions?.dependencies ?? 'locked';

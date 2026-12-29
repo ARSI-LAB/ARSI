@@ -184,6 +184,7 @@ export async function doctorRecipe(
     experimentId ? sourceRuntime.manager.artifactsFor(experimentId) : undefined,
   );
   const staging = await mkdtemp(resolve(tmpdir(), 'arsi-doctor-'));
+  const overlappingResources = new Set<string>();
   let ownedRegistry: Registry | undefined;
   try {
     let recipe: Recipe;
@@ -191,7 +192,7 @@ export async function doctorRecipe(
       recipe = await Recipe.load(resolve(recipePath), sourceRuntime.registry, {
         rootDirectory: sourceRuntime.context.rootDirectory,
         runtimeDirectory: staging,
-        diagnoseResources: true,
+        diagnoseResources: overlappingResources,
         nativeInputs,
         signal,
       });
@@ -281,6 +282,7 @@ export async function doctorRecipe(
       report,
       signal,
       cleanupFailures,
+      overlappingResources,
       experimentId,
     );
     signal.throwIfAborted();
@@ -303,6 +305,7 @@ async function checkBindings(
   report: DoctorReport,
   signal: AbortSignal,
   cleanupFailures: Error[],
+  overlappingResources: ReadonlySet<string>,
   experimentId?: string,
 ): Promise<void> {
   const registry = recipe.localRegistry ?? sourceRuntime.registry;
@@ -330,6 +333,7 @@ async function checkBindings(
         },
         report,
         cleanupFailures,
+        overlappingResources,
       );
     }
   } finally {
@@ -379,10 +383,11 @@ async function checkBinding(
   context: DoctorContext & { registry: Registry; recipe: Recipe },
   report: DoctorReport,
   cleanupFailures: Error[],
+  overlappingResources: ReadonlySet<string>,
 ): Promise<void> {
   const { binding, signal } = context;
   const rules = [
-    ...declaredPathRules(binding),
+    ...declaredPathRules(binding, overlappingResources),
     ...bindingReferenceRules(context),
   ];
   const prerequisites = await runDoctorRules(rules, signal);

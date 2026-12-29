@@ -85,7 +85,7 @@ export function privateFile(name: string): boolean {
   );
 }
 
-function child(base: string, file: string): boolean {
+export function containsPath(base: string, file: string): boolean {
   const path = relative(base, file);
   return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
 }
@@ -169,6 +169,7 @@ export async function readStrategyFiles(
   include: readonly string[] = [],
   exclude: readonly string[] = [],
   systemPaths: readonly string[] = [],
+  diagnoseResources?: ReadonlySet<string>,
 ): Promise<SourceLayout> {
   const directory = resolve(path);
   if (
@@ -179,7 +180,7 @@ export async function readStrategyFiles(
   const layout = join(directory, layoutFile);
   const entry = await strategyEntry(directory);
   const roots = [directory, ...include.map((name) => resolve(directory, name))];
-  const builtin = child(builtins, directory);
+  const builtin = containsPath(builtins, directory);
   if (builtin) {
     for (const item of [
       'shared.ts',
@@ -197,7 +198,7 @@ export async function readStrategyFiles(
   for (const root of roots) {
     if ((await realpath(root)) !== root)
       throw new Error('Strategy source cannot be a symbolic link');
-    while (!child(base, root)) {
+    while (!containsPath(base, root)) {
       const parent = dirname(base);
       if (parent === base)
         throw new Error('Strategy sources must share a filesystem root');
@@ -208,7 +209,13 @@ export async function readStrategyFiles(
   const files: FileTreeFile[] = [];
   const secrets = secretValues();
   const visit = async (file: string): Promise<void> => {
-    if (seen.has(file) || systemPaths.some((base) => child(base, file))) return;
+    if (seen.has(file) || systemPaths.some((base) => containsPath(base, file)))
+      return;
+    // Doctor may inspect the selected Strategy within a misplaced baseline.
+    // Explicit includes must not pull in the rest of that baseline.
+    if (diagnoseResources && !containsPath(directory, file))
+      for (const root of diagnoseResources)
+        if (containsPath(root, file)) return;
     seen.add(file);
     const path = local(base, file);
     const rel = local(directory, file);

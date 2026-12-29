@@ -63,6 +63,7 @@ import {
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
 import { loadStrategyDirectory } from './strategy-directory.js';
+import { containsPath } from './strategy-files.js';
 
 import { resolveStrategyConfig, sealStrategy } from './strategy-config.js';
 
@@ -83,8 +84,8 @@ export interface RecipeLoadOptions {
   parentStrategy?: StrategySource;
   checkStrategy?: boolean;
   expectedStrategyDirectory?: string;
-  /** Doctor checks each resource separately and reports every failing binding. */
-  diagnoseResources?: boolean;
+  /** Doctor reports Application directories containing the Strategy as path errors. */
+  diagnoseResources?: Set<string>;
   signal?: AbortSignal;
   /** Supplied by Runtime when loading immutable experiment definitions. */
   memory?: MemoryConfig;
@@ -336,8 +337,19 @@ export class Recipe {
       const definition = trustedRegistry.get(string(plugin));
       const params = object(config ?? {});
       for (const field of graderPaths(definition, params)) {
-        if (!isResourceUrl(field.reference))
-          systemPaths.push(resolve(directory, field.reference));
+        if (isResourceUrl(field.reference)) continue;
+        const path = resolve(directory, field.reference);
+        if (
+          declaration === data.application &&
+          field.kind === 'directory' &&
+          containsPath(path, location)
+        ) {
+          if (!options.diagnoseResources || resolve(location) === path)
+            throw new Error(
+              'Application resources cannot contain the Strategy directory',
+            );
+          options.diagnoseResources.add(path);
+        } else systemPaths.push(path);
       }
     }
     const loaded = options.policy
@@ -348,6 +360,7 @@ export class Recipe {
           application: object(data.application),
           provided,
           systemPaths,
+          diagnoseResources: options.diagnoseResources,
           permissions,
           locked: options.lockedStrategy,
           verifySelection: selectedPolicy.path !== undefined,

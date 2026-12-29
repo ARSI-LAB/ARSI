@@ -278,7 +278,7 @@ test('an initialization failure belongs to its binding and doctor disposes live 
 test('a rejected Target path skips the Application factory and still probes other bindings', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
-  const target = join(f.root, 'invalid-target');
+  const target = join(f.root, 'strategy', 'invalid-target');
   if (process.platform === 'win32') await mkdir(target);
   else await promisify(execFile)('mkfifo', [target]);
 
@@ -317,6 +317,37 @@ test('a rejected Target path skips the Application factory and still probes othe
   assert.equal(byId.get('left.configuration')?.status, 'passed');
   assert.equal(byId.get('right.configuration')?.status, 'passed');
   verifyReport(report);
+});
+
+test('Doctor isolates an overlapping baseline from Strategy includes and normal execution rejects it', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  object(recipe.application).config = { baseline: f.root };
+  recipe.policyExecution = { trust: 'strategy' };
+  recipe.policy = { path: './strategy', include: ['../config.json'] };
+  // This baseline file would fail parsing if it entered the temporary Strategy.
+  await writeFile(join(f.root, 'config.json'), '{');
+  await writeFile(f.path, JSON.stringify(recipe));
+  const { checks } = await doctorRecipe(f.runtime, f.path);
+  const failed = checks.filter(({ status }) => status === 'failed');
+  assert.deepEqual(
+    failed.map(({ id }) => id),
+    ['application.resource.baseline'],
+  );
+  assert.match(failed[0]?.reason ?? '', /Strategy directory/);
+  assert.equal(
+    checks.find(({ id }) => id === 'application.plugin')?.status,
+    'unchecked',
+  );
+  assert.equal(
+    checks.find(({ id }) => id === 'left.configuration')?.status,
+    'passed',
+  );
+  await assert.rejects(
+    f.runtime.manager.run(f.path, { id: 'overlap' }),
+    /Application resources cannot contain the Strategy directory/,
+  );
 });
 
 test('doctor checks effective per-binding overrides and reports uncovered implementations without experiments', async () => {

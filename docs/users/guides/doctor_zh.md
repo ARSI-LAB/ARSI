@@ -77,6 +77,7 @@ flowchart TD
 2. **加载生效 Recipe。** `Recipe.load` 校验 Schema、绑定、契约兼容性、Policy 编译、预算和已启用的 Memory 和 Reflection 资源。
    - 本地 Strategy 与策略演化要求显式授权 `policyExecution.trust: strategy`。检查会加载受信任的 TypeScript 模块。
    - 探测使用合并 Policy 默认配置与 Recipe 覆盖后的配置。
+   - 将 Strategy 放在基线等 Application 资源目录之外。如果基线目录包含 Strategy，Doctor 仍可报告 Application 的路径错误，并继续检查其他绑定。正式运行会在封存 Strategy 前拒绝这种目录重叠。
    - 加载失败时输出失败诊断，不再执行组件探测。
 3. **检查已声明的前提。** 对 Application、每个生效绑定及每个已启用的运行时演进模块，检查 Schema 中用 `x-rsi-path` 标记的本地文件或目录是否存在、类型是否正确、是否可读，并检查用 `x-rsi-binding` 标记的字段是否指向实现了指定契约的 Recipe 绑定。
 4. **执行组件检查。** 若声明的路径或绑定引用检查失败，doctor 报告该失败，然后继续检查下一个绑定。上述前提通过时，doctor 会创建临时实例，等待其可选的 `rsi/doctor` 回调和 `dispose()`。初始化失败会记录该绑定的错误，其他绑定继续检查。实例未订阅时，该绑定的 `plugin` 检查记为 `unchecked`。

@@ -77,6 +77,7 @@ flowchart TD
 2. **Load the effective Recipe.** `Recipe.load` validates Schemas, bindings, contract compatibility, Policy compilation, budgets and enabled Memory and Reflection resources.
    - Local Strategies and evolution require explicit `policyExecution.trust: strategy`. Checks load trusted TypeScript modules.
    - Probes use the configuration produced by merging Policy defaults and Recipe overrides.
+   - Keep the Strategy outside Application resource directories such as the baseline. If a baseline contains the Strategy, Doctor can report path errors for the Application and continue checking other bindings. A run rejects the overlap before sealing the Strategy.
    - A loading error produces a failed diagnostic and stops component probes.
 3. **Check declared prerequisites.** For the Application, each effective binding and each enabled runtime evolution module, doctor checks local files and directories marked with `x-rsi-path` for existence, type and readability. It checks that fields marked with `x-rsi-binding` name Recipe bindings that implement the declared contracts.
 4. **Run component checks.** If a declared path or binding reference fails validation, doctor reports that failure and continues with the next binding. When these prerequisites pass, doctor creates a temporary instance, awaits its optional `rsi/doctor` reply, then disposes it. An initialization error fails that binding and other bindings continue. A missing handler leaves the `plugin` check `unchecked`.

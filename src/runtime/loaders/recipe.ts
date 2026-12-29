@@ -15,6 +15,7 @@
 import {
   resolveTrustLock,
   graderDigest,
+  graderPaths,
   type TrustLock,
   type TrustOptions,
 } from './trust.js';
@@ -23,7 +24,7 @@ import {
   isHarnessEvaluation,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import type { NativeInputs } from './native-inputs.js';
-import { configPathFields, isResourceUrl } from '../../shared/paths.js';
+import { isResourceUrl } from '../../shared/paths.js';
 import { basename, dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
@@ -76,6 +77,8 @@ export interface RecipeLoadOptions {
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
   lockedStrategy?: StrategySource;
+  /** Experiment-owned copies used by the independent grader. */
+  lockedGrader?: JsonObject;
   /** Parent supplied when checking an edited revision. */
   parentStrategy?: StrategySource;
   checkStrategy?: boolean;
@@ -328,14 +331,11 @@ export class Recipe {
       data.application,
       data.evaluationProtocol && object(data.evaluationProtocol).evaluator,
     ]) {
-      if (!declaration) continue;
+      if (options.policy || !declaration) continue;
       const { plugin, config } = object(declaration);
       const definition = trustedRegistry.get(string(plugin));
       const params = object(config ?? {});
-      for (const field of [
-        ...configPathFields(definition.configSchema, params),
-        ...(definition.evaluationResources?.(params) ?? []),
-      ]) {
+      for (const field of graderPaths(definition, params)) {
         if (!isResourceUrl(field.reference))
           systemPaths.push(resolve(directory, field.reference));
       }
@@ -407,7 +407,7 @@ export class Recipe {
         );
       }
       const graderResources = protocol
-        ? await graderDigest(protocol, trustedRegistry)
+        ? await graderDigest(protocol, trustedRegistry, options.lockedGrader)
         : undefined;
       const application = Binding.resolve({
         name: 'application',

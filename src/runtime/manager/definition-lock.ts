@@ -32,6 +32,8 @@ import type {
 import { object, string, digest } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
+import { graderPaths } from '../loaders/trust.js';
+import { officialBinding } from './official-evaluation.js';
 import type { Recipe } from '../loaders/recipe.js';
 import { serviceGrants } from '../evolution/strategy-services.js';
 import type { StrategySource } from '../loaders/strategy.js';
@@ -143,15 +145,14 @@ export async function lockDefinition(
     if (id) plugins[id] = registry.identity(id);
     const sourceConfig = structuredClone(config);
     const localResources: JsonObject = {};
-    for (const field of configPathFields(
-      schema ?? registry.get(id).configSchema,
-      config,
-    )) {
+    const paths =
+      owner === officialBinding
+        ? graderPaths(registry.get(id), config)
+        : configPathFields(schema ?? registry.get(id).configSchema, config);
+    for (const field of paths) {
       const pointer = prefix + field.pointer;
       const { parent, key } = pointerParent(config, field.pointer);
-      const source = string(
-        Array.isArray(parent) ? parent[Number(key)] : parent[key],
-      );
+      const source = field.reference;
       const origins = object(resourceOrigins[owner] ?? {});
       origins[pointer] = source;
       resourceOrigins[owner] = origins;
@@ -204,6 +205,11 @@ export async function lockDefinition(
     const binding = object(entry);
     await capture(string(binding.plugin), object(binding.config), name);
   }
+  // Keep the protocol immutable. Only the grader receives the materialized paths.
+  const grader = recipe.security.evaluationProtocol?.evaluator;
+  const graderConfig = grader && structuredClone(grader.config);
+  if (grader && graderConfig)
+    await capture(grader.plugin, graderConfig, officialBinding);
   const evolution: JsonObject = {};
   const synthesized = recipe.bindings[evolutionAgentBinding];
   if (synthesized) {
@@ -247,6 +253,7 @@ export async function lockDefinition(
     services: serviceGrants(recipe),
     watchdogInstructions,
     ...(recipe.trust ? { trust: recipe.trust } : {}),
+    ...(graderConfig && { graderConfig }),
     recipe: declaration,
     policy: recipe.policy.toJSON(),
     ...(recipe.strategySource

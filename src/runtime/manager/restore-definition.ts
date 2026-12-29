@@ -156,6 +156,9 @@ export async function restoreDefinition(
       policy,
       localRegistry: view,
       lockedStrategy: source,
+      lockedGrader: locked.graderConfig
+        ? object(locked.graderConfig)
+        : undefined,
       ...evolution,
     });
     if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))

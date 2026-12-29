@@ -188,7 +188,7 @@ evaluationProtocol:
   feedback: [score]
 ```
 
-Use `schedule: final` for a single check at completion. The example also validates every fifth distinct published candidate, counting the initial one. Final acceptance reuses verified validation results for the same candidate. Only the final check uses the test split. Runtime locks the grader, configuration and scoring resources, and verifies each assignment and item score. Missing scores or mismatched evidence fail the assessment while preserving the business selection and measurement references.
+Use `schedule: final` for a single check at completion. The example also validates every fifth distinct published candidate, counting the initial one. Final acceptance reuses verified validation results for the same candidate. Only the final check uses the test split. Runtime locks the grader, configuration and scoring resources, and verifies each assignment and item score. For local files and directories declared by the grader’s Schema or `evaluationResources`, Runtime saves a separate copy with the experiment. Grading checks the copy before and after each call. Resume can restore missing copies without reading the original files and rejects modified copies. The original protocol digest stays the same. Missing scores or mismatched evidence fail the assessment while preserving the business selection and measurement references.
 
 Strategy receives no acceptance feedback by default. Grant access to `score`, `candidateRef` or both in `feedback`. Call `await ctx.facts.list('acceptance')` for authorized, successful validation results. Test scores, hidden tasks and raw grading artifacts stay private.
 

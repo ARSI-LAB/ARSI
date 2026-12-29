@@ -15,9 +15,11 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { readArtifactFiles } from '../storage/index.js';
+import type { JsonObject, OperationDefinition } from '../../contracts/index.js';
+import { assignPointer, pointerValue } from '../evolution/resources.js';
 import type { RecipeDeclaration } from '../../contracts/recipe.js';
 import type { Registry } from '../registry/index.js';
-import { digest, freezeSnapshot } from '../../shared/json.js';
+import { digest, freezeSnapshot, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 export type TrustOptions = Pick<RecipeDeclaration, 'evaluationProtocol'>;
 type TrustInput = {
@@ -26,30 +28,59 @@ type TrustInput = {
   graderResources?: string;
 };
 export type TrustLock = NonNullable<ReturnType<typeof resolveTrustLock>>;
+type GraderPaths = ReturnType<
+  NonNullable<OperationDefinition['evaluationResources']>
+>;
+
+/** Use the same path inventory for source exclusion, capture and dispatch verification. */
+export function graderPaths(
+  definition: OperationDefinition,
+  config: JsonObject,
+): GraderPaths {
+  const paths = new Map<string, GraderPaths[number]>();
+  for (const field of [
+    ...configPathFields(definition.configSchema, config),
+    ...(definition.evaluationResources?.(config) ?? []),
+  ]) {
+    const previous = paths.get(field.pointer);
+    if (previous && previous.kind !== field.kind)
+      throw new Error(
+        'Conflicting scoring resource declarations at ' + field.pointer,
+      );
+    paths.set(field.pointer, field);
+  }
+  return [...paths.values()];
+}
+
 export async function graderDigest(
   protocol: NonNullable<TrustOptions['evaluationProtocol']>,
   registry: Registry,
+  lockedConfig?: JsonObject,
 ): Promise<string> {
-  const { plugin, config } = protocol.evaluator;
+  const { plugin, config: declared } = protocol.evaluator;
   const definition = registry.get(plugin);
+  const config = structuredClone(lockedConfig ?? declared);
   const sources: Record<string, string> = {};
-  const paths = [
-    ...configPathFields(definition.configSchema, config),
-    ...(definition.evaluationResources?.(config) ?? []),
-  ];
-  for (const { reference, pointer, kind } of paths) {
-    if (isResourceUrl(reference))
+  for (const { reference: source, pointer, kind } of graderPaths(
+    definition,
+    config,
+  )) {
+    if (isResourceUrl(source))
       throw new Error('Official scoring resources require a locked local copy');
-    const info = await lstat(reference);
+    // The protocol owns the logical reference. Moving its bytes into the experiment
+    // must not change the grader identity or depend on the original environment.
+    const reference = string(pointerValue(declared, pointer));
+    assignPointer(config, pointer, reference);
+    const info = await lstat(source);
     if (kind === 'directory' && info.isDirectory())
       sources[pointer] = digest({
         reference,
-        files: await readArtifactFiles(reference),
+        files: await readArtifactFiles(source),
       });
     else if (kind === 'file' && info.isFile())
       sources[pointer] = digest({
         reference,
-        bytes: (await readFile(reference)).toString('base64'),
+        bytes: (await readFile(source)).toString('base64'),
       });
     else throw new Error('Invalid official scoring resource ' + pointer);
   }

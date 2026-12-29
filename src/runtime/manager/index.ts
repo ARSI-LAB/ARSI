@@ -815,12 +815,22 @@ export class Manager {
           policy: recipe.policy,
           localRegistry: recipe.localRegistry,
           lockedStrategy: recipe.strategySource,
+          lockedGrader: locked.graderConfig
+            ? object(locked.graderConfig)
+            : undefined,
           ...lockedEvolution(locked),
         });
+        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
+          throw new Error(
+            'Official evaluator or scoring resources changed during capture',
+          );
       }
 
       const protocol = recipe.security.evaluationProtocol;
-      const grader = protocol?.evaluator;
+      const grader = protocol && {
+        plugin: protocol.evaluator.plugin,
+        config: object(definition!.graderConfig ?? protocol.evaluator.config),
+      };
       const permittedTraining =
         protocol?.splits.train ?? trainingTasks(recipe.policyConfig.dataset);
       let policy = recipe.policy;
@@ -1151,39 +1161,40 @@ export class Manager {
       for (const b of [
         recipe.application.toJSON(),
         ...Object.values(bindings),
+        ...(grader ? [grader] : []),
       ]) {
         if (!registrations.has(b.plugin))
           if (!b.plugin.startsWith('generated.'))
             registrations.set(b.plugin, registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
-      if (protocol && recipe.trust) {
+      if (protocol && grader && recipe.trust) {
+        const verifyGrader = async (stage = '') => {
+          if (
+            (await graderDigest(
+              protocol,
+              this.options.registry,
+              grader.config,
+            )) !== recipe.trust?.graderResources
+          )
+            throw new Error(
+              'Official evaluator or scoring resources changed' + stage,
+            );
+        };
         official = new OfficialEvaluation({
           lock: recipe.trust.digest,
           protocol,
           records,
           artifacts,
           invoke: async (input, path) => {
-            if (
-              (await graderDigest(protocol, this.options.registry)) !==
-              recipe.trust?.graderResources
-            )
-              throw new Error(
-                'Official evaluator or scoring resources changed',
-              );
+            await verifyGrader();
             const result = await calls.invoke(
               officialBinding,
               input,
               root,
               path,
             );
-            if (
-              (await graderDigest(protocol, this.options.registry)) !==
-              recipe.trust?.graderResources
-            )
-              throw new Error(
-                'Official evaluator or scoring resources changed during dispatch',
-              );
+            await verifyGrader(' during dispatch');
             return result;
           },
         });

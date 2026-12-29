@@ -15,7 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { parse, stringify } from 'yaml';
 import { digest, object, string } from '../../src/shared/json.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
@@ -119,6 +119,153 @@ test('final acceptance is independent of search, even with the same grader regis
     assert.equal(verified.incumbentRef, undefined);
   }
 });
+test('Acceptance restores its own scoring files and keeps the original protocol after the source is deleted', async (t) => {
+  let interrupted = false;
+  let dataset: string | undefined;
+  const calls: string[][] = [];
+  const grader = judge(calls);
+  const seen: string[] = [];
+  const f = await managerFixture(
+    async (ctx) => {
+      if (!interrupted) {
+        interrupted = true;
+        throw new Error('Stopped before acceptance');
+      }
+      return {
+        candidateRef: string(
+          (await ctx.applicationMetadata()).initialCandidateRef,
+        ),
+      };
+    },
+    {
+      plugins: [
+        {
+          ...grader,
+          configSchema: {
+            type: 'object',
+            properties: {
+              rubric: { type: 'string', 'x-rsi-path': 'local-file' },
+            },
+          },
+          evaluationResources(config) {
+            const source = string(object(config.dataset).source);
+            return [
+              {
+                pointer: '/dataset/source',
+                kind: 'directory',
+                reference:
+                  source === 'adapter-source' ? string(dataset) : source,
+              },
+            ];
+          },
+          async create(config, ctx) {
+            const source = string(object(config.dataset).source);
+            seen.push(
+              await readFile(string(config.rubric), 'utf8'),
+              await readFile(join(source, 'hidden.txt'), 'utf8'),
+            );
+            return grader.create(config, ctx);
+          },
+        },
+      ],
+    },
+  );
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  const file = join(root, 'recipe.yaml');
+  dataset = join(root, 'answers');
+  const rubric = join(root, 'rubric.txt');
+  await mkdir(dataset);
+  await writeFile(join(dataset, 'hidden.txt'), 'hidden answers');
+  await writeFile(rubric, 'locked rubric');
+  const p = protocol();
+  p.evaluator.config = { rubric, dataset: { source: 'adapter-source' } };
+  await writeFile(
+    file,
+    stringify({
+      ...object(parse(await readFile(file, 'utf8'))),
+      evaluationProtocol: p,
+    }),
+  );
+  await assert.rejects(f.run(), /Stopped before acceptance/);
+  await f.manager.exportStrategy('test', join(root, 'export'));
+  await assert.rejects(readFile(join(root, 'export', 'rubric.txt')), {
+    code: 'ENOENT',
+  });
+  await assert.rejects(
+    readFile(join(root, 'export', 'answers', 'hidden.txt')),
+    { code: 'ENOENT' },
+  );
+  await rm(dataset, { recursive: true });
+  dataset = undefined;
+  await rm(rubric);
+  const locked = await f.manager.records('test').read('definitions', 'test');
+  await writeFile(string(object(locked.graderConfig).rubric), 'tampered');
+  await assert.rejects(
+    f.manager.run(file, { id: 'test', resume: true }),
+    /Locked resource contents differ/,
+  );
+  assert.deepEqual(calls, []);
+  await rm(join(f.manager.directory, 'experiments', 'test', 'resources'), {
+    recursive: true,
+    force: true,
+  });
+  const result = await f.manager.run(file, { id: 'test', resume: true });
+  assert.equal(object(result.official).status, 'succeeded');
+  assert.equal(object(result.official).protocolDigest, digest(p));
+  assert.deepEqual(seen.slice(0, 2), ['locked rubric', 'hidden answers']);
+  assert.deepEqual(calls, [['v1', 'v2'], ['h1']]);
+});
+
+test('Acceptance rejects changes to a scoring file during grading and never writes to its original', async (t) => {
+  const grader = judge([]);
+  const f = await managerFixture(
+    async (ctx) => ({
+      candidateRef: string(
+        (await ctx.applicationMetadata()).initialCandidateRef,
+      ),
+    }),
+    {
+      plugins: [
+        {
+          ...grader,
+          configSchema: {
+            type: 'object',
+            properties: {
+              rubric: { type: 'string', 'x-rsi-path': 'local-file' },
+            },
+          },
+          async create(config, ctx) {
+            await writeFile(string(config.rubric), 'changed');
+            return grader.create(config, ctx);
+          },
+        },
+      ],
+    },
+  );
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  const file = join(root, 'recipe.yaml');
+  const rubric = join(root, 'score.txt');
+  await writeFile(rubric, 'original');
+  const p = protocol();
+  p.evaluator.config = { rubric };
+  await writeFile(
+    file,
+    stringify({
+      ...object(parse(await readFile(file, 'utf8'))),
+      evaluationProtocol: p,
+    }),
+  );
+  const result = await f.run();
+  assert.equal(object(result.official).status, 'failed');
+  assert.match(
+    JSON.stringify(result.official),
+    /scoring resources changed during dispatch/,
+  );
+  assert.equal(await readFile(rubric, 'utf8'), 'original');
+});
+
 test('missing selections, invalid candidate IDs and exhausted assessment budgets leave Policy outputs intact', async (t) => {
   for (const options of [
     { noSelection: true },

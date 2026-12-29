@@ -133,7 +133,7 @@ try {
   });
   assert.match(
     help,
-    /run \[options\] <recipe.yaml>/,
+    /run \[options\] \[recipe\.yaml\]/,
     'installed executable works outside its source checkout',
   );
   assert.match(help, /reflection/);
@@ -973,6 +973,8 @@ try {
  assert.deepEqual(applicationDisposals,[2]);
  assert.deepEqual(deliveries,[1,1]);assert.deepEqual(admissions,['worker','worker']);
  assert.deepEqual(lifecycle,[['started','consumer.recipe'],['finished','consumer.recipe']]);
+ await writeFile(resolve(policyPath,'policy.ts'),"export default {id:'consumer.policy',require:{worker:'"+contract.id+"',unused:'"+contract.id+"'},state:{saved:false},async run(ctx){if(!ctx.state.saved){ctx.state.saved=true;await ctx.checkpoint();throw Error('interrupted after save')}return {recovered:true}}};");
+ await assert.rejects(runtime.manager.run(recipePath,{id:'consumer.recovery'}),/interrupted after save/);
 }finally{await runtime.dispose();}
 console.log('Installed resources and managed ctx.event subscriptions, publishing, lazy creation and recipeId passed.');
 `,
@@ -985,6 +987,36 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     // goals and Policy catalog, then runs a complete experiment.
     timeout: process.platform === 'win32' ? 120000 : 30000,
   });
+  // A fresh CLI process needs only the installed host plugins and the saved experiment.
+  await rm(join(outside, 'consumer-policy'), { recursive: true });
+  await rm(join(outside, 'consumer-recipe.yaml'));
+  await rm(join(outside, '.rsi', 'strategies'), { recursive: true });
+  const resumed = JSON.parse(
+    execFileSync(
+      process.execPath,
+      [
+        command,
+        'run',
+        '--resume',
+        '--id',
+        'consumer.recovery',
+        '--plugin-dir',
+        join(consumer, 'lifecycle-extension'),
+      ],
+      {
+        cwd: outside,
+        env: consumerEnv,
+        encoding: 'utf8',
+        timeout: 60000,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      },
+    ),
+  );
+  assert.equal(resumed.status, 'succeeded');
+  assert.deepEqual(resumed.output, { recovered: true });
+  console.log(
+    'Installed CLI restored a sealed Strategy after removal of the Recipe, sources and module cache.',
+  );
   // Run the installed grid in separate processes. The second process receives
   // only the JSON checkpoint and must reuse the baseline and saved cursor.
   const gridConsumer = join(consumer, 'grid-recovery.mjs');
@@ -1066,9 +1098,11 @@ try {
     );
     assert.deepEqual(installedCleanup(...(dryRun ? [] : ['--all'])), {
       dryRun,
-      experiments: [
-        { experimentId, status: dryRun ? 'preview' : 'complete', results: [] },
-      ],
+      experiments: [experimentId, 'consumer.recovery'].map((id) => ({
+        experimentId: id,
+        status: dryRun ? 'preview' : 'complete',
+        results: [],
+      })),
     });
   }
   console.log(
@@ -1163,7 +1197,10 @@ import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolut
 export const evolutionSchemas = [runtimeEvolutionFileSchema('reflection'), runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema];
 import type { EvaluationProtocol } from 'arsi/contracts';
 export type ConsumerTrust = [RecipeDeclaration['permissions'],EvaluationProtocol];
-import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryConsolidatedEvent, MemoryOutput } from 'arsi/contracts';
+import type { RecipeDeclaration, ReflectionConfiguration, ReflectionInput, ReflectionOutput, RuntimeEvolutionEvidenceView, MemoryConsolidatedEvent, MemoryOutput } from 'arsi/contracts';
+export function review(input:ReflectionInput):ReflectionOutput {
+ return {status:'edited',reason:'Reviewed ' + input.draftId + ' against ' + input.parentRevision};
+}
 export const reflectionFile:ReflectionConfiguration={trigger:{on:'session-completed',every:1}};
 export function readTrainingFiles(context:RuntimeContext,refs:string[]) {
  const view:RuntimeEvolutionEvidenceView='training';

@@ -89,7 +89,11 @@ import { parseFileTree } from '../../contracts/models/file-tree.js';
 import { readWatchdog } from '../watchdog/records.js';
 import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
-import { queryPolicyStructure } from './policy-structure-query.js';
+import {
+  queryPolicyStructure,
+  strategyCheckpoint,
+  strategyReview,
+} from './policy-structure-query.js';
 import { isExecutionActive } from '../manager/execution-lock.js';
 import { revisionParameterPaths } from '../evolution/parameters.js';
 import { isEvolutionInProgress, revisionDepths } from '../evolution/records.js';
@@ -275,11 +279,7 @@ export class ObservationQueries {
   ): Promise<PolicyStructure> {
     await this.experiment(id);
     const secrets = await this.secrets(id);
-    return queryPolicyStructure(
-      this.records(id),
-      (value) => redactText(value, secrets),
-      revisionRef,
-    );
+    return queryPolicyStructure(this.records(id), secrets, revisionRef);
   }
 
   private async experiment(id: string, full = false): Promise<JsonObject> {
@@ -604,7 +604,16 @@ export class ObservationQueries {
       ['failed', 'cancelled', 'succeeded', 'degraded'].includes(
         String((await this.experiment(id)).status),
       );
+    const strategy =
+      !memory &&
+      [...attempts.values()].some((run) => run.status === 'submitted')
+        ? await strategyCheckpoint(this.records(id))
+        : null;
     for (const run of attempts.values()) {
+      const update =
+        !memory && typeof run.revision === 'string'
+          ? strategyReview(run, strategy)
+          : null;
       const interrupted = ended && isEvolutionInProgress(run.status);
       records.push({
         id: run.evolutionId ?? null,
@@ -637,6 +646,17 @@ export class ObservationQueries {
               .join(' ')
           : (run.reason ?? null),
         status: run.status ?? 'unknown',
+        ...(update
+          ? {
+              status: update.status,
+              reason: update.reason,
+              inProgress: update.status === 'pending',
+              strategyVersion: run.revision,
+              strategyChanges: Array.isArray(run.changes)
+                ? run.changes.map((path) => ({ path, action: 'changed' }))
+                : [],
+            }
+          : {}),
         path: run.triggerPath ?? null,
         callId: run.callId ?? null,
         startedAt: run.startedAt ?? null,

@@ -41,6 +41,8 @@
 
 `arsi reflection export review --to ./review-strategy` 只导出生效版本，不包含待激活的修订。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
 
+可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或失败情况，跳过包脚本。临时目录不能隔离宿主访问，请仅授权可信代码。
+
 ### 交互式 CLI
 
 在交互终端运行 `arsi` 或 `arsi shell` 打开命令菜单。选择命令后输入参数，也可以选择 **Run custom CLI command** 输入完整命令。用单引号或双引号包住含空格的参数。自定义命令输入框也支持 `help`、`log-level`、`clear` 和 `exit`。
@@ -216,7 +218,7 @@ arsi dashboard --port <端口号>
 
 从已有 `.rsi/` 的实验工作区运行。浏览已保存的记录无需安装原实验的插件或配置模型密钥。工作台展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
 
-在 **Strategy execution** 查看生效版本、待激活版本、激活决定和算法进度。可在 Calls 和 Measurements 按 Session 筛选相关记录。选择一次 Session 尝试，查看已记录的 Step，点击业务调用可进入详情。展开 Reflection 记录可查看变更文件或失败原因。工作台只读取已保存的事实，历史实验缺少执行信息时会明确提示。
+在 **Strategy execution** 查看生效版本、待激活版本、激活决定和算法进度。可在 Calls 和 Measurements 按 Session 筛选相关记录。选择一次 Session 尝试，查看已记录的 Step，点击业务调用可进入详情。展开 Reflection 记录可查看变更文件或失败原因。在 **Evolution** 选择一个策略提案，可以查看激活状态，并通过链接查看该版本下的调用。工作台只读取已保存的事实，历史实验缺少执行信息时会明确提示。
 
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 

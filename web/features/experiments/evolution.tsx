@@ -42,6 +42,7 @@ function title(record: EvolutionRecord): string {
     if (record.kind === 'initial') return 'Initial memory';
     return record.kind === 'attempt' ? 'Memory attempt' : 'Memory update';
   }
+  if (record.strategyVersion) return 'Strategy proposal';
   if (record.kind === 'attempt') return 'Reflection attempt';
   return record.kind === 'initial'
     ? 'Initial version'
@@ -664,6 +665,7 @@ export function Evolution({
             title(item),
             item.kind === 'attempt' ? '' : 'V' + (item.depth + 1),
             item.parentRef ?? '',
+            item.strategyVersion ?? '',
           ].some((value) =>
             value.toLowerCase().includes(filter.trim().toLowerCase()),
           ),

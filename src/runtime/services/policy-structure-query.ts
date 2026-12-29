@@ -14,6 +14,7 @@
 
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
+import { redactText, payloadSecrets } from '../../shared/secrets.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import type { ExperimentReader } from '../storage/experiment-reader.js';
 
@@ -23,17 +24,49 @@ function fields(value: JsonValue | undefined): JsonObject {
     : {};
 }
 
+export async function strategyCheckpoint(
+  reader: ExperimentReader,
+): Promise<JsonObject | null> {
+  const head = await optionalFact(reader, 'checkpoints', reader.id);
+  return head?.schemaVersion === 'rsi.strategy-head/v1' ? head : null;
+}
+
+/** Submission and activation are separate. A newer decision cannot settle an older proposal. */
+export function strategyReview(
+  row: JsonObject,
+  head: JsonObject | null,
+): { status: string; reason: string | null } {
+  const decision = fields(head?.decision);
+  const status = typeof row.status === 'string' ? row.status : 'unknown';
+  const reason = typeof row.reason === 'string' ? row.reason : null;
+  if (status !== 'submitted' || typeof row.revision !== 'string')
+    return { status, reason };
+  if (fields(head?.pending).id === row.evolutionId)
+    return { status: 'pending', reason };
+  if (decision.id === row.evolutionId && decision.status === 'rejected')
+    return {
+      status: 'rejected',
+      reason: typeof decision.reason === 'string' ? decision.reason : reason,
+    };
+  if (
+    fields(head?.active).revision === row.revision ||
+    fields(head?.previous).revision === row.revision
+  )
+    return { status: 'activated', reason };
+  return { status, reason };
+}
+
 /** Project execution facts only. State, call payloads and Strategy files stay private. */
 export async function queryPolicyStructure(
   reader: ExperimentReader,
-  redact: (value: string) => string,
+  secrets: string[],
   selected?: string,
 ): Promise<PolicyStructure> {
-  const [head, progress] = await Promise.all([
-    optionalFact(reader, 'checkpoints', reader.id),
+  const redact = (value: string) => redactText(value, secrets);
+  const [current, progress] = await Promise.all([
+    strategyCheckpoint(reader),
     optionalFact(reader, 'strategy-progress', reader.id),
   ]);
-  const current = head?.schemaVersion === 'rsi.strategy-head/v1' ? head : null;
   const active = fields(current?.active);
   const decision = fields(current?.decision);
   const text = (value: JsonValue | undefined) =>
@@ -55,7 +88,9 @@ export async function queryPolicyStructure(
         ? { status: redact(decision.status), reason: text(decision.reason) }
         : null,
     progress:
-      typeof progress?.name === 'string' && typeof progress.current === 'number'
+      (!selected || selected === progress?.revision) &&
+      typeof progress?.name === 'string' &&
+      typeof progress.current === 'number'
         ? {
             name: redact(progress.name),
             current: progress.current,
@@ -87,6 +122,7 @@ export async function queryPolicyStructure(
     )
       continue;
     if (typeof row.callId !== 'string') continue;
+    const error = row.error ?? row.errorPreview;
     model.calls.push({
       id: redact(row.callId),
       parent: text(row.parentCallId),
@@ -97,7 +133,10 @@ export async function queryPolicyStructure(
       attempt: text(row.sessionAttemptId),
       steps: labels(row.stepPath),
       revision: text(row.policyRevisionRef ?? row.revisionRef),
-      error: text(row.error ?? row.errorPreview),
+      error:
+        typeof error === 'string'
+          ? redactText(error, payloadSecrets(row.input, secrets))
+          : null,
     });
   }
   model.calls.sort((a, b) =>
@@ -108,12 +147,13 @@ export async function queryPolicyStructure(
       continue;
     if (selected && row.revision !== selected && row.parentRef !== selected)
       continue;
+    const review = strategyReview(row, current);
     model.reviews.push({
       id: redact(row.evolutionId),
-      status: text(row.status) ?? 'unknown',
+      status: redact(review.status),
       parent: text(row.parentRef),
       revision: text(row.revision),
-      reason: text(row.reason),
+      reason: text(review.reason),
       changes: labels(row.changes),
     });
   }

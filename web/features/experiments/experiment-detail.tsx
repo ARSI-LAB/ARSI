@@ -115,7 +115,7 @@ export function Experiment({
       <Feedback {...result} />
       {view === 'policy' ? (
         <Suspense fallback={<p role="status">Loading Strategy trace…</p>}>
-          <PolicyStructure id={id} />
+          <PolicyStructure id={id} revision={navigation.revision} />
         </Suspense>
       ) : view === 'measurements' && measurement ? (
         <MeasurementDetail

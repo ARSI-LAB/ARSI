@@ -22,6 +22,8 @@ import {
   type ServerRuntime,
 } from '../../src/entries/web/server.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
+import { parseEvolution } from '../../web/api/evolution-client.js';
 import { parsePolicyStructure } from '../../web/api/observation-client.js';
 
 const privateValue = 'snapshot-private-token';
@@ -76,7 +78,7 @@ test('Strategy trace joins recorded Sessions and versions without loading source
   await facts.write('checkpoints', experimentId, {
     schemaVersion: 'rsi.strategy-head/v1',
     active: { revision: 'r2', state: { token: privateValue }, completed: 1 },
-    pending: { revision: 'r3', sourceRef: privateValue },
+    pending: { id: 'change', revision: 'r3', sourceRef: privateValue },
     decision: { status: 'rejected', reason: 'Invalid return value' },
   });
   await facts.write('strategy-progress', experimentId, {
@@ -116,8 +118,9 @@ test('Strategy trace joins recorded Sessions and versions without loading source
     sessionAttemptId: 'attempt-b',
     stepPath: ['search', 'measure'],
     policyRevisionRef: 'r2',
-    status: 'succeeded',
-    input: { goal: privateValue },
+    status: 'failed',
+    input: { apiKey: privateValue },
+    error: 'Rejected key ' + privateValue,
   });
   const response = await server.inject(endpoint);
   assert.equal(response.statusCode, 200, response.body);
@@ -129,13 +132,41 @@ test('Strategy trace joins recorded Sessions and versions without loading source
   assert.equal(model.progress?.current, 2);
   assert.equal(model.decision?.reason, 'Invalid return value');
   assert.deepEqual(model.reviews[0]?.changes, ['policy.ts']);
+  assert.equal(model.reviews[0]?.status, 'pending');
+  const review = async () =>
+    parseEvolution(
+      (
+        await server.inject(
+          '/api/observation/experiments/' + experimentId + '/revisions',
+        )
+      ).json(),
+    )[0]!;
+  const pending = await review();
+  assert.equal(pending.strategyVersion, 'r3');
+  assert.equal(pending.inProgress, true);
+  assert.equal(pending.strategyChanges[0]?.path, 'policy.ts');
+  await facts.write('checkpoints', experimentId, {
+    schemaVersion: 'rsi.strategy-head/v1',
+    active: { revision: 'r2' },
+    decision: {
+      id: 'change',
+      status: 'rejected',
+      reason: 'Cannot migrate state',
+    },
+  });
+  const rejected = await review();
+  assert.equal(rejected.inProgress, false);
+  assert.equal(rejected.status, 'rejected');
+  assert.equal(rejected.reason, 'Cannot migrate state');
   assert.equal(model.calls.length, 1);
+  assert.match(model.calls[0]!.error!, /Rejected key.*redacted/i);
   assert.deepEqual(model.calls[0]?.steps, ['search', 'measure']);
   assert.equal(model.calls[0]?.attempt, model.attempts[0]?.id);
   const filtered = parsePolicyStructure(
     (await server.inject(endpoint + '?revision=r3')).json(),
   );
   assert.equal(filtered.calls.length, 0);
+  assert.equal(filtered.progress, null);
   assert.equal(filtered.reviews.length, 1);
   assert.throws(
     () =>
@@ -164,4 +195,36 @@ test('historical calls are readable without inferring Sessions from the retired 
   assert.equal(model.completed, null);
   assert.equal(model.calls[0]?.session, null);
   assert.deepEqual(model.calls[0]?.steps, []);
+});
+
+test('Manager Session and Step receipts are visible through both observation projections', async (t) => {
+  const fixture = await managerFixture(async () => ({}), {
+    policy: {
+      body: `
+   await ctx.session.run('search',async()=>{
+     await ctx.step('probe',()=>ctx.step('measure',()=>ctx.invoke('driver',{})));
+     ctx.reportProgress({name:'Trials',current:1,total:2});
+   });
+   return {};
+ `,
+    },
+  });
+  t.after(fixture.dispose);
+  await fixture.run();
+  const query = fixture.manager.observations;
+  const model = await query.policyStructure('test');
+  const call = model.calls.find((row) => row.binding === 'driver')!;
+  assert.ok(model.active);
+  assert.equal(call.revision, model.active);
+  assert.equal(model.completed, 1);
+  assert.equal(model.progress?.current, 1);
+  assert.deepEqual(call.steps, ['probe', 'measure']);
+  assert.equal(call.session, model.attempts[0]?.session);
+  assert.equal(call.attempt, model.attempts[0]?.id);
+  const projected = (await query.calls('test')).items.find(
+    (row) => row.callId === call.id,
+  )!;
+  assert.equal(projected.sessionId, call.session);
+  assert.equal(projected.sessionAttemptId, call.attempt);
+  assert.deepEqual(projected.stepPath, call.steps);
 });

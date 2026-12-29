@@ -41,6 +41,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 
 `arsi reflection export review --to ./review-strategy` exports the active revision, excluding any pending proposal. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
 
+For optional Strategy tests, put Node test modules under `tests/**/*.test.ts` beside `policy.ts`. After `checkStrategy` succeeds, Reflection can explicitly request `testStrategy` for that exact draft. It runs the checked files with frozen dependencies in a temporary directory, with a 30-second suite deadline. The tool reports missing tests and failures. It skips package scripts. Only authorize trusted code since the temporary directory does not restrict access to the host.
+
 ### Interactive CLI
 
 In an interactive terminal, run `arsi` or `arsi shell` to open the command menu. Select a command and enter its arguments, or select **Run custom CLI command** to type a full command. Use single or double quotes around arguments containing spaces. The custom prompt also accepts `help`, `log-level`, `clear`, and `exit`.
@@ -216,7 +218,7 @@ Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone
 
 Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
-Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
+Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. In **Evolution**, select a Strategy proposal to see its activation status and follow the link to calls recorded under that version. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 

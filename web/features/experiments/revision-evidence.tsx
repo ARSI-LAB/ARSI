@@ -27,7 +27,9 @@ export function outcome(record: EvolutionRecord): string {
   if (record.restoredFrom && record.status === 'activated')
     return 'Rolled back';
   if (record.inProgress)
-    return record.status === 'validated' ? 'Activation pending' : 'In progress';
+    return record.status === 'validated' || record.status === 'pending'
+      ? 'Activation pending'
+      : 'In progress';
   return record.status;
 }
 
@@ -194,7 +196,13 @@ export function RevisionEvidence({
       <a
         className="text-link"
         title={ref}
-        href={route(id, 'evolution', undefined, undefined, { revision: ref })}
+        href={route(
+          id,
+          record.strategyVersion ? 'policy' : 'evolution',
+          undefined,
+          undefined,
+          { revision: ref },
+        )}
       >
         {entry ? 'V' + (entry.depth + 1) : short(ref)}
       </a>
@@ -239,7 +247,9 @@ export function RevisionEvidence({
       ) : null}
       {record.parentRef ? (
         <p>
-          {record.kind === 'attempt' && !record.inProgress
+          {record.kind === 'attempt' &&
+          !record.inProgress &&
+          !record.strategyVersion
             ? 'Continuing with '
             : 'Parent '}
           {link(record.parentRef)}
@@ -258,6 +268,19 @@ export function RevisionEvidence({
       {record.snapshotMissing ? (
         <p role="status">
           The historical snapshot is missing. Use cannot be confirmed.
+        </p>
+      ) : null}
+      {record.strategyVersion ? (
+        <p>
+          <a
+            className="text-link"
+            title={record.strategyVersion}
+            href={route(id, 'policy', undefined, undefined, {
+              revision: record.strategyVersion,
+            })}
+          >
+            Strategy trace · {short(record.strategyVersion)}
+          </a>
         </p>
       ) : null}
       {record.strategyChanges.length ? (

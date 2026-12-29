@@ -43,6 +43,10 @@ function resumeBudget(locked: JsonObject, proposed?: JsonObject) {
   if (!shorthandIdentity(proposed))
     validate(recipeDeclarationSchema, proposed, 'recipe');
   if (locked.request !== request && recipeRequest(initial) !== request) {
+    if (digest(initial.delivery ?? null) !== digest(proposed.delivery ?? null))
+      throw new Error(
+        'Retry cannot change the locked Recipe delivery requirement',
+      );
     const policy = object(proposed.policy ?? {});
     const selected = object(initial.policy).id;
     if (policy.id && policy.id !== selected)

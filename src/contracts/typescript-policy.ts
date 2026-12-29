@@ -17,6 +17,10 @@ import type {
   MetricAnalyzerOutput,
 } from './plugin-types/analyzer-metrics.js';
 import type { JsonObject, JsonSchema, JsonValue } from './json.js';
+import type {
+  GridProposerInput,
+  GridProposerOutput,
+} from './plugin-types/proposer-grid.js';
 import type { ProposerInput, ProposerOutput } from './plugin-types/proposer.js';
 import type {
   MetricSelectorInput,
@@ -42,6 +46,7 @@ type Contracts = {
   'contract.analyzer-metrics': [MetricAnalyzerInput, MetricAnalyzerOutput];
   'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
+  'contract.proposer-grid': [GridProposerInput, GridProposerOutput];
   'contract.selector-metrics': [MetricSelectorInput, MetricSelectorOutput];
   'contract.inferencebench': [InferencebenchInput, InferencebenchOutput];
   'contract.operatorbench': [OperatorbenchInput, OperatorbenchOutput];

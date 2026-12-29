@@ -87,7 +87,7 @@ Reflection 直接修改授权的草稿 `candidate/policy/policy.ts`，用户工�
 
 `policy_validate` 和 `policy_diff` 可预览修改。激活前，Runtime 从当前检查点的状态副本试运行新代码，直到第一组插件请求、下一个检查点或最终返回。预览不会派发插件调用或提交检查点。校验失败时保留原版本。激活成功后，新版本在同一实验中接手待处理状态。预览无法验证收到插件结果后的逻辑，实际派发后发生错误也不会自动回滚。
 
-保持声明、检查点名称、状态 Schema 和触发规则不变。默认的 loop 触发器按检查点计数。若只允许优化插件参数，省略 Policy 修改授权。TS 默认关闭 Memory。
+保持声明、检查点名称、状态 Schema 和触发规则不变。默认的 loop 触发器按检查点计数。若只允许优化插件参数，省略 Policy 修改授权。TS 与 YAML 的 [Memory](memory_zh.md) 默认规则相同。支持工具的 Agent 默认启用 Memory，无 Agent 或仅用纯文本 Pi 时默认关闭。
 
 配置 Reflection 和 Memory 时，在 `after-step` 触发器中用检查点名称指定运行时机。用 `evidence.includeBindings` 或 `evidence.excludeBindings` 按绑定筛选调用。`includeSteps` 和 `excludeSteps` 只接受 YAML 步骤 ID。
 
@@ -104,7 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
+第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。这两条命令默认不执行 Policy 或调用 Agent。在第二条命令中加 `--cases policy-cases.yaml` 会执行可信的 TypeScript Policy，用[示例输入和预期结果](../../../skills/arsi/examples/minimal/policy-cases.yaml)检查决策分支。
 
 ## YAML Policy 文件包含什么
 
@@ -120,7 +120,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 | `input`               | 提供输入默认值，如：可引用 Application 创建的初始候选。                        |
 | `require`             | 声明流程使用的绑定名及其公共契约，如 `evaluator` 需要 `contract.agentbench`。  |
 | `defaults.bindings`   | 为绑定提供默认插件和配置，Recipe 可以覆盖。                                    |
-| `defaults.memory` | Memory 默认启用。设为 `false` 可关闭，提供 `configFile` 可自定义配置。 |
+| `defaults.memory` | 有支持工具的 Agent 时默认开启。直接内联 `evidence`、`targets` 等约束，或使用 `configFile`。设为 `false` 可关闭。项目可用 `categories` 指定初始分类，省略时由 Dreaming 根据发现生成。 |
 | `defaults.reflection` | 通过 `{ configFile: ./reflection.yaml }` 提供可选预设。只有 Recipe 可以开启 Reflection。 |
 | `state_schema`        | 使用共享状态时，定义状态字段和类型。                                           |
 | `state`               | 设置共享状态的初始值；可用表达式读取 `input`、`application` 和 `config`。      |

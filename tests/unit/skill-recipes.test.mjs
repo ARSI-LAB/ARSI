@@ -20,6 +20,8 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { compileTypescript } from '../../src/runtime/policy/typescript-compiler.js';
 import { createRuntime, Recipe } from '../../src/index.js';
+import { checkPolicyCases } from '../../src/entries/cli/policy-cases.js';
+import { readYaml } from '../../src/shared/yaml.js';
 
 test('paired repeats rejects comparison drift within each split and keeps splits separate', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-pairs-'));
@@ -136,7 +138,14 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
     try {
       for (const recipe of recipes)
         await t.test(recipe, async () => {
-          await Recipe.load(join(dir, recipe), runtime.registry);
+          const loaded = await Recipe.load(join(dir, recipe), runtime.registry);
+          if (
+            recipe === 'memory-recipe.yaml' ||
+            recipe === 'evolution-recipe.yaml'
+          ) {
+            assert.equal(loaded.memory?.library, 'default');
+            assert.deepEqual(loaded.memory?.consumers, ['proposer']);
+          }
         });
     } finally {
       await runtime.dispose();
@@ -150,7 +159,165 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
   );
 });
 
-test('adaptive and reliability examples resume within their caps and only diagnose volatile development runs', async (t) => {
+async function policyCaseFixture(t) {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-skill-cases-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp('skills/arsi/examples/minimal', root, { recursive: true });
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+    pluginDirectories: [join(root, 'extension')],
+  });
+  t.after(() => runtime.dispose());
+  const recipePath = join(root, 'recipe-ts.yaml');
+  const file = join(root, 'policy-cases.yaml');
+  const check = async () => {
+    const recipe = await Recipe.load(recipePath, runtime.registry);
+    try {
+      return await checkPolicyCases(recipe, file, t.signal);
+    } finally {
+      await recipe.localRegistry?.dispose();
+    }
+  };
+  return { root, file, recipePath, check };
+}
+
+test('Policy cases verify delivered measurements even when expectations only name the winner', async (t) => {
+  const { root, file, recipePath, check } = await policyCaseFixture(t);
+  const recipe = await readYaml(recipePath);
+  const {
+    cases: [sample],
+  } = await readYaml(file);
+  sample.expect = { candidateRef: 'edited' };
+  sample.calls = sample.calls.filter((call) => call.binding === 'evaluator');
+  // Isolate delivery validation from the selector's own comparison checks.
+  recipe.bindings = { evaluator: recipe.bindings.evaluator };
+  recipe.policy.config = {};
+  await writeFile(
+    join(root, 'policy.ts'),
+    `
+    import { definePolicy } from 'arsi/policy';
+    export default definePolicy({
+      id: 'policy.delivery',
+      require: { evaluator: 'contract.agentbench' },
+      async run(ctx) {
+        const measure = (candidateRef: string) =>
+          ctx.invoke('evaluator', { candidateRef, taskIds: ['prompt-check'] });
+        const baseline = await measure(ctx.application.initialCandidate);
+        const winner = await measure('edited');
+        return { candidateRef: 'edited', measurementRef: winner.measurementRef,
+          baselineMeasurementRef: baseline.measurementRef };
+      },
+    });`,
+  );
+  const run = async () => {
+    await writeFile(file, JSON.stringify({ cases: [sample] }));
+    await writeFile(recipePath, JSON.stringify(recipe));
+    return check();
+  };
+  sample.calls[1].comparisonKey = 'other';
+  await assert.rejects(run(), (e) =>
+    /same nonempty comparisonKey/.test(e.cause?.message),
+  );
+  sample.calls[1].comparisonKey = sample.calls[0].comparisonKey;
+  recipe.delivery = {
+    candidateRef: '/candidateRef',
+    measurementRef: '/measurementRef',
+    baselineMeasurementRef: '/measurementRef',
+  };
+  await assert.rejects(run(), (e) =>
+    /initial candidate/.test(e.cause?.message),
+  );
+  recipe.delivery.baselineMeasurementRef = '/baselineMeasurementRef';
+  assert.equal((await run()).length, 1);
+});
+
+test('Policy cases exercise the selected objective, constraints and strict cutoff using scalar inputs', async (t) => {
+  const { root, file, recipePath, check } = await policyCaseFixture(t);
+  assert.equal((await check()).length, 1);
+  const {
+    cases: [sample],
+  } = await readYaml(file);
+  sample.calls.pop();
+  const recipe = await readYaml(recipePath);
+  // Identical evaluator settings may have different binding names.
+  recipe.bindings.control = structuredClone(recipe.bindings.evaluator);
+  const policy = join(root, 'policy.ts');
+  await writeFile(
+    policy,
+    (await readFile(policy, 'utf8'))
+      .replace(
+        "evaluator: 'contract.agentbench',",
+        "control: 'contract.agentbench', evaluator: 'contract.agentbench',",
+      )
+      .replace(
+        'const baseline = await measure(ctx.application.initialCandidate);',
+        "const baseline = {candidateRef:ctx.application.initialCandidate, ...await ctx.invoke('control',{candidateRef:ctx.application.initialCandidate, taskIds:['prompt-check']})};",
+      ),
+  );
+  sample.calls[0].binding = 'control';
+
+  recipe.policy.config.maxRounds = 1;
+  const config = {
+    metric: 'recall',
+    direction: 'maximize',
+    minRelativeImprovement: 0.03,
+    constraints: [{ metric: 'precision', min: 0.98 }],
+  };
+  recipe.bindings.selector.config = config;
+  const cases = [
+    ['exactly three percent', 0.99, 0.515, false],
+    ['below cutoff', 0.99, 0.51, false],
+    ['at precision floor', 0.98, 0.52, true],
+    ['ineligible high recall', 0.97, 1, false],
+    ['tie', 1, 0.5, false],
+  ].map(([name, precision, recall, wins]) => {
+    const example = structuredClone(sample);
+    example.name = name;
+    example.calls[0].metrics = { precision: 1, recall: 0.5 };
+    example.calls[2].metrics = { precision, recall };
+    example.calls.reverse();
+    if (!wins)
+      example.expect = { candidateRef: 'original', measurementRef: 'before' };
+    return example;
+  });
+  await writeFile(recipePath, JSON.stringify(recipe));
+  await writeFile(file, JSON.stringify({ cases }));
+  assert.equal((await check()).length, 5);
+  for (const [metric, threshold, failing] of [
+    ['recall', 0, 'exactly three percent'],
+    ['precision', 0.03, 'at precision floor'],
+  ]) {
+    config.metric = metric;
+    config.minRelativeImprovement = threshold;
+    await writeFile(recipePath, JSON.stringify(recipe));
+    await assert.rejects(check(), new RegExp(failing));
+  }
+  config.metric = 'recall';
+  await writeFile(recipePath, JSON.stringify(recipe));
+  const unused = structuredClone(sample.calls[0]);
+  unused.input.candidateRef = 'untried';
+  cases[0].calls.push(unused);
+  await writeFile(file, JSON.stringify({ cases }));
+  await assert.rejects(check(), (error) =>
+    /Missing required measurement/.test(error.cause?.message),
+  );
+  cases[0].calls.pop();
+  cases[0].calls.push({
+    binding: 'selector',
+    input: {
+      incumbentMeasurementRef: 'before',
+      candidateMeasurementRef: 'after',
+    },
+    output: { accepted: true },
+  });
+  await writeFile(file, JSON.stringify({ cases }));
+  await assert.rejects(check(), (error) =>
+    /Omit selector replies/.test(error.cause?.message),
+  );
+});
+
+test('adaptive and reliability examples resume within their caps and compare trajectories only for volatile runs', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-repeats-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(
@@ -181,7 +348,13 @@ test('adaptive and reliability examples resume within their caps and only diagno
         config: {
           ...policy.config,
           goal: 'Improve',
-          tasks: 'dev',
+          ...(reliability
+            ? {
+                dataset: { trainTaskIds: ['dev'] },
+                minRange: 0.1,
+                itemMetric: 'score',
+              }
+            : { tasks: 'dev' }),
           rounds: 1,
           maxPairs: 3,
         },
@@ -194,22 +367,29 @@ test('adaptive and reliability examples resume within their caps and only diagno
           }
           if (binding === 'verifier') {
             diagnoses++;
+            const first = diagnoses === 1;
+            const refs = first ? ['m1'] : volatile ? ['m2'] : ['m2', 'm3'];
             assert.deepEqual(input.subject, {
               candidateRef: 'base',
-              measurementRefs: ['m2'],
+              measurementRefs: refs,
             });
-            assert.deepEqual(input.comparisons.previous, {
-              candidateRef: 'base',
-              measurementRefs: ['m1'],
-            });
-            return { trainingAnalysis: { evidenceRefs: ['m2', 'm1'] } };
+            if (!first && volatile) {
+              assert.deepEqual(input.comparisons?.previous, {
+                candidateRef: 'base',
+                measurementRefs: ['m1'],
+              });
+            } else {
+              assert.equal(input.comparisons, undefined);
+            }
+            return {
+              trainingAnalysis: {
+                evidenceRefs: input.comparisons ? [...refs, 'm1'] : refs,
+              },
+            };
           }
           if (binding === 'proposer') {
             proposals++;
-            assert.equal(
-              !!input.observations?.trainingAnalysis,
-              reliability && volatile,
-            );
+            assert.equal(!!input.observations?.trainingAnalysis, reliability);
             return { status: 'created', candidateRef: 'edit' };
           }
           assert.equal(binding, 'selector');
@@ -248,7 +428,7 @@ test('adaptive and reliability examples resume within their caps and only diagno
       assert.equal(result.candidateRef, blocked ? 'base' : 'edit');
       assert.equal(result.decision, 'development-only');
       assert.equal(proposals, 1);
-      assert.equal(diagnoses, Number(reliability && volatile));
+      assert.equal(diagnoses, reliability ? 2 : 0);
       assert.equal(
         evaluations,
         volatile ? (reliability ? 7 : blocked ? 5 : 9) : 5,

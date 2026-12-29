@@ -87,7 +87,7 @@ Reflection edits the authorized draft `candidate/policy/policy.ts` directly. The
 
 Use `policy_validate` and `policy_diff` to preview the edit. Before activation the Runtime runs the revised code on a copy of the current checkpoint state until it requests plugins, checkpoints again or returns a result. The preview dispatches no calls and commits no checkpoints. A failed check leaves the current version active. An accepted revision takes over the pending state in the same experiment. The preview cannot check logic that depends on future plugin results. Failures after dispatch do not trigger automatic rollback.
 
-Keep declarations, checkpoint names, state schema and triggers fixed. The default loop trigger counts checkpoints. To grant only plugin parameter tuning, omit the Policy target. Memory is off by default for TS.
+Keep declarations, checkpoint names, state schema and triggers fixed. The default loop trigger counts checkpoints. To grant only plugin parameter tuning, omit the Policy target. TS and YAML share the same [Memory](memory.md) defaults. Memory is enabled with a tool-capable Agent and disabled with no Agent or only text-only Pi workers.
 
 For Reflection and Memory, use a checkpoint name in an `after-step` trigger to choose when to run. Filter calls with `evidence.includeBindings` or `evidence.excludeBindings`. The `includeSteps` and `excludeSteps` filters require YAML step IDs.
 
@@ -104,7 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
+The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. By default, neither command runs the Policy or calls an Agent. Add `--cases policy-cases.yaml` to the second command to execute trusted TypeScript against [sample inputs and expected results](../../../skills/arsi/examples/minimal/policy-cases.yaml).
 
 ## What a YAML Policy file contains
 
@@ -120,7 +120,7 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 | `input`               | Supply input defaults, which can reference the Application's initial candidate.                                                 |
 | `require`             | Declare binding names and their public contracts, such as `evaluator` requiring `contract.agentbench`.                          |
 | `defaults.bindings`   | Supply default plugins and configuration that the Recipe can override.                                                          |
-| `defaults.memory` | Memory is on by default. Set `false` to disable it or supply a `configFile` to customize it. |
+| `defaults.memory` | Enabled by default with a tool-capable Agent. Inline settings such as `evidence` and `targets`, or use `configFile`. Set `false` to disable. Supply `categories` for initial project headings or let Dreaming derive them from findings. |
 | `defaults.reflection` | Supply an optional preset with `{ configFile: ./reflection.yaml }`. Only a Recipe can enable Reflection. |
 | `state_schema`        | Define shared-state fields and types when the flow needs state.                                                                 |
 | `state`               | Set initial shared-state values; expressions can read `input`, `application`, and `config`.                                     |

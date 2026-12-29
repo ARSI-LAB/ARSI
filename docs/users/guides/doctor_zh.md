@@ -28,6 +28,8 @@ arsi doctor agent codex --model <id> --json
 
 Codex 模型目录查询、工作区检查和原生诊断都使用[新实验的 Codex 会话目录](configuration_zh.md#codex-会话目录)。如果桌面端已登录但 Doctor 报错，请检查该目录下的配置和登录状态。
 
+`edit-workspace` 适用于通过 Codex 交付文件的 `proposer.agent` 和使用 `agentRef` 显式指定该 Agent 的其他 `proposer.*` 绑定。Doctor 打开审批策略为 `never` 的临时 `workspace-write` 会话，通过 app-server 的 `command/exec` 使用当前权限配置或会话返回的沙盒策略。Shell 在临时项目内把随机内容从一个文件复制到另一个文件。命令退出码为零、输出与落盘内容均匹配才算通过。命令接口不受支持、未返回结果或沙盒初始化失败都会使检查失败。Windows 错误 `1223` 表示沙盒安装助手被取消，请检查该 Agent 的 Codex 会话目录所用的沙盒选项和初始化状态。
+
 ### Node.js SDK
 
 ```js
@@ -128,7 +130,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
 | `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 仅查询模型列表，不发送推理请求。网关可能支持别名或动态路由，合法列表未列出所选模型时标记为 `unchecked`。服务不可达、认证被拒或列表格式异常仍判定失败。 |
-| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对编辑文件的 `proposer.agent`，`edit-workspace` 会打开临时 Codex 会话，检查实际生效的沙盒和审批策略，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
+| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对于编辑文件的提案器，`edit-workspace` 会在临时工作区验证实际生效的沙盒、审批策略和 Shell 文件读写，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
 | `agent.opencode`          | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                          |

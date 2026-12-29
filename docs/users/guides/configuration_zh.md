@@ -21,6 +21,8 @@
 
 简写配置统一使用 `algorithm: greedy`。对应的 `policy.greedy` 在相同任务上比较新候选和当前最优候选，默认按 `successRate` 选优，平分保留原候选。用 `optimization.editable` 指定优化对象。
 
+Greedy 简写与完整 Recipe 使用相同的顶层 `memory` 设置。支持工具的 Worker 默认启用 [Memory](memory_zh.md)，纯文本 Pi 默认关闭。设置 `memory: false` 可关闭记录、查询和结束时的 Dreaming。
+
 | 可编辑范围        | 允许的改动                                                                                                                    |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | `[skill]`         | 创建或修改 Skill 的 Markdown 文件。即使提供源码，工程也保持只读。                                                             |
@@ -141,9 +143,9 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 用 `id` 选择已注册的 Policy，或用 `file` 指定相对于 Recipe 的 YAML 或 TS 文件。按需填写 `config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
 | `policyExecution` | TS 必填 | 允许可信的 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 在 Runtime 进程中执行。 | 仅对可信源码和在线修订设置 `{ trust: cooperative }`。 |
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
-| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。未配置 `evaluationProtocol` 时可加 `baselineMeasurementRef`，要求初始候选的测量完整、成功，且两次测量的 `comparisonKey` 相同、非空。使用标准指针或省略 `delivery` 时，若 TypeScript Policy 返回的三个顶层引用均非空，也会自动校验基线。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
-| `memory`        | 否   | 启用 Session 记录和 Global 查询。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
+| `memory` | 否 | 控制 Session 记录、查询和 Dreaming。 | 省略时沿用 Policy 设置。用 `false` 关闭，`true` 开启，或用 `{ configFile: ./memory.yaml }` 整体替换设置。见 [Memory](memory_zh.md)。 |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
 | `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
 | `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |

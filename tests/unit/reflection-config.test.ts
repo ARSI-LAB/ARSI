@@ -264,6 +264,13 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
   assert.equal('goalFile' in recipe.memory, false);
 });
 
+test('an Agent-free Policy does not acquire a model dependency by default', async (t) => {
+  const f = await fixture(t, []);
+  const recipe = await f.load({});
+  assert.equal(recipe.memory, undefined);
+  assert.equal(recipe.bindings._evolutionAgent, undefined);
+});
+
 for (const agents of [[], ['first', 'second']]) {
   test(`evolution synthesizes one Pi binding for ${agents.length} declared Agents`, async (t) => {
     const f = await fixture(t, agents);
@@ -271,7 +278,10 @@ for (const agents of [[], ['first', 'second']]) {
     assert.equal(disabled.reflection, undefined);
     assert.equal(disabled.bindings._evolutionAgent, undefined);
     object(f.policy.defaults).reflection = reflectionFile;
-    const recipe = await f.load({ reflection: true });
+    const recipe = await f.load({
+      reflection: true,
+      ...(agents.length === 0 ? { memory: true } : {}),
+    });
     assert.equal(recipe.memory?.config.agentRef, '_evolutionAgent');
     assert.equal(recipe.reflection?.config.agentRef, '_evolutionAgent');
     const agent = recipe.bindings._evolutionAgent;
@@ -533,6 +543,47 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   );
 });
 
+test('inline Memory defaults preserve file semantics, paths and explicit overrides', async (t) => {
+  const f = await fixture(t);
+  const defaults = object(f.policy.defaults);
+  const settings = {
+    implementation: { ref: 'memory.test', config: { guide: './inherited.md' } },
+    evidence: { view: 'execution', excludeSteps: ['search'] },
+    targets: { include: ['proposer'] },
+  };
+  defaults.memory = settings;
+  const inline = await f.load({});
+  assert.equal(inline.memory?.config.guide, join(f.policyDir, 'inherited.md'));
+  assert.deepEqual(inline.memory?.consumers, ['proposer']);
+  assert.deepEqual(inline.memory?.observe.excludeSteps, ['steps/search']);
+  assert.equal(
+    (await f.load({ memory: true })).memory?.digest,
+    inline.memory?.digest,
+  );
+  assert.equal((await f.load({ memory: false })).memory, undefined);
+
+  await writeFile(join(f.recipeDir, 'custom.yaml'), 'library: separate\n');
+  const custom = await f.load({ memory: { configFile: './custom.yaml' } });
+  assert.equal(custom.memory?.library, 'separate');
+  assert.equal(custom.memory?.evidenceView, 'training');
+
+  const file = { configFile: './legacy.yaml' };
+  await writeFile(join(f.policyDir, 'legacy.yaml'), JSON.stringify(settings));
+  defaults.memory = file;
+  assert.equal((await f.load({})).memory?.digest, inline.memory?.digest);
+  const invalidSettings: JsonObject[] = [
+    { ...settings, ...file },
+    { targets: { unknown: [] } },
+    {},
+  ];
+  for (const invalid of invalidSettings) {
+    defaults.memory = invalid;
+    await assert.rejects(f.load({}), /defaults\.memory/);
+  }
+  defaults.memory = { targets: { include: ['missing'] } };
+  await assert.rejects(f.load({}), /memory\.targets\.include.*missing/);
+});
+
 test('Recipe toggles preserve or replace a Policy file and skip disabled configuration', async (t) => {
   const f = await fixture(t);
   object(f.policy.defaults).memory = { configFile: './memory.yaml' };
@@ -689,14 +740,14 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   assert.equal('goal' in memory, false);
   assert.equal('goalFile' in memory, false);
   assert.equal(await readFile(reflection.goalFile, 'utf8'), reflection.goal);
-  const empty = await f.load({});
-  const emptyLock = await lockDefinition(
-    empty,
+  const enabled = await f.load({ memory: true });
+  const defaultLock = await lockDefinition(
+    enabled,
     f.registry,
     store,
     join(f.root, 'empty-lock'),
   );
-  const defaults = parseLockedConfig('memory', emptyLock.memory!);
+  const defaults = parseLockedConfig('memory', defaultLock.memory!);
   assert.equal(defaults.library, 'default');
   assert.equal(defaults.maxMaterialBytes, 262144);
   assert.equal(defaults.writers, undefined);

@@ -9,7 +9,7 @@ The Recipe binds plugins, the Policy orchestrates the steps that call them, and 
 
 Use `mode` and `userInstructions` in that file to judge what this experiment needs. A Memory or Reflection rejection by itself is a recorded outcome. For `evolution-failed`, inspect the referenced evolution records and diagnose repeated failures. The result is committed. Repair only for future cycles within your authority. Never replay or alter a committed result. Diagnose `task-failed`, `call-failed`, `call-unknown`, `experiment-failed` or `process-exit` incidents, including failures during evolution.
 
-Follow `incident.interruptedCalls` to the relevant receipts. A parent may have handled a child failure, so check what the fallback delivered. A startup crash can precede the experiment record and receipts. Check the locked definition (`experiment.json`), later definitions and checkpoints (`runtime/`) and artifacts (`artifacts/`) under `<dataDirectory>/experiments/<experimentId>/`.
+Check `receipts` in `./incident.json` for each interrupted call. A successful parent can record a failed measurement. Match a release to the same parent attempt and instance. Missing evidence leaves the outcome unconfirmed. A successful release alone cannot establish safe replay. A startup crash can precede the experiment record and receipts. Check the locked definition (`experiment.json`), later definitions and checkpoints (`runtime/`) and artifacts (`artifacts/`) under `<dataDirectory>/experiments/<experimentId>/`.
 
 ## Establish what failed
 

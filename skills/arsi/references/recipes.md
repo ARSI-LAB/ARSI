@@ -14,7 +14,7 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 
 ## Memory and Reflection
 
-In new Recipes, write `reflection: false` unless the user explicitly requests Reflection. Omit `memory` unless requested so the Policy default applies. Preserve existing settings in supplied Recipes unless the user asks to change them. For “enable Memory and Reflection and observe their effects”, the entire addition is
+In new Recipes, write `reflection: false` unless the user explicitly requests Reflection. Omit `memory` unless requested so the Policy default applies. When neither declares Memory, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Preserve existing settings in supplied Recipes unless the user asks to change them. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
 memory: true

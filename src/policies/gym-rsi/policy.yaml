@@ -80,7 +80,9 @@ require:
   promotion:
     contract: contract.gym
 defaults:
-  memory: { configFile: ./memory.yaml }
+  memory:
+    evidence:
+      excludeSteps: [baseline, baseline_score, validate, promotion]
   reflection: { configFile: ./reflection.yaml }
   bindings:
     agent:

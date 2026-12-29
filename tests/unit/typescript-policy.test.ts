@@ -23,13 +23,16 @@ import {
   RuntimeContext,
   OperationRejectedError,
   agentContract,
+  gridProposerContract,
   type OperationDefinition,
   type JsonObject,
 } from '../../src/contracts/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
+import { registerMemory } from '../helpers/memory-agent.js';
 import { Policy } from '../../src/runtime/policy/policy.js';
+import { assertRetryShape } from '../../src/runtime/manager/retry.js';
 
 const trust = {
   trust: 'cooperative' as const,
@@ -60,6 +63,7 @@ const recipe: JsonObject = {
     editor: { plugin: 'agent.editor' },
   },
 };
+const reflectionRecipe = { ...recipe, memory: false };
 function editor(edit: (cwd: string) => Promise<void>): OperationDefinition {
   return {
     id: 'agent.editor',
@@ -157,7 +161,7 @@ export default definePolicy({
   await writeFile(
     join(root, 'recipe.yaml'),
     JSON.stringify({
-      ...recipe,
+      ...reflectionRecipe,
       reflection: { configFile: './reflection.yaml' },
     }),
   );
@@ -237,7 +241,7 @@ export default definePolicy({
   const folder = join(root, 'export');
   await f.manager.exportStrategy(revisionRef, folder);
   const imported = await Recipe.fromJSON(
-    { ...recipe, policy: { package: folder } },
+    { ...reflectionRecipe, policy: { package: folder } },
     f.manager.options.registry,
     { sourcePath: join(root, 'recipe.yaml') },
   );
@@ -319,7 +323,7 @@ for (const scenario of [
     await writeFile(
       join(root, 'recipe.yaml'),
       JSON.stringify({
-        ...recipe,
+        ...reflectionRecipe,
         reflection: { configFile: './reflection.yaml' },
       }),
     );
@@ -362,7 +366,7 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
     'trigger: { on: after-step, step: after-propose }\n',
   );
   const loaded = await Recipe.fromJSON(
-    { ...recipe, reflection: { configFile: './config.yaml' } },
+    { ...reflectionRecipe, reflection: { configFile: './config.yaml' } },
     f.manager.options.registry,
     { sourcePath: join(root, 'recipe.yaml') },
   );
@@ -384,7 +388,7 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
     );
     await assert.rejects(
       Recipe.fromJSON(
-        { ...recipe, [kind]: { configFile: './config.yaml' } },
+        { ...reflectionRecipe, [kind]: { configFile: './config.yaml' } },
         f.manager.options.registry,
         { sourcePath: join(root, 'recipe.yaml') },
       ),
@@ -393,6 +397,136 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
       ),
     );
   }
+});
+
+test('grid calls use the typed cursor contract and reject Recipe settings before launch', () => {
+  const compile = (typescript: string) =>
+    new Policy(
+      { typescript },
+      { contracts: { contract: () => gridProposerContract } },
+    );
+  const grid = `import { definePolicy } from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.grid', require: { grid: 'contract.proposer-grid' },
+  async run(ctx) {
+    const parent = ctx.application.initialCandidate;
+    const point = await ctx.invoke('grid', { parent, cursor: 0 });
+    return { ref: point.status === 'candidate' ? point.candidateRef : parent };
+  },
+});`;
+  compile(grid);
+  for (const extra of ["path: 'tuning.json'", 'searchSpace: []'])
+    assert.throws(
+      () => compile(grid.replace('cursor: 0', 'cursor: 0, ' + extra)),
+      /path|searchSpace/,
+    );
+  assert.throws(
+    () => compile(grid.replace("=== 'candidate'", "=== 'exhausted'")),
+    /candidateRef/,
+  );
+});
+
+test('an exhausted grid cannot repeat the same checkpoint without progress', async () => {
+  const typescript = `import { definePolicy } from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.grid', require: { grid: 'contract.proposer-grid' },
+  async run(ctx, state?: {cursor: number, done: boolean}) {
+    if (!state) return ctx.checkpoint({cursor: 4, done: false});
+    if (state.done) return {reached: false};
+    const point = await ctx.invoke('grid', {
+      parent: ctx.application.initialCandidate, cursor: state.cursor,
+    });
+    if (point.status === 'exhausted') return ctx.checkpoint(state);
+    return {reached: true};
+  },
+});`;
+  let calls = 0;
+  function run(source: string) {
+    const policy = new Policy(
+      { typescript: source },
+      { contracts: { contract: () => gridProposerContract } },
+    );
+    return policy.execute({
+      policyExecution: trust,
+      application: { initialCandidate: 'base' },
+      context: new RuntimeContext().extend({
+        signal: new AbortController().signal,
+      }),
+      async invoke() {
+        assert.equal(++calls, 1, 'the exhausted cursor was requested again');
+        return { status: 'exhausted', nextCursor: 4, totalCandidates: 4 };
+      },
+      async checkpoint() {},
+    });
+  }
+  await assert.rejects(run(typescript), /unchanged checkpoint.*exhausted/);
+  calls = 0;
+  assert.deepEqual(
+    await run(
+      typescript.replace(
+        'ctx.checkpoint(state)',
+        'ctx.checkpoint({...state, done: true})',
+      ),
+    ),
+    { reached: false },
+  );
+});
+
+test('an unrelated contract can poll across unchanged checkpoints', async () => {
+  const contract = {
+    id: 'contract.poll',
+    input_schema: true,
+    output_schema: true,
+  };
+  const policy = new Policy(
+    {
+      typescript: `import {definePolicy} from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.poll', require: { poll: 'contract.poll' },
+  async run(ctx, state?: { waiting: boolean }) {
+    if (!state) return ctx.checkpoint({waiting:true});
+    const value = await ctx.invoke('poll', {});
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.status === 'ready')
+      return {ready:true};
+    return ctx.checkpoint(state);
+  },
+});`,
+    },
+    { contracts: { contract: () => contract } },
+  );
+  let calls = 0;
+  const result = await policy.execute({
+    policyExecution: trust,
+    application: { initialCandidate: 'original' },
+    context: new RuntimeContext().extend({
+      signal: new AbortController().signal,
+    }),
+    async invoke() {
+      return { status: ++calls === 1 ? 'exhausted' : 'ready' };
+    },
+    async checkpoint() {},
+  });
+  assert.deepEqual(result, { ready: true });
+  assert.equal(calls, 2);
+});
+
+test('an older TS snapshot retains its implicit Memory opt-out across retry and revision', async (t) => {
+  const f = await managerFixture(async () => ({}), {
+    plugins: [editor(async () => {})],
+  });
+  t.after(f.dispose);
+  const contracts = f.manager.options.registry;
+  const fresh = () => new Policy({ typescript: source }, { contracts });
+  const snapshot = fresh().toJSON();
+  snapshot.defaults = { memory: false };
+  const restored = new Policy(snapshot, { contracts });
+  assertRetryShape({ policy: snapshot }, restored);
+  const revised = restored.withBody({
+    source: source.replace("'evaluate'", "'check'"),
+    state_schema: restored.stateSchema,
+  });
+  assert.equal(revised.defaults.memory, false);
+  assert.equal(fresh().defaults.memory, undefined);
 });
 
 test('static checks reject type errors, undeclared calls and incompatible revisions', async (t) => {
@@ -585,7 +719,7 @@ test('restore replays only unfinished operations and fails closed on divergence'
   assert.equal(calls, 2);
 });
 
-test('policy check validates the selected file without running it and missing selections never invoke an Agent', async (t) => {
+test('policy check only exercises branches for --cases and never dispatches scripted plugin calls', async (t) => {
   let called = 0;
   const f = await managerFixture(
     async () => {
@@ -593,6 +727,7 @@ test('policy check validates the selected file without running it and missing se
       return {};
     },
     {
+      register: registerMemory,
       plugins: [
         editor(async () => {
           called++;
@@ -627,6 +762,52 @@ test('policy check validates the selected file without running it and missing se
   await assert.rejects(
     command('policy', 'check', other, '--recipe', path),
     /different Policy/,
+  );
+  const cases = join(root, 'cases.yaml');
+  const example = {
+    name: 'second step confirms the proposal',
+    initialCandidate: 'original',
+    calls: [
+      {
+        binding: 'driver',
+        input: { action: 'propose' },
+        output: { id: 'new' },
+      },
+      {
+        binding: 'driver',
+        input: { action: 'evaluate', candidate: { id: 'new' } },
+        output: { candidateRef: null, measurementRef: null },
+      },
+    ],
+    expect: { candidateRef: null, measurementRef: null },
+  };
+  const check = () =>
+    command('policy', 'check', output, '--recipe', path, '--cases', cases);
+  await writeFile(cases, JSON.stringify({ cases: [example] }));
+  await assert.rejects(
+    command('policy', 'check', output, '--cases', cases),
+    /requires --recipe/,
+  );
+  const checked = await check();
+  assert.deepEqual(object(JSON.parse(string(checked.stdout))).cases, [
+    { name: example.name, calls: 2, checkpoints: 1 },
+  ]);
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...recipe,
+      delivery: {
+        candidateRef: '/candidateRef',
+        measurementRef: '/measurementRef',
+      },
+    }),
+  );
+  await assert.rejects(
+    check(),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.cause instanceof Error &&
+      /Required final measurement/.test(error.cause.message),
   );
   await writeFile(path, JSON.stringify({ ...recipe, policy: undefined }));
   await assert.rejects(f.run(), /policy/);

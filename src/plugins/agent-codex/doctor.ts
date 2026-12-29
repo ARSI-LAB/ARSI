@@ -109,15 +109,20 @@ export function checkCodexAgent(
   };
 
   const needsEdits = Object.values(context.recipe.bindings).some(
-    ({ pluginId, config }) =>
-      pluginId === 'proposer.agent' &&
-      (config.agentRef ?? 'agent.default') === context.binding.name &&
-      config.delivery !== 'skill',
+    ({ pluginId, config }) => {
+      if (!pluginId.startsWith('proposer.') || config.delivery === 'skill')
+        return false;
+      // Only the built-in proposer has an implicit default Agent binding.
+      const agent =
+        config.agentRef ??
+        (pluginId === 'proposer.agent' ? 'agent.default' : undefined);
+      return agent === context.binding.name;
+    },
   );
   const workspaceRule: DoctorRule = {
     id: 'edit-workspace',
     reason:
-      'Codex must accept a non-interactive workspace-write session for file delivery.',
+      'Codex must run a non-interactive sandboxed shell and read and write the temporary workspace.',
     async check(signal) {
       if (!command || !options) return false;
       const directory = await mkdtemp(join(context.directory, 'codex-edit-'));

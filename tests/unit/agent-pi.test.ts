@@ -463,6 +463,22 @@ test('Pi text-only workers expose no native tools and reject Memory tools before
   assert.equal(fixture.requests.length, 1);
 });
 
+test('Pi receives Memory guidance in the first model request and can finish without a lookup', async (t) => {
+  const f = await modelFixture([{ content: 'done' }]);
+  t.after(() => f.close());
+  const memory = await fixtureMemory(f.services);
+  assert.deepEqual(await f.runReview(memory), { text: 'done' });
+  assert.equal(f.requests.length, 1);
+  const messages = f.requests[0]!.messages as JsonObject[];
+  const prompt = JSON.stringify(
+    messages.find((m) => m.role === 'user')?.content,
+  );
+  assert.match(prompt, /`session_query`/);
+  assert.match(prompt, /`global_query`/);
+  assert.doesNotMatch(prompt, /write_session_note/);
+  assert.deepEqual(memory.queries, []);
+});
+
 test('Pi exposes optional Memory tools without injecting findings into a new task', async (t) => {
   const fixture = await modelFixture([
     { tool: { name: 'global_query', arguments: '{"keyword":"batch"}' } },

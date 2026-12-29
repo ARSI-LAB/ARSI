@@ -30,7 +30,9 @@ import {
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
+import { registerMemory } from '../helpers/memory-agent.js';
 import { Policy } from '../../src/runtime/policy/policy.js';
+import { assertRetryShape } from '../../src/runtime/manager/retry.js';
 
 const trust = {
   trust: 'cooperative' as const,
@@ -61,6 +63,7 @@ const recipe: JsonObject = {
     editor: { plugin: 'agent.editor' },
   },
 };
+const reflectionRecipe = { ...recipe, memory: false };
 function editor(edit: (cwd: string) => Promise<void>): OperationDefinition {
   return {
     id: 'agent.editor',
@@ -158,7 +161,7 @@ export default definePolicy({
   await writeFile(
     join(root, 'recipe.yaml'),
     JSON.stringify({
-      ...recipe,
+      ...reflectionRecipe,
       reflection: { configFile: './reflection.yaml' },
     }),
   );
@@ -238,7 +241,7 @@ export default definePolicy({
   const folder = join(root, 'export');
   await f.manager.exportStrategy(revisionRef, folder);
   const imported = await Recipe.fromJSON(
-    { ...recipe, policy: { package: folder } },
+    { ...reflectionRecipe, policy: { package: folder } },
     f.manager.options.registry,
     { sourcePath: join(root, 'recipe.yaml') },
   );
@@ -320,7 +323,7 @@ for (const scenario of [
     await writeFile(
       join(root, 'recipe.yaml'),
       JSON.stringify({
-        ...recipe,
+        ...reflectionRecipe,
         reflection: { configFile: './reflection.yaml' },
       }),
     );
@@ -363,7 +366,7 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
     'trigger: { on: after-step, step: after-propose }\n',
   );
   const loaded = await Recipe.fromJSON(
-    { ...recipe, reflection: { configFile: './config.yaml' } },
+    { ...reflectionRecipe, reflection: { configFile: './config.yaml' } },
     f.manager.options.registry,
     { sourcePath: join(root, 'recipe.yaml') },
   );
@@ -385,7 +388,7 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
     );
     await assert.rejects(
       Recipe.fromJSON(
-        { ...recipe, [kind]: { configFile: './config.yaml' } },
+        { ...reflectionRecipe, [kind]: { configFile: './config.yaml' } },
         f.manager.options.registry,
         { sourcePath: join(root, 'recipe.yaml') },
       ),
@@ -467,6 +470,25 @@ export default definePolicy({
     ),
     { reached: false },
   );
+});
+
+test('an older TS snapshot retains its implicit Memory opt-out across retry and revision', async (t) => {
+  const f = await managerFixture(async () => ({}), {
+    plugins: [editor(async () => {})],
+  });
+  t.after(f.dispose);
+  const contracts = f.manager.options.registry;
+  const fresh = () => new Policy({ typescript: source }, { contracts });
+  const snapshot = fresh().toJSON();
+  snapshot.defaults = { memory: false };
+  const restored = new Policy(snapshot, { contracts });
+  assertRetryShape({ policy: snapshot }, restored);
+  const revised = restored.withBody({
+    source: source.replace("'evaluate'", "'check'"),
+    state_schema: restored.stateSchema,
+  });
+  assert.equal(revised.defaults.memory, false);
+  assert.equal(fresh().defaults.memory, undefined);
 });
 
 test('static checks reject type errors, undeclared calls and incompatible revisions', async (t) => {
@@ -667,6 +689,7 @@ test('policy check only exercises branches for --cases and never dispatches scri
       return {};
     },
     {
+      register: registerMemory,
       plugins: [
         editor(async () => {
           called++;

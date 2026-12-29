@@ -14,14 +14,14 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 
 ## Memory and Reflection
 
-Omit each unrequested key in a new Recipe. Omitted Memory follows the Policy default. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+Omit each unrequested key in a new Recipe. YAML, TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
 memory: true
 reflection: true
 ```
 
-Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
 
 Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
 

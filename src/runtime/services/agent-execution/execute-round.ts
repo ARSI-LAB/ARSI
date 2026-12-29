@@ -156,9 +156,18 @@ export async function executeAgentRound(
   }
   let succeeded = false;
   try {
+    // Keep the admitted task and its recovery digest intact. A resumed session
+    // already has the instructions, while a fresh fallback needs its own copy.
+    const input = structuredClone(request);
+    if (!input.sessionId) {
+      const guidance = internal?.initialGuidance?.(
+        (name) => tools.has(name) && internal.handles(name),
+      );
+      if (guidance) input.message = guidance + '\n\n' + input.message;
+    }
     const reply = object(
       await operation.execute(
-        structuredClone(request),
+        input,
         context.extend({
           callAgentTool,
           [agentToolProject]: internal?.project,

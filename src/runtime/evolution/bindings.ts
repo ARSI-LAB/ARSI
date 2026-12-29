@@ -20,6 +20,7 @@ import type {
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
 import { object } from '../../shared/json.js';
 import type { ReadScope } from './session-reader.js';
+import { isTextOnlyAgent } from '../loaders/agent-binding.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { ManagedEvents } from '../services/events.js';
 import { MemoryDelivery } from './memory-delivery.js';
@@ -98,7 +99,9 @@ export function prepareEvolutionAgents(
   );
   const hook = events.prepare('_memoryDelivery', 'last');
   hook.event.on('rsi/before-agent-invoke', (event, next) =>
-    delivery.prepare(event, next),
+    isTextOnlyAgent(recipe.bindings[event.agentRef])
+      ? next()
+      : delivery.prepare(event, next),
   );
   events.activate(hook);
   return { preparation: delivery };

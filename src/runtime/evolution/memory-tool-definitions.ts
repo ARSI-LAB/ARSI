@@ -31,7 +31,7 @@ const detail = {
   offset: { type: 'integer', minimum: 0 },
 };
 function tool(
-  name: string,
+  name: keyof typeof readHints | 'write_session_note',
   description: string,
   properties: JsonObject,
   required: string[] = [],
@@ -47,6 +47,31 @@ function tool(
     },
   };
 }
+
+const readHints = {
+  session_index: 'lists visible sessions in this experiment.',
+  session_query:
+    'searches Session Memory for earlier attempts, measurements, decisions, and related materials.',
+  global_index: 'lists shared topics and categories across experiments.',
+  global_query:
+    'searches Global Memory by keyword or condition for past successes and failures. It can show linked evidence and candidate source snapshots when available.',
+};
+
+export function memoryGuidance(
+  available: (name: string) => boolean,
+): string | undefined {
+  const hints = Object.entries(readHints)
+    .filter(([name]) => available(name))
+    .map(([name, hint]) => `- \`${name}\` ${hint}`);
+  if (!hints.length) return;
+  return [
+    'Memory tools are available. You decide whether, when, and how to use them.',
+    ...hints,
+    'Consider Memory when exploring an unfamiliar problem, comparing approaches, forming hypotheses, or avoiding known pitfalls.',
+    'Treat past findings as hypotheses. Check the evidence and verify that they apply to the current task and environment before relying on them.',
+  ].join('\n');
+}
+
 export function memoryTools(writable: boolean): AgentTool[] {
   return [
     tool(

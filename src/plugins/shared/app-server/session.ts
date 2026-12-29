@@ -32,6 +32,7 @@ import type {
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
 import { type AppServerCommand, runAppServerProcess } from './process.js';
+import { workspaceFailure, workspaceProbe } from './workspace-probe.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
 
@@ -106,7 +107,7 @@ export async function runSession(
   }
 }
 
-/** Exercise the same ephemeral editing handshake without sending a model turn. */
+/** Exercise editing permissions and file I/O without sending a model turn. */
 export async function probeCodexWorkspace(
   options: Omit<SessionOptions, 'backend' | 'request' | 'record'>,
 ): Promise<void> {
@@ -128,6 +129,8 @@ async function runSessionAttempt(
   const observations = appServerObservations(backend, record);
   const observe = observeNative(observations.observe, record, options.signal);
   let threadId = '';
+  let probe: Awaited<ReturnType<typeof workspaceProbe>> | undefined;
+  let workspaceVerified = false;
   let response = '';
   let provisional = false;
   let result: AgentOutput | undefined;
@@ -277,6 +280,14 @@ async function runSessionAttempt(
           `${name} session is unavailable`,
         );
       if (message.error) {
+        if (!markSubmitted) {
+          throw workspaceFailure(
+            JSON.stringify(message.error),
+            probe
+              ? 'Codex rejected the sandboxed command/exec probe. Check CLI support and permissions.'
+              : 'Codex could not initialize the editing session. Check the Codex home and configuration.',
+          );
+        }
         const reason = `${name} app-server request failed${redact(nativeError(message.error))}`;
         const code = object(message.error).code;
         if (code === -32600 || code === -32601 || code === -32602)
@@ -344,7 +355,11 @@ async function runSessionAttempt(
             'Codex did not confirm a non-interactive writable workspace. Check the native Codex sandbox settings.',
           );
         threadId = string(object(configuration.thread).id);
-        if (!markSubmitted) return true;
+        if (!markSubmitted) {
+          probe = await workspaceProbe(options.directory, configuration);
+          send({ id: 5, method: 'command/exec', params: probe.params });
+          return;
+        }
         record({
           runId: 'main',
           native: { sessionId: threadId },
@@ -374,6 +389,10 @@ async function runSessionAttempt(
             cwd: options.directory,
           },
         });
+      } else if (probe && message.method === undefined && message.id === 5) {
+        await probe.verify(message.result);
+        workspaceVerified = true;
+        return true;
       } else if (
         message.method === 'item/tool/call' &&
         message.id !== undefined
@@ -451,7 +470,7 @@ async function runSessionAttempt(
     launchConfig,
     options.options,
   ).finally(observations.flush);
-  if (!markSubmitted && !threadId)
-    throw new Error('Codex did not confirm a workspace');
+  if (!markSubmitted && !workspaceVerified)
+    throw new Error('Codex did not complete the sandboxed workspace check.');
   return result;
 }

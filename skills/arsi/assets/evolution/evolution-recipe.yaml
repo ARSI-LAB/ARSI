@@ -32,7 +32,6 @@ bindings:
       plugin: selector.metric,
       config: { metric: checkPhrase, direction: maximize },
     }
-memory: { configFile: ./memory.yaml }
 reflection: { configFile: ./reflection.yaml }
 budget:
   evaluationRuns: 3

@@ -6,6 +6,35 @@ This guide explains how to choose a plugin contract, define configuration, imple
 
 **Plugins provide concrete capabilities, Policies decide when to call them, and Recipes select implementations and supply configuration.** For changes to models, tasks, or prompts, start with [Configuration](configuration.md); for changes to execution steps, see [Write a Policy](writing-policies.md). Consider writing a custom plugin when those options do not meet your needs.
 
+## Write a business plugin in a Strategy
+
+Create `bindings.ts` beside `policy.ts`. The following plugin receives an array and returns a native `Map` to the caller. The Policy can use `await ctx.invoke<Map<number, number>>('rank', [5, 3])`.
+
+```ts
+import { defineBindings, definePlugin } from 'arsi/policy';
+
+const rank = definePlugin<number[], Map<number, number>>({
+  concurrency: 1,
+  execute(values, ctx) {
+    ctx.state.visits = Number(ctx.state.visits ?? 0) + 1;
+    return new Map(values.map((value, i) => [i, value]));
+  },
+  observe({ output }) {
+    return { size: output.size };
+  },
+});
+
+export default defineBindings({ rank });
+```
+
+Set `concurrency` to bound overlapping calls to one binding. Identical inputs produce independent samples, charges and records. Nested calls use `ctx.invoke`, or declare `inject: ['rank']` and call `ctx.services.rank.invoke([5, 3])`. Runtime rejects circular waits. Pass `{ signal }` to cancel one call and check `ctx.signal` in the plugin.
+
+Each binding has JSON state in `ctx.state`, saved with the Strategy checkpoint. Use `ctx.workspace` for binding files and `ctx.sharedWorkspace` for shared files. To manage instance resources, implement `create(config, context)` and return an object with `execute` and an optional `dispose`. Preparation allows event registration. Business services are available during execution.
+
+Use `observe` for a small JSON view. Runtime redacts this view and marks unavailable, oversized or failed observations in the record. Recovery never replays native results. Use `ctx.facts.get`, `list` and `iterate` to read delivered and authorized calls, candidates and measurements. Pagination and filters use the same visibility rules. Store JSON through `ctx.artifacts.put` and use authorized handles with `read`.
+
+Only run trusted Strategies. Their code runs in the Runtime process with access to its environment and filesystem. Separately registered public plugins also follow the contract and lifecycle requirements below.
+
 ## Choose a public contract
 
 Choose a contract based on the work your plugin will do. The contract defines the call's input and output; the plugin supplies the implementation and its configuration. When an existing contract meets your needs, reuse its object and types:
@@ -170,18 +199,6 @@ Runtime validates the input against the contract before calling `execute(input, 
 | `execute(input, context)` | Perform one business call.                                                                | Required; asynchronously return output matching the public contract. `input` contains the data for this call. |
 | `dispose()`               | Release instance-owned processes, connections, listeners, and other long-lived resources. | Required; complete cleanup asynchronously. May be empty when there are no resources.                          |
 
-### Dynamic plugins in the Runtime process
-
-The built-in `PluginExecutor` imports each sealed package into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` for sealed resources. The process working directory stays unchanged.
-
-Only enable code you trust with the Runtime's memory, environment and filesystem access. Grants apply to calls made through the Runtime API. A plugin can still interfere with the process, read host secrets or terminate the experiment directly. Keep code and tests cooperative, check `context.signal`, avoid blocking the event loop and clean up in `dispose`. A timeout revokes service access and retires the instance. It cannot forcibly interrupt synchronous code.
-
-Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
-
-Use `context.grantedServices` to check available services and `context.pluginResources` to read named resources. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
-
-Set `pluginRuntime.sourceDirectories` to locate additional source snapshots and `pluginRuntime.npm` to allow exact versions of installed packages. To edit a private copy, pass `source: true` to `plugin_scaffold` and list any shared helpers in `privateHelpers`.
-
 ## Example: Write and use a minimal Proposer
 
 This plugin always keeps the parent candidate to verify registration and calls. It does not need a model.
@@ -307,39 +324,36 @@ If no existing contract fits, use `defineContract({ id, input_schema, output_sch
 
 `registerOperation(definition)` registers both the plugin and its contract. You can also register a contract separately with `registerContract(contract)`.
 
-- Complete registration before loading the Policy. Schemas sharing a contract ID must agree. For Policy registration, see [Write a Policy](writing-policies.md#register-a-policy).
+- Complete registration before loading the Policy. Schemas sharing a contract ID must agree. For Policy registration, see [Write a Policy](writing-policies.md).
 
 ### Step 3: Use it in a Policy and Recipe
 
 #### 1. Declare the binding and call in the Policy
 
-The Policy declares binding names, and steps select a binding through `use`. Here, `proposer` is the binding name and `propose` is the step ID; read the result through `steps.propose.output`.
+Declare the binding contract in the Policy's `require` and use `ctx.invoke` in `policy.ts`. If the Policy already declares this contract, select the plugin directly in the Recipe.
 
-This is a Policy excerpt. Add it to a [complete Policy](writing-policies.md) and register it. If an existing Policy already declares a binding with the corresponding contract, select the plugin directly in the Recipe:
+```ts
+import { definePolicy } from 'arsi/policy';
 
-```yaml
-# Declare the public contract required by the proposer binding.
-require:
-  proposer:
-    contract: contract.proposer
-
-# Supply a default plugin and configuration that the Recipe can override.
-defaults:
-  bindings:
-    proposer:
-      plugin: proposer.keep-parent
-      config:
-        reason: Keep the baseline for this demonstration.
-
-# Call the plugin with the parent candidate, goal, and evidence references.
-steps:
-  - id: propose
-    type: invoke
-    use: proposer
-    with:
-      parent: ${{ application.initialCandidate }}
-      goal: Check the plugin integration.
-      evidenceRefs: []
+export default definePolicy({
+  id: 'policy.my-search',
+  require: { proposer: 'contract.proposer' },
+  defaults: {
+    bindings: {
+      proposer: {
+        plugin: 'proposer.keep-parent',
+        config: { reason: 'Keep the baseline for this demonstration.' },
+      },
+    },
+  },
+  async run(ctx) {
+    return ctx.invoke('proposer', {
+      parent: ctx.application.initialCandidate,
+      goal: 'Check the plugin integration.',
+      evidenceRefs: [],
+    });
+  },
+});
 ```
 
 #### 2. Select the plugin and configuration in the Recipe
@@ -500,7 +514,7 @@ try {
   runtime.registry.registerOperation(keepParentDefinition);
   runtime.registry.registerPolicy(
     'policy.my-search',
-    resolve('./my-extension/policy.yaml'),
+    resolve('./my-extension/policy.ts'),
   );
 
   // Assemble the Recipe with structural validation, then run it with the same Runtime.

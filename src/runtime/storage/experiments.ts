@@ -48,6 +48,7 @@ import {
 
 const byExperiment = new Set([
   'official',
+  'strategy-progress',
   'experiments',
   'definitions',
   'controls',
@@ -64,6 +65,7 @@ const publications = new Map([
   ['memory-revisions', 'memory.created'],
   ['revisions', 'revision.created'],
   ['evidence-views', 'evidence.recorded'],
+  ['strategy-artifacts', 'strategy.artifact'],
 ]);
 const folders = new Map([
   ['candidates', 'candidates'],
@@ -77,11 +79,14 @@ const folders = new Map([
   ['plugin-repairs', 'evolution/repairs'],
   ['plugin-drafts', 'evolution/drafts'],
   ['evidence-views', 'evolution/evidence'],
+  ['strategy-artifacts', 'strategy/artifacts'],
+  ['strategy-attempts', 'strategy/attempts'],
   ['checkpoint-entries', 'runtime/checkpoints/entries'],
   ['policy-trigger-checkpoints', 'runtime/checkpoints/triggers'],
 ]);
 const singleFiles = new Map([
   ['official', 'runtime/official.json'],
+  ['strategy-progress', 'strategy/progress.json'],
   ['controls', 'runtime/control.json'],
   ['watchdog-startups', 'watchdog/startup.json'],
   ['cleanup', 'runtime/cleanup.json'],

@@ -472,6 +472,12 @@ export function matchesObservedStep(
   record: JsonObject,
   steps: readonly string[] | undefined,
 ): boolean {
+  if (record.strategyCall === true)
+    return (
+      record.bindingId !== '_memory' &&
+      Array.isArray(record.stepPath) &&
+      !!steps?.includes(record.stepPath.join('/'))
+    );
   return (
     record.bindingId !== '_memory' &&
     typeof record.path === 'string' &&

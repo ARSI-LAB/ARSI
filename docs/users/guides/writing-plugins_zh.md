@@ -6,6 +6,35 @@
 
 **插件提供具体能力，Policy 决定何时调用，Recipe 选择实现并提供配置。** 如果只是调整模型、任务或提示词，先查看[配置指南](configuration_zh.md)；需要改变执行步骤时，查看[编写 Policy](writing-policies_zh.md)。当都满足不了时，可以考虑编写定制插件。
 
+## 编写 Strategy 内的业务插件
+
+在 `policy.ts` 旁创建 `bindings.ts`。下面的插件接收数组，直接向调用方返回 `Map`。Policy 通过 `await ctx.invoke<Map<number, number>>('rank', [5, 3])` 获取结果。
+
+```ts
+import { defineBindings, definePlugin } from 'arsi/policy';
+
+const rank = definePlugin<number[], Map<number, number>>({
+  concurrency: 1,
+  execute(values, ctx) {
+    ctx.state.visits = Number(ctx.state.visits ?? 0) + 1;
+    return new Map(values.map((value, i) => [i, value]));
+  },
+  observe({ output }) {
+    return { size: output.size };
+  },
+});
+
+export default defineBindings({ rank });
+```
+
+同一绑定的并发上限由 `concurrency` 指定。相同输入的多次调用分别采样、计费和记录。嵌套调用使用 `ctx.invoke`，也可以声明 `inject: ['rank']` 并使用 `ctx.services.rank.invoke([5, 3])`。Runtime 在循环等待时拒绝该调用。通过调用选项 `{ signal }` 取消单次调用，在插件中检查 `ctx.signal`。
+
+`ctx.state` 是绑定独有的 JSON 状态，随 Strategy 一起保存检查点。临时文件写入 `ctx.workspace`，跨绑定共享文件写入 `ctx.sharedWorkspace`。需要管理实例资源时使用 `create(config, context)` 返回含 `execute` 和可选 `dispose` 的对象。准备阶段可以注册事件，业务服务仅在执行阶段可用。
+
+`observe` 可以提供小型 JSON 视图。Runtime 对视图脱敏，超限、不可序列化或观测失败只会影响记录。原生结果不用于恢复。通过 `ctx.facts.get`、`list` 和 `iterate` 读取已交付且允许访问的调用、候选和测量。分页和过滤使用同一范围。通过 `ctx.artifacts.put` 写入 JSON，`read` 仅接受已获授权的制品引用。
+
+只运行可信的 Strategy。代码与 Runtime 同进程，文件系统和环境变量对它可见。独立注册的公共插件还需要遵守以下契约和生命周期要求。
+
 ## 选择公共契约
 
 根据插件要完成的工作选择契约。契约规定调用的输入和输出，插件负责具体实现及其配置。已有契约符合需求时，直接复用对应的契约对象和类型：
@@ -170,18 +199,6 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 | `execute(input, context)` | 完成一次业务调用。                           | 必需，异步返回符合公共契约的输出；`input` 是本次调用的数据。 |
 | `dispose()`               | 释放实例持有的进程、连接和监听器等长期资源。 | 必需，异步完成清理；没有资源时可为空实现。                   |
 
-### Runtime 进程内的动态插件
-
-内置 `PluginExecutor` 在 Runtime 进程内导入封存的插件包。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 读取封存资源。进程工作目录保持不变。
-
-仅启用可以信任其访问 Runtime 内存、环境变量和文件系统的代码。授权检查覆盖通过 Runtime API 发起的调用。插件仍然可能直接干扰进程、读取宿主凭据或终止实验。插件和测试都应检查 `context.signal`，避免阻塞事件循环，并在 `dispose` 中清理资源。超时会撤销服务访问并停用实例，无法强制中断同步代码。
-
-在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
-
-通过 `context.grantedServices` 查看可用服务，通过 `context.pluginResources` 读取命名资源。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
-
-用 `pluginRuntime.sourceDirectories` 指定额外的源码快照目录，用 `pluginRuntime.npm` 指定允许使用的已安装依赖及精确版本。编辑私有副本时，向 `plugin_scaffold` 传入 `source: true`，并在 `privateHelpers` 中列出需要复制的共享模块。
-
 ## 示例：编写并使用一个最小 Proposer
 
 这个插件始终保留父候选，用于验证注册和调用流程，不需要模型。
@@ -307,39 +324,36 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
 
 `registerOperation(definition)` 会同时注册插件及其契约；也可用 `registerContract(contract)` 单独注册契约。
 
-- 加载 Policy 前需完成注册，同一契约 ID 的 Schema 必须一致。Policy 的注册步骤见[编写 Policy](writing-policies_zh.md#注册-policy)。
+- 加载 Policy 前需完成注册，同一契约 ID 的 Schema 必须一致。Policy 的注册步骤见[编写 Policy](writing-policies_zh.md)。
 
 ### 第三步：在 Policy 和 Recipe 中使用
 
 #### 1. 在 Policy 中声明绑定和调用
 
-绑定名由 Policy 自行声明，步骤通过 `use` 选择绑定。下面用 `proposer` 作为绑定名，`propose` 作为步骤 ID，结果可通过 `steps.propose.output` 读取。
+在 `policy.ts` 的 `require` 中声明契约，使用 `ctx.invoke` 调用绑定。如果已有 Policy 声明了相应契约，直接在 Recipe 中选择插件即可。
 
-下面是 Policy 片段，需放入[完整的 Policy](writing-policies_zh.md)并注册。已有 Policy 声明了相应契约的绑定时，直接在 Recipe 中选择插件即可：
+```ts
+import { definePolicy } from 'arsi/policy';
 
-```yaml
-# 声明 proposer 绑定需要的公共契约。
-require:
-  proposer:
-    contract: contract.proposer
-
-# 提供默认插件和配置，Recipe 可以覆盖。
-defaults:
-  bindings:
-    proposer:
-      plugin: proposer.keep-parent
-      config:
-        reason: Keep the baseline for this demonstration.
-
-# 调用插件，传入父候选、目标和证据引用。
-steps:
-  - id: propose
-    type: invoke
-    use: proposer
-    with:
-      parent: ${{ application.initialCandidate }}
-      goal: Check the plugin integration.
-      evidenceRefs: []
+export default definePolicy({
+  id: 'policy.my-search',
+  require: { proposer: 'contract.proposer' },
+  defaults: {
+    bindings: {
+      proposer: {
+        plugin: 'proposer.keep-parent',
+        config: { reason: 'Keep the baseline for this demonstration.' },
+      },
+    },
+  },
+  async run(ctx) {
+    return ctx.invoke('proposer', {
+      parent: ctx.application.initialCandidate,
+      goal: 'Check the plugin integration.',
+      evidenceRefs: [],
+    });
+  },
+});
 ```
 
 #### 2. 在 Recipe 中选择插件和配置
@@ -500,7 +514,7 @@ try {
   runtime.registry.registerOperation(keepParentDefinition);
   runtime.registry.registerPolicy(
     'policy.my-search',
-    resolve('./my-extension/policy.yaml'),
+    resolve('./my-extension/policy.ts'),
   );
 
   // Assemble the Recipe with structural validation, then run it with the same Runtime.

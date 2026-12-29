@@ -27,6 +27,15 @@ import {
   AgentDeliveryIncompleteError,
   OperationRejectedError,
 } from '../../contracts/runtime/errors.js';
+import { BindingSlots } from './binding-slots.js';
+import { pluginContext } from './strategy-context.js';
+import { createStrategyView } from './strategy-facts.js';
+import {
+  strategyInvocations,
+  nativeDefinition,
+  observeValue,
+  type NativeValue,
+} from '../registry/strategy-plugin.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
@@ -58,7 +67,6 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
-import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   currentAnalysis,
@@ -91,6 +99,7 @@ export interface StrategyCalls {
 
 export interface CallExecutorOptions {
   strategy?: StrategyCalls;
+  invokeNative?: CallExecutor['invokeNative'];
   policyRejections?: boolean;
   sessionId?(): string;
   evidenceTime?: () => number;
@@ -100,7 +109,6 @@ export interface CallExecutorOptions {
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
-  repairs?: ReadonlyMap<string, JsonObject>;
   grantedFields?(binding: string): string[];
   sources?: ReadonlyMap<string, CallSources>;
   /** Keep the call's logical identity while leasing the selected live binding. */
@@ -133,6 +141,13 @@ export interface CallExecutor {
     path?: string,
     options?: AgentCallOptions,
   ): Promise<JsonValue>;
+  invokeNative(
+    binding: string,
+    input: unknown,
+    context: RuntimeContext,
+    path?: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<unknown>;
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
@@ -142,6 +157,8 @@ export interface CallExecutor {
 interface AgentCallOptions {
   metadata?: JsonObject;
   deadlineSignal?: AbortSignal;
+  native?: NativeValue;
+  callerSignal?: AbortSignal;
 }
 
 /** Validate the final decision from potentially untyped plugin listeners. */
@@ -253,6 +270,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     unfinishedAgentCalls.set(parent, siblings);
   }
   const active = new Map<string, Promise<JsonValue>>();
+  const slots = new BindingSlots();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
@@ -262,7 +280,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    { metadata, deadlineSignal }: AgentCallOptions = {},
+    { metadata, deadlineSignal, native, callerSignal }: AgentCallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -331,6 +349,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         : undefined;
     const sessionAttemptId = strategy?.sessionAttempt?.();
     const stepPath = strategy?.stepPath?.();
+    const delivered = strategy?.delivered?.().slice() ?? [];
     const retryReceipt =
       !strategy &&
       path &&
@@ -386,6 +405,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let failedReceipt: { callId: string; attemptId: string } | undefined;
     const job = (async (): Promise<JsonValue> => {
       let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
+      if (callerSignal)
+        ctx = ctx.extend({
+          signal: AbortSignal.any([ctx.signal, callerSignal]),
+        });
       const parentSignal = ctx.signal;
       if (deadlineSignal)
         ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
@@ -413,9 +436,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const policyRevisionRef = options.policyRevision?.();
       const bindingConfigDigest =
         policyRevisionRef !== undefined ? digest(binding.config) : undefined;
-      const repair = options.repairs?.get(callId);
-      const repaired =
-        prior && matchesRepair(repair, prior, policyRevisionRef, input);
       if (
         prior &&
         policyRevisionRef !== undefined &&
@@ -424,11 +444,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         (prior.path !== path ||
           prior.bindingId !== bindingId ||
           prior.contractId !== definition.contract.id ||
-          (!repaired &&
-            (prior.pluginId !== binding.plugin ||
-              prior.policyRevisionRef !== policyRevisionRef ||
-              prior.bindingConfigDigest !== bindingConfigDigest ||
-              prior.revisionRef !== (revisionRef ?? null))) ||
+          prior.pluginId !== binding.plugin ||
+          prior.policyRevisionRef !== policyRevisionRef ||
+          prior.bindingConfigDigest !== bindingConfigDigest ||
+          prior.revisionRef !== (revisionRef ?? null) ||
           digest(prior.input) !== digest(input))
       )
         throw new Error(
@@ -647,7 +666,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
-          ...(repaired ? { repairId: repair!.id! } : {}),
         };
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
@@ -807,9 +825,59 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               object(input),
             );
           }
-          const result = await lease.operation.execute(input, ctx);
-          output = checkedOutput(result);
-          if (ctx.scope) ctx.signal.throwIfAborted();
+          const releaseSlot = strategy
+            ? await slots.acquire(
+                instanceId,
+                definition.concurrency?.maxInFlight,
+                callId,
+                caller.callId,
+                ctx.signal,
+              )
+            : undefined;
+          try {
+            if (strategy) {
+              strategyInvocations.set(ctx, {
+                value: native,
+                context: (config, inject) =>
+                  pluginContext(
+                    ctx,
+                    config,
+                    inject,
+                    strategy,
+                    createStrategyView(
+                      ctx,
+                      () => delivered,
+                      strategy.dataset,
+                      records,
+                    ),
+                    (name, payload, owner, childPath, settings) =>
+                      options.invokeNative
+                        ? options.invokeNative(
+                            name,
+                            payload,
+                            owner,
+                            childPath,
+                            settings,
+                          )
+                        : invokeNative(
+                            name,
+                            payload,
+                            owner,
+                            childPath,
+                            settings,
+                          ),
+                    () => active.has(callId) && accepting,
+                  ),
+              });
+            }
+            ctx.signal.throwIfAborted();
+            const result = await lease.operation.execute(input, ctx);
+            output = checkedOutput(result);
+            if (ctx.scope || callerSignal) ctx.signal.throwIfAborted();
+          } finally {
+            strategyInvocations.delete(ctx);
+            releaseSlot?.();
+          }
           if (
             !(await commit({
               status: 'succeeded',
@@ -973,6 +1041,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     })();
     const supervised = job.catch((error) => {
       const callerCanHandle =
+        (callerSignal?.aborted &&
+          !caller.signal.aborted &&
+          error === callerSignal.reason) ||
         (handledRejection !== undefined && error === handledRejection) ||
         (active.has(caller.callId) &&
           error instanceof OperationRejectedError) ||
@@ -991,8 +1062,30 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       .catch(() => {});
     return supervised;
   };
+  const invokeNative: CallExecutor['invokeNative'] = async (
+    binding,
+    input,
+    caller,
+    path,
+    settings,
+  ) => {
+    const selected = options.binding(options.aliases?.get(binding) ?? binding);
+    if (selected && nativeDefinition(options.registry.get(selected.plugin))) {
+      const value: NativeValue = { input };
+      await invoke(binding, observeValue(input), caller, path, {
+        native: value,
+        callerSignal: settings?.signal,
+      });
+      return value.output;
+    }
+    json(input);
+    return invoke(binding, input, caller, path, {
+      callerSignal: settings?.signal,
+    });
+  };
   return {
     invoke,
+    invokeNative,
     get pending() {
       return active.size;
     },

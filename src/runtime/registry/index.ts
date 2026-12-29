@@ -67,6 +67,20 @@ export class Registry {
     for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
     return view;
   }
+  /** Install an already prepared definition without rewrapping it or losing native metadata. */
+  adoptOperation(staging: Registry, id: string): () => void {
+    const registration = staging.registration(id);
+    if (this.policyFiles.has(id)) throw new Error('Duplicate ID ' + id);
+    const previous = this.registrations.get(id);
+    const { contract } = registration.definition;
+    this.registerContract(contract);
+    this.registrations.set(id, registration);
+    return () => {
+      if (this.registrations.get(id) !== registration) return;
+      if (previous) this.registrations.set(id, previous);
+      else this.registrations.delete(id);
+    };
+  }
   findContract(id: string): PluginContract | undefined {
     return this.contracts.get(id);
   }

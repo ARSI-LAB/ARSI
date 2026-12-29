@@ -31,7 +31,9 @@ import { createCallExecutor } from '../../src/runtime/manager/calls.js';
 import { readRetryCalls } from '../../src/runtime/manager/retry.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { Instances } from '../../src/runtime/manager/instances.js';
-import { digest } from '../../src/shared/json.js';
+import type { PluginContext } from '../../src/contracts/operation.js';
+import { registerStrategyPlugin } from '../../src/runtime/registry/strategy-plugin.js';
+import { digest, object } from '../../src/shared/json.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ManagedEvents } from '../../src/runtime/services/events.js';
 import {
@@ -959,3 +961,159 @@ test('Strategy calls sample independently, including equal nested inputs, while 
     ['initialize'],
   );
 });
+
+test('directory plugins retain native values and isolate mutable state per binding', async (t) => {
+  const { executor, context, facts, states, failures } = await strategyFixture(
+    t,
+    {
+      execute(input: Map<string, string>, ctx: PluginContext) {
+        ctx.state.visits = Number(ctx.state.visits ?? 0) + 1;
+        return {
+          input,
+          workspace: ctx.workspace,
+          shared: ctx.sharedWorkspace,
+          visits: ctx.state.visits,
+        };
+      },
+      observe({ output }: { output: { visits: number } }) {
+        return { visits: output.visits, apiKey: 'hidden' };
+      },
+    },
+  );
+  const payload = new Map([['test', 'ok']]);
+  const run = (binding: string) =>
+    executor.invokeNative(binding, payload, context);
+  const first = await run('first');
+  const second = await run('second');
+  assert(
+    first &&
+      typeof first === 'object' &&
+      'input' in first &&
+      'workspace' in first &&
+      'shared' in first,
+  );
+  assert(
+    second &&
+      typeof second === 'object' &&
+      'workspace' in second &&
+      'shared' in second,
+  );
+  assert.equal(first.input, payload);
+  assert.notEqual(first.workspace, second.workspace);
+  assert.equal(first.shared, second.shared);
+  await run('first');
+  assert.deepEqual(states, { first: { visits: 2 }, second: { visits: 1 } });
+  const rows = await facts.list('calls');
+  assert.equal(rows.length, 3);
+  assert(
+    rows.every(
+      (call) =>
+        call.status === 'succeeded' && object(call.input).omitted === true,
+    ),
+  );
+  assert(rows.some((call) => object(call.output).visits === 2));
+  assert(!JSON.stringify(rows).includes('hidden'));
+  assert.equal(failures.length, 0);
+});
+
+test('a failed observation never reexecutes the plugin or leaks native output', async (t) => {
+  let attempts = 0;
+  const { executor, context, facts, failures } = await strategyFixture(t, {
+    execute() {
+      attempts++;
+      return new Map([['key', 'private']]);
+    },
+    observe() {
+      throw new Error('bad view');
+    },
+  });
+  assert.deepEqual(
+    await executor.invokeNative('first', {}, context),
+    new Map([['key', 'private']]),
+  );
+  const [receipt] = await facts.list('calls');
+  assert.equal(receipt.status, 'succeeded');
+  assert.equal(object(receipt.output).omitted, true);
+  assert.equal(attempts, 1);
+  assert.equal(failures.length, 0);
+});
+
+test('managed plugin calls detect circular waits and allow cancellation of a queued invocation', async (t) => {
+  let release!: () => void, notify!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+  const { executor, context, failures } = await strategyFixture(t, {
+    concurrency: 1,
+    inject: ['first'],
+    async execute(input: JsonObject, ctx: PluginContext) {
+      if (input.wait) {
+        notify();
+        await gate;
+      }
+      if (input.loop) return ctx.services.first.invoke({});
+      return { done: true };
+    },
+  });
+  t.after(() => release());
+  await assert.rejects(
+    executor.invokeNative('first', { loop: true }, context),
+    /Circular wait/,
+  );
+  const running = executor.invokeNative('first', { wait: true }, context);
+  await entered;
+  const controller = new AbortController();
+  const queued = executor.invokeNative('first', {}, context, undefined, {
+    signal: controller.signal,
+  });
+  controller.abort(new Error('sample cancelled'));
+  await assert.rejects(queued, /sample cancelled/);
+  release();
+  assert.deepEqual(await running, { done: true });
+  assert.equal(failures.length, 0);
+});
+
+async function strategyFixture(t: TestContext, definition: unknown) {
+  const helper: OperationDefinition = {
+    id: 'fixture.dummy',
+    contract,
+    configSchema: true,
+    async create() {
+      throw new Error('not used');
+    },
+  };
+  const f = await fixture(t, helper);
+  const staging = f.registry.experimentView();
+  const release = registerStrategyPlugin(
+    staging,
+    'sample',
+    definition,
+    digest('v1'),
+  );
+  f.registry.adoptOperation(staging, 'sample');
+  release();
+  const context = f.context('_root', 'root');
+  const states: Record<string, JsonObject> = {};
+  const failures: unknown[] = [];
+  const executor = createCallExecutor({
+    strategy: {
+      state(name) {
+        return (states[name] ??= {});
+      },
+    },
+    records: new ExperimentRecords('exp-instance', f.facts),
+    registry: f.registry,
+    revisionRefs: {},
+    context: (binding, id, caller) =>
+      f.context(binding, id).extend({ signal: caller.signal }),
+    binding: () => ({ plugin: 'sample', config: {} }),
+    operation: (name, binding) => f.instances.acquire(name, binding),
+    admit: (_ctx, publish) => publish(),
+    diagnose: () => {},
+    onFailure: (error) => failures.push(error),
+  });
+  return { ...f, context, executor, states, failures };
+}

@@ -89,7 +89,6 @@ type DispatchOptions = Pick<
     | 'policyRejections'
     | 'sessionId'
     | 'sources'
-    | 'repairs'
     | 'protocolDigest'
     | 'trainingScope'
     | 'policyRevision'
@@ -106,6 +105,7 @@ type DispatchOptions = Pick<
 
 interface ExecutionBindings {
   calls: CallExecutor;
+  invokeNative: CallExecutor['invokeNative'];
   experimentFacts: ExperimentFacts;
   isAgentBinding(name: string): boolean;
   invokeBinding(
@@ -185,6 +185,7 @@ export class ExperimentExecution {
       binding: (name) =>
         name === '_application' ? options.application : bindings[name],
       ...options.adaptive,
+      invokeNative: (...args) => invokeNative(...args),
       operation: (name, binding) => this.instances.acquire(name, binding),
       admit(ctx, publish) {
         options.assertBusiness?.();
@@ -215,6 +216,34 @@ export class ExperimentExecution {
       },
       options.deadline,
     );
+    const invokeNative: CallExecutor['invokeNative'] = async (
+      name,
+      input,
+      caller,
+      path,
+      settings,
+    ) => {
+      if (name.startsWith('_'))
+        throw new Error('System binding is unavailable to Strategy code');
+      if (!isAgentBinding(name))
+        return calls.invokeNative(name, input, caller, path, settings);
+      const target = settings?.signal
+        ? caller.extend({
+            signal: AbortSignal.any([caller.signal, settings.signal]),
+          })
+        : caller;
+      return invokeAgent.call(
+        target,
+        name,
+        parseConfig<AgentInput>(
+          agentContract.input_schema,
+          input,
+          name + ' input',
+        ),
+        undefined,
+        path,
+      );
+    };
     this.services = base.extend({
       event: this.events.event,
       get signal() {
@@ -249,6 +278,7 @@ export class ExperimentExecution {
     });
     return {
       calls,
+      invokeNative,
       experimentFacts,
       isAgentBinding,
       invokeBinding(binding, input, caller, path) {

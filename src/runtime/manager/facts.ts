@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { createStrategyView } from './strategy-facts.js';
 import { FileArtifacts } from '../storage/index.js';
 import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { executionEvidenceValue } from '../../shared/evidence-redaction.js';
@@ -52,6 +53,14 @@ export class ExperimentFacts {
     private readonly registry: Registry,
     private readonly plugin: (bindingId: string) => string | undefined,
   ) {}
+
+  strategyView(
+    ctx: RuntimeContext,
+    delivered: () => readonly string[],
+    dataset?: JsonObject,
+  ): ReturnType<typeof createStrategyView> {
+    return createStrategyView(ctx, delivered, dataset, this.records);
+  }
 
   async readCandidate(ref: string, ctx: RuntimeContext): Promise<Candidate> {
     const candidate = await this.records.candidate(ref);

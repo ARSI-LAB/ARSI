@@ -197,7 +197,7 @@ export async function restrictDerivedObservations(
   // A child can deliver copied Memory or evaluator data inside its parent's output.
   for (const [id, record] of byId)
     if (
-      dependencies.has(id) &&
+      (record.strategyCall === true || dependencies.has(id)) &&
       typeof record.parentCallId === 'string' &&
       byId.has(record.parentCallId)
     ) {

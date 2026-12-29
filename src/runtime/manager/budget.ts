@@ -19,6 +19,12 @@ import type {
 import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
 
+/** Children inherit the origin of an independent call, even when leasing an Application instance. */
+export const optionalWork = Symbol('Optional work');
+export type BudgetContext = RuntimeContext & {
+  [optionalWork]?: 'acceptance' | 'evolution';
+};
+
 export class ExperimentBudgetExceeded extends Error {
   override readonly name = 'ExperimentBudgetExceeded';
 
@@ -101,7 +107,7 @@ export class BudgetLedger {
   private async debit(
     metric: string,
     amount: number,
-    context: RuntimeContext,
+    context: BudgetContext,
     publish: (operation: OperationCharge) => Promise<void>,
   ): Promise<void> {
     if (metric === 'scopes')
@@ -114,7 +120,7 @@ export class BudgetLedger {
       if (limit !== undefined && next > limit) {
         const error = new ExperimentBudgetExceeded(metric);
         // A skipped independent assessment cannot replace the selected result.
-        if (context.bindingId !== '_official') this.fail(error);
+        if (context[optionalWork] !== 'acceptance') this.fail(error);
         throw error;
       }
       const staged: BudgetSnapshot = {

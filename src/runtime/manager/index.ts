@@ -1150,6 +1150,7 @@ export class Manager {
                 capability,
               }).slice(0, 32);
             let error: unknown;
+            let needsRelease = false;
             try {
               const acquire = object(
                 await calls.invoke(
@@ -1157,32 +1158,41 @@ export class Manager {
                   { action: 'acquire', candidateRef, capability, instanceId },
                   ctx,
                   'acquire',
+                  {
+                    onDispatch() {
+                      needsRelease = true;
+                    },
+                  },
                 ),
               );
+              // A replayed acquisition also owns the prior instance.
+              needsRelease = true;
               return await use(object(acquire.execution));
             } catch (caught) {
               error = caught;
               throw caught;
             } finally {
-              const cleanupContext = ctx.extend({ signal: ctx.cleanup });
-              try {
-                await calls.invoke(
-                  '_application',
-                  { action: 'release', instanceId },
-                  cleanupContext,
-                  'release',
-                );
-              } catch (cleanupError) {
-                await cleanup.externalFailure(cleanupError, instanceId);
-                throw error === undefined
-                  ? cleanupError
-                  : Object.assign(
-                      new AggregateError(
-                        [error, cleanupError],
-                        'Instance cleanup was not confirmed',
-                      ),
-                      { status: 'unknown' },
-                    );
+              if (needsRelease) {
+                const cleanupContext = ctx.extend({ signal: ctx.cleanup });
+                try {
+                  await calls.invoke(
+                    '_application',
+                    { action: 'release', instanceId },
+                    cleanupContext,
+                    'release',
+                  );
+                } catch (cleanupError) {
+                  await cleanup.externalFailure(cleanupError, instanceId);
+                  throw error === undefined
+                    ? cleanupError
+                    : Object.assign(
+                        new AggregateError(
+                          [error, cleanupError],
+                          'Instance cleanup was not confirmed',
+                        ),
+                        { status: 'unknown' },
+                      );
+                }
               }
             }
           });

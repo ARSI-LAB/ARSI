@@ -15,12 +15,112 @@
 import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { parse, stringify } from 'yaml';
 import {
   RuntimeContext,
   type FactStore,
   type JsonObject,
 } from '../../src/contracts/index.js';
 import { BudgetLedger } from '../../src/runtime/manager/budget.js';
+import { object, string } from '../../src/shared/json.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
+import { judge, protocol } from '../helpers/official-evaluation.js';
+
+for (const overrun of [false, true]) {
+  test(
+    'The last operation can release its instance even on a subsequent overrun: ' +
+      overrun,
+    async (t) => {
+      const released: string[] = [];
+      const f = await managerFixture(
+        (ctx) =>
+          ctx.withInstance('candidate-test', 'local', async () => {
+            if (overrun) await ctx.charge('operations', 1);
+            return { selected: true };
+          }),
+        {
+          budget: { operations: 3 },
+          instanceActions: {
+            async acquire({ instanceId }) {
+              return { action: 'acquire', instanceId, execution: {} };
+            },
+            async release({ instanceId }, ctx) {
+              ctx.signal.throwIfAborted();
+              released.push(instanceId);
+              return { action: 'release', instanceId, status: 'released' };
+            },
+          },
+        },
+      );
+      t.after(f.dispose);
+      if (overrun) await assert.rejects(f.run(), /Budget exceeded: operations/);
+      else assert.deepEqual((await f.run()).output, { selected: true });
+      const records = f.manager.records('test');
+      const calls = await records.list('calls');
+      const acquired = calls.find((call) => call.path === 'acquire')!;
+      assert.deepEqual(released, [object(acquired.input).instanceId]);
+      assert.equal(
+        calls.find((call) => call.path === 'release')?.status,
+        'succeeded',
+      );
+      assert.equal((await records.read('budgets', 'test')).operations, 3);
+    },
+  );
+}
+
+test('An acceptance child denied by the operation limit leaves the Policy result intact', async (t) => {
+  const f = await managerFixture(async () => ({}), {
+    budget: { operations: 2 },
+    policy: {
+      body: 'return {candidateRef:ctx.application.initialCandidate,selected:true};',
+    },
+    instanceActions: {
+      async acquire() {
+        throw new Error('Acquisition must not execute');
+      },
+      async release() {
+        throw new Error('No instance to release after rejected admission');
+      },
+    },
+    plugins: [
+      {
+        ...judge([]),
+        async create() {
+          return {
+            async execute(raw, ctx) {
+              return ctx.withInstance(
+                string(object(raw).candidateRef),
+                'local',
+                async () => ({}),
+              );
+            },
+            async dispose() {},
+          };
+        },
+      },
+    ],
+  });
+  t.after(f.dispose);
+  const file = join(f.manager.rootDirectory, 'recipe.yaml');
+  await writeFile(
+    file,
+    stringify({
+      ...object(parse(await readFile(file, 'utf8'))),
+      evaluationProtocol: protocol(),
+    }),
+  );
+  const result = await f.run();
+  assert.equal(result.status, 'succeeded');
+  assert.equal(object(result.output).selected, true);
+  assert.equal(object(result.usage).operations, 2);
+  assert.equal(object(result.official).status, 'failed');
+  assert.match(
+    JSON.stringify(object(result.official).reports),
+    /Budget exceeded: operations/,
+  );
+});
 
 test('a failed budget fact write does not consume a charge before a successful retry', async () => {
   let fail = true;

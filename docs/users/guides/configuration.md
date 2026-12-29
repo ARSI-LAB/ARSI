@@ -480,6 +480,8 @@ For Ascend C latency searches, the policy also profiles each distinct, correct c
 
 When an experiment budget is exhausted, the Runtime records `stopReason: budget-exhausted` and the limit in `budgetMetric`. The Runtime records operation calls in `usage.operations`. Set `budget.operations` to cap calls across the experiment, or omit it to keep counting them without a cap. Use `arsi show <experiment-id>` to inspect the record. When the Policy saves `ctx.state.partialOutput` in a checkpoint, the record includes that value as `partialOutput`. For `policy.parameter-agent`, this retains the incumbent candidate and its measurement when available, even when `candidateFeasible` is false. Use the experiment record’s top-level `stopReason` to determine why the run ended.
 
+A managed instance acquisition and its mandatory release count as one operation. Release has its own receipt and can run after the operation limit is reached. If an acceptance call or one of its children lacks budget, the report records the failure and preserves the Policy selection.
+
 The Runtime also reads this checkpoint field on handled errors and cancellation. For operator search, `bestCandidateRef` and `bestMeasurementRef` identify the confirmed incumbent. A null `finalMeasurementRef` or `finalDecisionRef` means the corresponding final step has no committed result. If the worker process exits before saving its terminal record, `arsi show <experiment-id> --checkpoint` reads the ordered checkpoint without resuming execution or changing experiment status.
 
 Omitted Recipe binding settings first inherit Policy defaults. The “When omitted” column describes settings that remain unset; limits at other layers can still apply.

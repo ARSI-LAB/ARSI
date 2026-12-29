@@ -28,6 +28,7 @@ import {
   OperationRejectedError,
 } from '../../contracts/runtime/errors.js';
 import { BindingSlots } from './binding-slots.js';
+import { optionalWork, type BudgetContext } from './budget.js';
 import { taskScope } from '../evolution/provenance.js';
 import { pluginContext } from './strategy-context.js';
 import { createStrategyView } from './strategy-facts.js';
@@ -137,7 +138,7 @@ export interface CallExecutor {
     input: JsonValue,
     context: RuntimeContext,
     path?: string,
-    options?: AgentCallOptions,
+    options?: CallOptions,
   ): Promise<JsonValue>;
   invokeNative(
     binding: string,
@@ -162,7 +163,9 @@ function restrictedInput(dataset: JsonObject, value: unknown): boolean {
   }
 }
 
-interface AgentCallOptions {
+interface CallOptions {
+  /** A rejected admission has no instance to release. */
+  onDispatch?(): void;
   metadata?: JsonObject;
   deadlineSignal?: AbortSignal;
   native?: NativeValue;
@@ -287,14 +290,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   const owners = new Map<string, string>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
-  const optionalCalls = new Set<string>();
   let accepting = true;
   const invoke = async (
     bindingId: string,
     input: JsonValue,
-    caller: RuntimeContext,
+    caller: BudgetContext,
     path?: string,
-    { metadata, deadlineSignal, native, callerSignal }: AgentCallOptions = {},
+    {
+      metadata,
+      deadlineSignal,
+      native,
+      callerSignal,
+      onDispatch,
+    }: CallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -307,6 +315,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let project: string | undefined;
     const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     const official = bindingId === '_official';
+    const optional =
+      caller[optionalWork] ??
+      (official
+        ? 'acceptance'
+        : isEvolutionBinding(bindingId)
+          ? 'evolution'
+          : undefined);
     try {
       const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
@@ -338,7 +353,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       if (definition.contract.id === 'contract.proposer')
         analysis = currentAnalysis(object(input));
       if (
-        optionalCalls.has(caller.callId) &&
+        caller[optionalWork] &&
         definition.contract.id === 'contract.application' &&
         ['commit', 'initialize'].includes(String(object(input).action))
       )
@@ -371,18 +386,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
       }
     } catch (error) {
-      if (!official && !optionalCalls.has(caller.callId))
-        options.onFailure(error, caller);
+      if (!optional) options.onFailure(error, caller);
       throw error;
     }
-    const evolutionCall =
-      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     // A Strategy samples afresh even for identical inputs. Initialization and
     // system operations have their own explicit reconciliation protocols.
     const strategy =
-      !evolutionCall && bindingId !== '_official' && path !== 'initialize'
-        ? options.strategy
-        : undefined;
+      !optional && path !== 'initialize' ? options.strategy : undefined;
     const sessionAttemptId = strategy?.sessionAttempt?.();
     const stepPath = strategy?.stepPath?.();
     const delivered = strategy?.delivered?.().slice() ?? [];
@@ -634,9 +644,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         bindingRef: binding.plugin,
         policyRevisionRef: policyRevisionRef ?? null,
       };
-      if (evolutionCall || official) {
-        optionalCalls.add(callId);
+      if (optional) {
         ctx = ctx.extend({
+          [optionalWork]: optional,
           facts: evolutionFacts,
           async recordCandidate() {
             throw new Error(
@@ -862,7 +872,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             throw error;
           }
         };
-        if (traceAttemptId) await startAttempt();
+        // Acquiring a managed instance covers its mandatory release. Keep the
+        // cleanup receipt even after admission for more business work runs out.
+        if (
+          traceAttemptId ||
+          (applicationAction === 'release' && path === 'release')
+        )
+          await startAttempt();
         else await admit(ctx, startAttempt);
         if (agentInput) activeTools(ctx)?.bindAttempt?.(receipt);
         logger.debug('Running {label}', { ...info, label, activeTask });
@@ -962,6 +978,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             revisionDelivered = Boolean(
               strategy && policyRevisionRef && !bindingId.startsWith('_'),
             );
+            onDispatch?.();
             const result = await lease.operation.execute(input, ctx);
             output = checkedOutput(result);
             if (ctx.scope || callerSignal) ctx.signal.throwIfAborted();
@@ -1119,7 +1136,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ...(typeof measurementRef === 'string' ? { measurementRef } : {}),
           });
         } catch (error) {
-          if (optionalCalls.has(callId)) options.diagnose(eventName, error);
+          if (optional) options.diagnose(eventName, error);
           else
             throw new Error(`Event handling failed: ${eventName}`, {
               cause: error,
@@ -1141,7 +1158,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         (!canReject &&
           path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
-      if (!official && !optionalCalls.has(callId) && !callerCanHandle)
+      if (!optional && !callerCanHandle)
         options.onFailure(error, caller, failedReceipt);
       throw error;
     });

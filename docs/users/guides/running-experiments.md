@@ -64,7 +64,7 @@ These options apply across commands:
 | `-h, --help`               | Display help and exit. `arsi --help` lists commands; `arsi <command> --help` shows that command's parameters.                                                                                                                                                      |
 | `--plugin-dir <directory>` | Load custom plugins and Policies from a directory. Repeat the option for multiple directories; see [plugin registration](writing-plugins.md#step-2-register-the-plugin) and [Policy registration and Recipe configuration](writing-policies.md#register-a-policy). |
 
-The interactive terminal refreshes one progress line every second. Concurrent training runs have numbered progress indicators. Each task result gets its own line. Completed evaluations show `meanReward` when available. The debug log retains Agent turn and tool details.
+The interactive terminal refreshes one progress line every second. Calls show the innermost Step name when available. Concurrent training runs have numbered progress indicators. The summary groups selection results by Session in order of first use. Each task result gets its own line. Completed evaluations show `meanReward` when available. The debug log retains Agent turn and tool details.
 
 The dashboard and the `debug` and `trace` levels use detailed logs with error stacks. Repeat `--log-level` with a dotted category such as `cli.runtime=trace` to override a module's level. Set `ARSI_LOG_LEVEL` for the global level or `ARSI_LOG_LEVELS` for comma-separated category overrides. CLI options take precedence for the corresponding settings.
 
@@ -154,19 +154,15 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Memory queries use the experiment’s pinned library version and authorized history. Recovery checks the saved tool scope before reusing results.
+Resume requires an experiment with an `rsi.definition-lock/v4` lock. Earlier records remain available for inspection. Use a new experiment ID to run a migrated Strategy.
 
-Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
+The Runtime loads the saved Strategy revision and the last published checkpoint, then calls [`run(ctx)` again](writing-policies.md#save-and-resume). The Policy can use the saved state to choose its next action or continue a saved Session in a new attempt. Sampling results, branches and call order may change. Earlier calls still count toward usage. A new invocation can repeat external effects.
 
-If `--resume` reports a changed locked runtime evolution implementation, use the RSI and plugin versions that started the experiment with the same workspace and experiment ID.
-
-- Once cleanup is complete, resuming a `succeeded` or `degraded` experiment returns the saved record with its original usage. A degraded run keeps its reason and any partial output. To try the missing work again, start a new experiment with a new ID.
-- For a [TS Policy](writing-policies.md#write-a-typescript-policy), resume uses the locked source and checkpoint state. The Runtime replays deliveries in the unfinished segment in their recorded order. An unknown plugin outcome or a divergent request stops replay.
-- For a YAML Policy, keep the ordered step IDs, types, nesting, and required plugin contract IDs. New calls use the currently registered input and output schemas.
-- The Runtime reuses completed YAML Policy steps and committed results. It retries unfinished steps using the supplied bindings, configuration, and code. For an in-progress branch, loop iteration, or foreach, it preserves the previously selected branch, iteration, or items. A retried plugin call uses a fresh attempt directory and acquires fresh instances.
-- If a direct Agent step saved a call receipt before saving its step checkpoint, resume runs admission again. A matching admitted request and Agent binding reuse the receipt and its original charge. A changed request or binding runs a fresh attempt.
-- Retry keeps recorded usage and the original start time. Update the Recipe budget if the experiment exhausted it.
-- Once the experiment lock is released or expires, the Runtime archives the previous receipt and unresolved cleanup record before retrying an incomplete call. Resume reuses a matching sealed Agent delivery and its original charge. An Agent run with an unknown outcome blocks another model call from the same business step. Other external operations may repeat on retry.
+- Keep the original trust settings and system plugins. Use the same extension versions if the Runtime reports a changed implementation. Memory uses the experiment’s pinned library version and authorized history.
+- Ordinary resume ignores edits to local Strategy files. To replace the active revision of an unfinished experiment, export and review its source, then run `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`. This requires explicit Strategy trust. Runtime checks the replacement against saved state before switching.
+- Resume can reuse a matching sealed Agent delivery and its original charge. An unknown Agent outcome blocks another model request until the original operation can be reconciled.
+- Retry preserves recorded usage and the original start time. Increase the Recipe budget if the experiment exhausted it.
+- Once cleanup completes, resuming a `succeeded` or `degraded` experiment returns the saved record and its usage. Start a new experiment to perform additional work.
 
 ## Clean up experiment resources
 

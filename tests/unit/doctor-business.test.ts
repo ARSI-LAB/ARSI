@@ -82,17 +82,16 @@ async function fixture(t: TestContext): Promise<{
   await writeFile(prompt, 'Use the supplied evidence.');
   await writeFile(join(baseline, 'module.md'), 'Original prompt.');
   await writeFile(join(baseline, 'params.json'), '{"size":1}\n');
-  const policy = new Policy(
+  const policy = Policy.fromStrategy(
     {
-      schemaVersion: 'rsi.policy/v1',
       id: 'doctor-business',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { agent: { contract: 'contract.agent' } },
-      steps: [],
-      output: {},
+      require: { agent: 'contract.agent' },
+      async run() {
+        return {};
+      },
     },
-    { contracts: runtime.registry },
+    join(root, 'policy.ts'),
+    runtime.registry,
   );
   const recipe = await Recipe.fromJSON(
     {

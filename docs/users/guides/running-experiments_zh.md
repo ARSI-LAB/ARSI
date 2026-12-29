@@ -64,7 +64,7 @@ arsi [通用选项] <命令> [位置参数] [命令选项]
 | `-h, --help`               | 显示帮助并退出。`arsi --help` 显示命令列表，`arsi <command> --help` 显示该命令的参数。                                                                                                    |
 | `--plugin-dir <directory>` | 从指定目录加载自定义插件和 Policy，可重复指定以加载多个扩展目录；详见[插件注册](writing-plugins_zh.md#第二步注册插件)和 [Policy 注册与 Recipe 配置](writing-policies_zh.md#注册-policy)。 |
 
-交互式终端默认每秒刷新一次进度行。并发训练按编号显示各次运行的进度，单题结果逐行输出。评测完成时显示可用的 `meanReward`。Agent 的轮次和工具调用详情保留在调试日志中。
+交互式终端默认每秒刷新一次进度行。调用会显示最内层的 Step 名称（如有）。并发训练按编号显示各次运行的进度，单题结果逐行输出。摘要按 Session 首次出现的顺序分组展示选版结果。评测完成时显示可用的 `meanReward`。Agent 的轮次和工具调用详情保留在调试日志中。
 
 工作台以及 `debug`、`trace` 级别会显示详细日志和错误堆栈。可重复指定 `--log-level`，用 `cli.runtime=trace` 这样的点分隔类别覆盖模块级别。`ARSI_LOG_LEVEL` 设置全局级别，`ARSI_LOG_LEVELS` 设置以逗号分隔的类别覆盖。相同设置以 CLI 参数为准。
 
@@ -154,19 +154,15 @@ arsi show terminal-skills-01
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。Memory 查询使用实验绑定的经验库版本和授权历史。恢复时先检查保存的工具范围再复用结果。
+恢复实验要求定义锁版本为 `rsi.definition-lock/v4`。早期实验仍可查询。迁移 Strategy 后请使用新实验 ID 运行。
 
-恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
+Runtime 加载已保存的 Strategy 修订和最近一次已发布的检查点，然后[再次调用 `run(ctx)`](writing-policies_zh.md#保存与恢复)。Policy 可以根据保存的状态选择下一步，也可以在新的尝试中继续保存的 Session。采样结果、分支选择和调用顺序都可能变化。先前的调用仍计入用量，新的调用可能重复产生外部影响。
 
-如果 `--resume` 提示定义锁中的运行时演化实现已变更，请使用启动实验时的 RSI 和插件版本，沿用原工作区和实验 ID。
-
-- 清理完成后，使用 `--resume` 恢复 `succeeded` 或 `degraded` 实验，会返回已保存的记录和原有用量。降级实验会保留原因和已有的部分结果。要重新尝试缺失的工作，请用新 ID 启动实验。
-- 恢复 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 时，Runtime 使用锁定的源码和检查点状态，按记录顺序重放未完成段的调用结果。遇到结果未知的调用或不匹配的请求时会停止重放。
-- 对于 YAML Policy，步骤的顺序、ID、类型、嵌套结构和所需的插件 contract ID 需要一致。新的调用按当前注册的输入和输出 schema 校验。
-- Runtime 复用已完成的 YAML Policy 步骤和已提交的结果，用传入的绑定、配置和代码执行未完成的步骤。对于已进入的条件分支、循环迭代和 foreach，会沿用之前选中的分支、迭代或条目。重试的插件调用使用新的尝试目录，并重新获取实例。
-- 若 Policy 直接调用 Agent 的步骤已保存调用回执，但尚未保存步骤检查点，恢复时会重新执行准入。获准的请求和 Agent 绑定都匹配时，复用回执和原有用量。请求或绑定发生变化时，重新执行一次调用。
-- 重试保留已记录的用量和原始开始时间。如果实验耗尽预算，可以修改 Recipe 中的预算。
-- 实验锁释放或过期后，Runtime 会归档上次的调用收据和未确认的清理记录，再重试未完成的调用。恢复时会复用匹配的已封存 Agent 交付结果，沿用原调用的操作用量。若 Agent 执行结果仍然未知，同一业务步骤不能再次调用模型。其他外部操作在重试时可能重复执行。
+- 保留原来的信任设置和系统插件。若提示实现发生变更，请使用原来的扩展版本。Memory 使用实验绑定的经验库版本和授权历史。
+- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。此操作要求显式信任 Strategy。Runtime 会在切换前检查新版本能否使用已保存的状态。
+- 恢复时可以复用匹配的已封存 Agent 交付结果和原有用量。若 Agent 执行结果未知，需先核实原操作的结果，才能再次请求模型。
+- 重试保留已记录的用量和原始开始时间。若实验耗尽预算，可以增加 Recipe 中的预算。
+- 清理完成后，恢复 `succeeded` 或 `degraded` 实验会返回已保存的记录和原有用量。需要继续执行新工作的，请新建实验。
 
 ## 清理实验资源
 

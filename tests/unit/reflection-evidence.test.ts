@@ -1075,7 +1075,8 @@ test('authorized empty execution files remain readable by the Reflection Agent a
   try {
     const output = await operation.execute(
       {
-        parentRevisionRefs: { proposer: 'initial' },
+        draftId: 'draft',
+        parentRevision: 'initial',
         resourceRef,
         goal: 'Inspect execution',
         evidenceRefs: [string(result.ref)],
@@ -1183,7 +1184,8 @@ test('ASCII PDF delivery reaches the Reflection Agent as page previews through e
       (
         await operation.execute(
           {
-            parentRevisionRefs: { proposer: 'initial' },
+            draftId: 'draft',
+            parentRevision: 'initial',
             resourceRef,
             goal: 'Inspect delivery',
             evidenceRefs: [string(result.ref)],

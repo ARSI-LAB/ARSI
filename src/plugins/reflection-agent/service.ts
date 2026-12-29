@@ -19,7 +19,6 @@ import type {
   ReflectionInput,
   ReflectionOutput,
 } from '../../contracts/index.js';
-import { string } from '../../shared/json.js';
 import { editResource } from '../shared/agent-editing/index.js';
 import {
   evolutionContext,
@@ -60,23 +59,19 @@ export const createReflectionAgent: OperationDefinition<
         input.resourceRef,
         context,
         `${message}\n\nUse diffStrategy to inspect changes. Run checkStrategy on the candidate, correct any diagnostics, then call submitStrategy for the exact checked content. A final message or file edit alone never publishes a revision.`,
-        evidence,
+        {
+          ...evidence,
+          input: {
+            ...evidence.input,
+            draftId: input.draftId,
+            parentRevision: input.parentRevision,
+          },
+        },
         [reflectionReviewer],
       );
-      if (updated.changeRef !== null)
-        return {
-          status: 'proposed',
-          proposal: {
-            ...(input.draftId ? { draftId: input.draftId } : {}),
-            parentRevisionRefs: input.parentRevisionRefs,
-            resourceRef: string(updated.resourceRef),
-            changeRef: updated.changeRef,
-          },
-          reason: updated.reason,
-        };
       return {
-        status: 'no-change',
-        proposal: null,
+        status:
+          updated.resourceRef === input.resourceRef ? 'no-change' : 'edited',
         reason: updated.reason,
       };
     },

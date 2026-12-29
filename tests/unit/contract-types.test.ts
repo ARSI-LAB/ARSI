@@ -600,16 +600,16 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
     {
       contract: contracts.reflectionContract,
       input: {
-        parentRevisionRefs: { proposer: 'r' },
+        draftId: 'draft',
+        parentRevision: 'r',
         resourceRef: 'a',
         goal: 'Improve',
         evidenceRefs: [],
         editConstraints: {},
       } satisfies ReflectionInput,
       output: {
-        status: 'no-change',
-        proposal: null,
-        reason: '',
+        status: 'edited',
+        reason: 'Draft updated.',
       } satisfies ReflectionOutput,
     },
     {
@@ -766,7 +766,11 @@ test('contract Schemas retain required fields, discriminated branches and collec
     },
     {
       schema: contracts.reflectionContract.output_schema,
-      value: { status: 'proposed', proposal: null, reason: '' },
+      value: { status: 'proposed', proposal: null, reason: 'No submission' },
+    },
+    {
+      schema: contracts.reflectionContract.output_schema,
+      value: { status: 'edited', proposal: {}, reason: 'Claimed submission' },
     },
     {
       schema: contracts.artifactSelectorContract.input_schema,

@@ -296,7 +296,8 @@ test('Reflection preserves explicit allowed paths alongside its Runtime resource
       { prompt },
       {
         goal: 'Improve',
-        parentRevisionRefs: { proposer: 'revision-1' },
+        draftId: 'draft',
+        parentRevision: 'revision-1',
         editConstraints: {
           allowedPaths: ['resources/editable/guidance/**/*', 'notes.md'],
         },

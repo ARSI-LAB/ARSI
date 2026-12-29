@@ -215,7 +215,6 @@ export async function editResource(
   roles?: readonly AgentRole[],
 ): Promise<{
   resourceRef: string | null;
-  changeRef: string | null;
   reason: string;
 }> {
   const original = ref
@@ -237,7 +236,7 @@ export async function editResource(
       parseFileTree(await context.artifacts.readJson(artifactRef)).files,
     );
     signal.throwIfAborted();
-    const edits: { path: string; content: string | null }[] = [];
+    let changed = 0;
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     let bytes = 0;
     for (const path of changedFilePaths(before, after)) {
@@ -251,7 +250,7 @@ export async function editResource(
         );
       if (
         typeof constraints.maxChangedFiles === 'number' &&
-        edits.length >= constraints.maxChangedFiles
+        changed >= constraints.maxChangedFiles
       )
         throw new OperationRejectedError(
           'Resource edit maxChangedFiles exceeded: ' + path,
@@ -266,24 +265,21 @@ export async function editResource(
         throw new OperationRejectedError(
           'Resource edit exceeds byte limit: ' + path,
         );
-      let text: string | null = null;
       if (content) {
         try {
-          text = decoder.decode(content);
+          decoder.decode(content);
         } catch (cause) {
           throw new OperationRejectedError('Invalid UTF-8 resource: ' + path, {
             cause,
           });
         }
       }
-      edits.push({ path, content: text });
+      changed++;
     }
-    return edits;
+    return changed > 0;
   }
 
-  let validated:
-    | { artifactRef: string; edits: Awaited<ReturnType<typeof resourceEdits>> }
-    | undefined;
+  let validated: { artifactRef: string; changed: boolean } | undefined;
   const snapshot = await requestFileEdit(
     config,
     input,
@@ -297,9 +293,9 @@ export async function editResource(
         ? { development: context.validateResourceEdit.development }
         : {}),
       async validateFile(_path, artifactRef, signal) {
-        const edits = await resourceEdits(artifactRef, signal);
+        const changed = await resourceEdits(artifactRef, signal);
         await context.validateResourceEdit?.(artifactRef);
-        validated = { artifactRef, edits };
+        validated = { artifactRef, changed };
       },
     },
   );
@@ -308,26 +304,15 @@ export async function editResource(
   if ('error' in item) throw new OperationRejectedError(item.error);
 
   context.signal.throwIfAborted();
-  const edits =
+  const changed =
     validated?.artifactRef === item.artifactRef
-      ? validated.edits
+      ? validated.changed
       : await resourceEdits(item.artifactRef, context.signal);
-
   const reason = item.reason || snapshot.text.trim();
-  if (!edits.length)
-    return {
-      resourceRef: ref,
-      changeRef: null,
-      reason: reason || 'No resource files changed.',
-    };
-  const changeRef = await context.artifacts.putJson({
-    before: ref,
-    after: item.artifactRef,
-    edits,
-  });
   return {
-    resourceRef: item.artifactRef,
-    changeRef,
-    reason: reason || 'Updated resource files.',
+    resourceRef: changed ? item.artifactRef : ref,
+    reason:
+      reason ||
+      (changed ? 'Updated resource files.' : 'No resource files changed.'),
   };
 }

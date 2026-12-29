@@ -12,7 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RuntimeContext, JsonObject } from '../../contracts/index.js';
+import type {
+  RuntimeContext,
+  JsonObject,
+  ReflectionInput,
+} from '../../contracts/index.js';
 import { digest, object, string } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
 import { testStrategy } from '../loaders/strategy-directory.js';
@@ -67,8 +71,8 @@ export function reflect(
       const parent = await revisions.read(snapshot);
       const { tree, entry } = strategyLayout(parent);
       const resourceRef = await context.artifacts.putJson(tree);
-      const input = {
-        parentRevisionRefs: { strategy: snapshot.revision },
+      const input: ReflectionInput = {
+        parentRevision: snapshot.revision,
         resourceRef,
         draftId: cycle.identity,
         goal: config.goal,
@@ -153,7 +157,7 @@ export function reflect(
       if (!pending)
         return cycle.finish('no-change', {
           reason:
-            result.status === 'proposed'
+            result.status === 'edited'
               ? 'No explicit submitStrategy call'
               : string(result.reason),
         });

@@ -451,7 +451,7 @@ for (const cancel of [false, true])
                 const {result} = await ctx.validateResourceEdit.development.run(action, {}, tree, ctx.signal);
                 if(!result.ok) throw new Error(JSON.stringify(result));
               }
-              return {status:'no-change',proposal:null,reason:'submitted'};
+              return {status:'edited',reason:'submitted'};
             },
             async dispose(){}
           };

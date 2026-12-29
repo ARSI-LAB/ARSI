@@ -130,8 +130,7 @@ for (const scenario of [
                       .result,
                   );
                 return {
-                  status: 'no-change',
-                  proposal: null,
+                  status: 'edited',
                   reason: 'complete',
                 };
               },
@@ -183,6 +182,7 @@ for (const scenario of [
       );
     } else {
       assert.equal(run?.status, 'no-change', detail);
+      assert.match(String(run.reason), /No explicit submitStrategy/);
       assert.equal(results[0]?.ok, scenario !== 'unchecked', detail);
       if (scenario === 'unchecked') {
         assert.match(String(results[0]!.error), /TS2322/);

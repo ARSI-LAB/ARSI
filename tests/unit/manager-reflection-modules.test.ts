@@ -106,8 +106,7 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
               if (version === 1)
                 throw new Error('Agent failed after submission');
               return {
-                status: 'no-change',
-                proposal: null,
+                status: 'edited',
                 reason: 'submitted',
               };
             },
@@ -151,6 +150,10 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
     runs.map((r) => r.status),
     Array(4).fill('submitted'),
   );
+  for (const review of runs) {
+    assert.equal(object(review.input).draftId, review.evolutionId);
+    assert.equal(object(review.input).parentRevision, review.parentRef);
+  }
   const failed = (await facts.list('calls')).find(
     (c) => c.bindingId === '_reflection' && c.status === 'failed',
   );

@@ -43,11 +43,13 @@ budget:
 
 The Policy waits during generation. An empty window or a pending proposal skips generation. The Agent works in a separate copy. It can inspect changes with `diffStrategy`, run `checkStrategy`, fix diagnostics and check again. `testStrategy` runs the checked copy's `tests/**/*.test.ts` files on demand. Only `submitStrategy` seals the exact checked draft. Editing a file after checking requires another check.
 
+A custom [Reflection plugin](../../../src/contracts/plugin-types/reflection.ts) receives `draftId`, a single `parentRevision`, the editable copy’s `resourceRef`, the goal, evidence references and edit constraints. It returns `{ status: 'edited' | 'no-change', reason: string }` to describe the draft. An edit without a successful `submitStrategy` leaves the Strategy unchanged. A submission that was already recorded survives a later plugin error. The failed call and the activation decision remain separately inspectable. When updating a custom plugin, replace the `parentRevisionRefs` map with `parentRevision`, use `edited` for draft changes and omit the old `proposal` field.
+
 `ctx.yield()` offers a generation opportunity. `ctx.checkpoint()` also saves state. Neither activates a proposal. At `ctx.safePoint()` or normal Session completion the Runtime drains managed calls, saves progress and prepares the new graph from the latest state. A failed migration keeps the current revision. On success the old entry exits, its instances retire and the new `run(ctx)` starts with the migrated state. A submitted proposal alone cannot demonstrate that revised code ran. Inspect later calls and their revision IDs.
 
 ## Export and recover manually
 
-Export the active revision to a fresh directory. Edit that copy before running the last two commands. Keep the Policy ID, entry location and locked boundaries unchanged. Manual replacement requires explicit Strategy trust and an unfinished experiment.
+Export the active revision to a fresh directory. To select another sealed version, look up its `revisionID` in `arsi reflection list search-01` and add `--revision <revision-id>` to the export command. Edit that copy before running the last two commands. Keep the Policy ID, entry location and locked boundaries unchanged. Manual replacement requires explicit Strategy trust and an unfinished experiment.
 
 ```sh
 arsi show search-01 --checkpoint

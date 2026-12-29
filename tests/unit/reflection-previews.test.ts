@@ -524,6 +524,11 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
         const index = JSON.parse(
           await readFile(join(cwd, 'context/evolution/index.json'), 'utf8'),
         );
+        const metadata = object(
+          JSON.parse(await readFile(join(cwd, 'context/input.json'), 'utf8')),
+        );
+        assert.equal(metadata.draftId, 'draft');
+        assert.equal(metadata.parentRevision, 'revision-initial');
         if (previewBudget !== undefined) {
           assert.equal(index.truncated, true);
           const budgetedFiles = [
@@ -536,6 +541,10 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
             bytes += (await readFile(join(cwd, path))).length;
           assert.ok(bytes <= previewBudget);
           reads++;
+          await writeFile(
+            join(cwd, 'candidate/guidance.md'),
+            'Edited guidance',
+          );
           return 'Limited evidence budget';
         }
         const preview = object(index.previews[0]);
@@ -559,7 +568,8 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
     context,
   );
   const input = {
-    parentRevisionRefs: { proposer: 'revision-initial' },
+    draftId: 'draft',
+    parentRevision: 'revision-initial',
     resourceRef,
     goal: 'Improve guidance',
     evidenceRefs: ['evidence-preview'],
@@ -571,20 +581,18 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
   assert.equal(reads, 2);
   editEvidence = false;
   previewBudget = 128;
-  assert.equal(
-    (
-      await operation.execute(
-        input,
-        context.extend({
-          scope: {
-            id: 'preview-budget',
-            signal: context.signal,
-            limits: { evidenceBytes: 128 },
-          },
-        }),
-      )
-    ).status,
-    'no-change',
+  assert.deepEqual(
+    await operation.execute(
+      input,
+      context.extend({
+        scope: {
+          id: 'preview-budget',
+          signal: context.signal,
+          limits: { evidenceBytes: 128 },
+        },
+      }),
+    ),
+    { status: 'edited', reason: 'Limited evidence budget' },
   );
   await facts.write('evidence-views', 'evidence-preview', {
     ...snapshot,

@@ -43,11 +43,13 @@ budget:
 
 生成提案时 Policy 会等待。证据窗口为空或已有待激活提案时跳过生成。Agent 在独立副本中编辑，通过 `diffStrategy` 查看变动，用 `checkStrategy` 检查，修正诊断后重新检查。`testStrategy` 可按需运行已检查副本中的 `tests/**/*.test.ts`。只有 `submitStrategy` 能封存刚刚通过检查的草稿。检查后继续编辑需要重检。
 
+自定义 [Reflection 插件](../../../src/contracts/plugin-types/reflection.ts) 会收到 `draftId`、单一父版本 `parentRevision`、可编辑副本的 `resourceRef`、目标、证据引用和编辑约束。插件返回 `{ status: 'edited' | 'no-change', reason: string }` 描述草稿。编辑后未成功调用 `submitStrategy`，Strategy 会维持原状。提交已落盘后，即使插件随后报错，提交仍然有效。可以分别查看失败的调用和激活决定。更新自定义插件时，将 `parentRevisionRefs` 映射替换为 `parentRevision`，用 `edited` 表示草稿已编辑，并删除返回值中的 `proposal` 字段。
+
 `ctx.yield()` 提供生成机会。`ctx.checkpoint()` 还会保存状态。两者都不会激活提案。调用 `ctx.safePoint()` 或正常结束 Session 后，Runtime 会等待受管调用完成、保存进度并基于最新状态准备新版本。迁移失败时继续使用当前版本。切换成功时，旧入口退出，旧实例释放，新版 `run(ctx)` 从迁移后的状态开始执行。要确认修订实际生效，请核对提交之后的调用、版本标识及下游使用记录。
 
 ## 导出与手动恢复
 
-将生效版本导出到新目录。编辑副本后执行最后两条命令。保持 Policy ID、入口位置和锁定边界不变。手动替换需要显式授予 Strategy 信任权限，且实验尚未完成。
+将生效版本导出到新目录。要选择其他已封存版本，先用 `arsi reflection list search-01` 查找 `revisionID`，然后在导出命令中加上 `--revision <revision-id>`。编辑副本后执行最后两条命令。保持 Policy ID、入口位置和锁定边界不变。手动替换需要显式授予 Strategy 信任权限，且实验尚未完成。
 
 ```sh
 arsi show search-01 --checkpoint

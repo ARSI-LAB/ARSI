@@ -116,8 +116,7 @@ test('Reflection submits after four trials, hands off after five and consumes th
                 tree.files[0]!.mode ^= 64;
                 assert.equal((await run('submitStrategy')).ok, true);
                 return {
-                  status: 'no-change',
-                  proposal: null,
+                  status: 'edited',
                   reason: 'submitted using tool',
                 };
               },

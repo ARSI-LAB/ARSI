@@ -467,8 +467,7 @@ test('changing a business Evaluator during a Session handoff preserves the locke
                 assert.equal(result.ok, true, JSON.stringify(result));
               }
               return {
-                status: 'no-change',
-                proposal: null,
+                status: 'edited',
                 reason: 'Submitted',
               };
             },

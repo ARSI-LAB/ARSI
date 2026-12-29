@@ -740,7 +740,6 @@ export async function runGepa(options: {
           async execute() {
             return {
               status: 'no-change',
-              proposal: null,
               reason: 'Existing guidance covers this window',
             };
           },

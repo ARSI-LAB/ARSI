@@ -33,7 +33,10 @@ import {
   freezeSnapshot,
 } from '../../shared/json.js';
 import { validate, validateSchemaDefinition } from '../../shared/schema.js';
-import { runtimeEvolutionDeclarationSchema } from '../../contracts/runtime-evolution.js';
+import {
+  runtimeEvolutionDeclarationSchema,
+  runtimeEvolutionFileSchema,
+} from '../../contracts/runtime-evolution.js';
 import { compileFlow } from '../compiler/flow.js';
 import { readPolicyDocument } from '../compiler/document.js';
 import { runPolicy, type PolicyExecutionOptions } from './executor.js';
@@ -54,6 +57,12 @@ export interface CompilePolicyOptions {
   sourcePath?: string;
   resourceDirectories?: ReadonlyMap<string, string>;
 }
+const policyMemorySchema = {
+  oneOf: [
+    runtimeEvolutionDeclarationSchema,
+    { ...runtimeEvolutionFileSchema('memory'), minProperties: 1 },
+  ],
+};
 const emptyObjectSchema: JsonObject = {
   type: 'object',
   additionalProperties: false,
@@ -67,6 +76,7 @@ function schema(value: unknown, label: string, objectRoot = false): JsonSchema {
 }
 /** Immutable validated declaration with a fresh execution environment for each run. */
 export class Policy {
+  private readonly legacyMemoryOptOut: boolean = false;
   readonly implementation:
     | (StepBlock & { readonly kind: 'yaml' })
     | CompiledProgram;
@@ -117,9 +127,17 @@ export class Policy {
     let policy = object(structuredClone(value), 'policy');
     let program: CompiledProgram | undefined;
     if (policy.typescript !== undefined) {
+      const savedDefaults = object(policy.defaults ?? {});
       const result = compileTypescript(string(policy.typescript, 'policy.ts'));
       program = result.program;
       policy = structuredClone(result.declaration);
+      // Older TS snapshots locked an implicit opt-out. Preserve their digest
+      // across retries and revisions without changing new source compilations.
+      const defaults = object(policy.defaults);
+      if (savedDefaults.memory === false && defaults.memory === undefined) {
+        this.legacyMemoryOptOut = true;
+        defaults.memory = false;
+      }
     }
     unknownKeys(
       policy,
@@ -226,7 +244,9 @@ export class Policy {
     for (const kind of ['memory', 'reflection'] as const)
       if (this.defaults[kind] !== undefined)
         validate(
-          runtimeEvolutionDeclarationSchema,
+          kind === 'memory'
+            ? policyMemorySchema
+            : runtimeEvolutionDeclarationSchema,
           this.defaults[kind],
           `defaults.${kind}`,
         );
@@ -301,7 +321,10 @@ export class Policy {
       if (Object.keys(plugins).length)
         throw new Error('TS Policy cannot change plugin contracts');
       const revised = new Policy(
-        { typescript: string(body.source) },
+        {
+          typescript: string(body.source),
+          ...(this.legacyMemoryOptOut && { defaults: { memory: false } }),
+        },
         {
           sourcePath: this.sourcePath,
           contracts: {

@@ -21,6 +21,8 @@ The [custom program example](../../../examples/harness/custom-greedy/source/reci
 
 Use `algorithm: greedy` in a short recipe. Its built-in Policy, `policy.greedy`, compares each proposal with the current best on the same tasks. The default metric is `successRate`. A tie keeps the incumbent. Choose what may change with `optimization.editable`.
 
+Greedy shorthand accepts the same top-level `memory` setting as a full Recipe. [Memory](memory.md) defaults to on for workers with tools and off for text-only Pi. Set `memory: false` to disable recording, queries and final Dreaming.
+
 | Editable selection | Allowed edits                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[skill]`          | Create or update a Skill Markdown file. A supplied project stays fixed.                                                                                              |
@@ -143,7 +145,7 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                              |
 | `delivery` | No | Require a measured final candidate. | Use JSON pointers to identify the candidate and its measurement in the output, e.g. `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`. |
 | `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                                       |
-| `memory`        | No       | Enable Session recording and Global queries.                                 | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md).                                                                                                                                                                                          |
+| `memory` | No | Control Session recording, queries and Dreaming. | Omit to inherit Policy settings. Use `false` to disable, `true` to enable or `{ configFile: ./memory.yaml }` to replace the settings. See [Memory](memory.md). |
 | `watchdog`      | No       | Handle experiment failures automatically.                               | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md).                                                                                                           |
 | `reflection` | No | Enable [Reflection](reflection.md). | Off by default. Set `true` to tune plugin settings or `{ configFile: ./reflection.yaml }` to specify editable targets. |
 | `evolutionScope` | No | Limit plugin edits. | Use `plugins.create` and `plugins.bindings` to allow changes. Freeze bindings or implementations with `plugins.immutable`. |

@@ -8,19 +8,27 @@ The guidance adds a small amount of input text without making another model call
 
 ## First run
 
-Use `memory: { configFile: ./memory.yaml }` in the Recipe. Start with the following `memory.yaml` alongside the Recipe to record Sessions and allow queries without calling an Agent to consolidate findings.
+New experiments with a tool-capable Agent enable Memory by default for YAML Policies, TypeScript Policies and Greedy shorthand Recipes. Omit `memory` to inherit the Policy settings without creating `memory.yaml`. Policies with no Agent or only text-only Pi workers default to off. Resumed experiments keep their locked settings.
+
+Text-only Pi workers never receive Memory tools or guidance, even alongside another Agent. To record Sessions with only a text-only worker, set `dreaming: false` in the Policy’s `defaults.memory`. Dreaming requires an Agent that accepts tools.
+
+By default, Dreaming checks for material at normal completion and may incur model costs. Set `memory: false` in the Recipe to turn off Memory entirely.
+
+### How categories are chosen
+
+Experiments in the same working directory use `.rsi/memory/default/`. You can omit both `library` and `categories`. A new library starts empty. When Dreaming first publishes verified findings, the Organizer derives categories from them. If there is nothing to publish, the directory stays unchanged.
+
+A downstream project can supply its own initial headings in its Policy.
 
 ```yaml
-library: Infra
-dreaming: false
-categories:
-  - Model & Algorithm
-  - Operator & Kernel
-  - Memory & Data Movement
-  - Runtime & Scheduling
-  - Evaluation & Debugging
-  - Troubleshooting & Recovery
+defaults:
+  memory:
+    categories: [Diagnostics, Validation]
 ```
+
+`categories` takes effect only before the library has a version. Later experiments preserve changes by the Organizer or a person. To isolate demos from regular experiments, use separate project directories or an explicit `library`. Existing named libraries stay separate from the default library.
+
+### Run the experiment
 
 [Configure an Agent](configuration.md) with tool support. Run these commands in the project directory.
 
@@ -30,7 +38,17 @@ arsi run ./recipe.yaml --id batch-01
 arsi dashboard
 ```
 
-Remove `dreaming: false` to let the experiment publish reusable findings at normal completion. Start a **new** experiment with the same library to read that version. To also authorize inspection of the raw records from `batch-01`, add `history: [batch-01]` to the new experiment's Memory configuration. A library name alone grants no access to other experiments' raw records.
+### Keep recording and queries without Dreaming (optional)
+
+Use this default in your own Policy to keep Session recording and on-demand queries. If the Policy already has inline settings, add `dreaming: false` to the same mapping.
+
+```yaml
+defaults:
+  memory:
+    dreaming: false
+```
+
+To restore automatic consolidation, remove `dreaming: false` and remove the `memory` key if the mapping would be empty. With the defaults, a normal completion can publish reusable findings. Start a **new** experiment with the same library to read that version. To also authorize inspection of the raw records from `batch-01`, add `history: [batch-01]` to the new experiment's Memory configuration. A library name alone grants no access to other experiments' raw records.
 
 ## How Memory works
 
@@ -117,39 +135,29 @@ Await in-flight calls before starting or ending a Session or writing a Policy no
 
 ## Configure Memory
 
-A Recipe inherits `defaults.memory` when it omits `memory`. If neither specifies a value, Memory is enabled. Set `memory: false` to disable it. Set `memory: true` to use built-in settings or specify a `configFile` to replace the Policy settings. The built-in library is `default`, the default evidence view is `training` and the default limit per new material is 262,144 bytes.
+A Recipe that omits `memory` inherits `defaults.memory`. Setting `memory: true` enables Memory and retains inline Policy settings or its configuration file. The default evidence view is `training` and the limit per new material is 262,144 bytes.
+
+Keep workflow-specific constraints in the Policy. For example, Harness² uses execution evidence and excludes the final selector from Memory queries.
 
 ```yaml
-library: Harness
-categories:
-  - Task Understanding
-  - Planning & Execution
-  - Context Management
-  - Verification & Delivery
-  - Agent Collaboration
-  - Troubleshooting & Recovery
-trigger: { on: policy-completed }
-targets: { include: [proposer] }
-evidence:
-  view: training
-  maxMaterialBytes: 262144
-session:
-  writers:
-    bindings: [proposer]
-    reflection: false
-    watchdog: false
+defaults:
+  memory:
+    evidence: { view: execution }
+    targets: { exclude: [selector] }
 ```
 
-- `categories` seeds an empty library. Its owner chooses the initial structure. Organizer may later revise categories and summaries, move findings or merge topics. Publish findings under the problem they address and record model and hardware in their conditions. Empty categories need no placeholder topics.
+A Policy can also use `memory: { configFile: ./memory.yaml }`. Choose either inline settings or a file. Resource paths resolve relative to the declaring file. A Recipe accepts a boolean or `configFile` only. A Recipe file replaces the entire Policy Memory configuration, so retain any necessary evidence filters and access restrictions.
+
+- The Organizer may revise categories and summaries, move findings or merge topics. Group findings by problem and record models and hardware in the conditions.
 - `targets.include` and `targets.exclude` select business bindings that get tools. `include: []` selects none. Scope the source material separately with `evidence.includeBindings`, `excludeBindings`, `includeSteps` and `excludeSteps`. Step filters apply to YAML only. `training-summary` restricts the candidate and feedback surface. `execution` restricts training feedback.
 - All writers are off by default. Only an authorized caller gets `write_session_note` and a short optional writing instruction. Business callers append `AgentMemory`. Reflection and Watchdog can add notes separately when permitted. The Runtime records only an activated change as a Reflection decision. It records Watchdog incidents and updates the recovery outcome from replay receipts even without a writing Agent. A hypothesis never overwrites those records.
 - The built-in plugin `memory.experience` uses `policy.memory.dreaming`. Set `implementation.config.agentRef` to select a declared Agent. Otherwise it reuses the sole Agent binding or falls back to the default Pi Agent. Replacement operations must implement [the Memory contract](../../../src/contracts/plugin-types/memory.ts).
 
 ### Consolidation timing and frequency
 
-| Trigger in `memory.yaml` | When it runs |
+| Memory trigger | When it runs |
 | --- | --- |
-| `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
+| Omit `trigger` or set `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
 | `trigger: { on: loop, every: 3 }` | Every third top-level iteration or TypeScript checkpoint boundary. |
 | `trigger: { on: after-step, step: select, every: 2 }` | Every second completion of this serial YAML step or TypeScript checkpoint. |
 
@@ -171,7 +179,7 @@ Preview `sources` and the selected Agent before running. Actual backfill can mak
 
 ## Enable sharing
 
-For an offline transfer, use `arsi memory export ./team.json --library team` and `arsi memory import ./team.json --library review`. For an older SQLite library, export with the previous CLI first, retain a backup and import the bundle into a fresh library. The importer discards legacy relation edges. `--replace` replaces a local library and is refused on a Git-bound library.
+To bring findings from a named library such as `team` into the project default, export with `arsi memory export ./team.json --library team`, review the contents and run `arsi memory import ./team.json`. The named library is preserved. For an older SQLite library, export with the previous CLI first, retain a backup and import the bundle into a fresh library. The importer discards legacy relation edges. `--replace` replaces a local library and is refused on a Git-bound library.
 
 For Git sharing, use `shared: git@github.com:my-team/my-project.git` and a dedicated `sharedBranch: memory/team`. The default branch is `arsi-memory`. Use the same library and branch on each machine. Review the topics and evidence before the first push. Shared content includes `catalog/index.json`, topics and their referenced evidence. Conflicts retain local work and require reconciliation before publication. Use a fresh branch when transferring from an older layout.
 

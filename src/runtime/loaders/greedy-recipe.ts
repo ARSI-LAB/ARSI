@@ -41,6 +41,7 @@ export function shortOptimization(input: JsonObject) {
     [
       'evaluation',
       'worker',
+      'memory',
       'watchdog',
       'algorithm',
       'optimization',
@@ -81,7 +82,7 @@ export function greedyDeclaration(
   return {
     schemaVersion: 'rsi.recipe/v1',
     id,
-    memory: false,
+    ...(input.memory !== undefined ? { memory: input.memory } : {}),
     reflection: false,
     application: {
       plugin: 'application.harness',

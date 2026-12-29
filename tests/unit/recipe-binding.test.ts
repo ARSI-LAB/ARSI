@@ -440,6 +440,12 @@ test('GEPA example loads through built-in registration with recipe-relative reso
     recipe.bindings.proposer!.config.evidenceView,
     'training-summary',
   );
+  assert.equal(recipe.memory?.library, 'default');
+  assert.equal(recipe.memory?.categories, undefined);
+  assert.deepEqual(
+    recipe.memory?.observe.steps?.map((path) => path.split('/').at(-1)),
+    ['proposal', 'proposal_evaluation'],
+  );
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.ok(recipe.memory?.consumers.includes('proposer'));
@@ -577,6 +583,8 @@ test('Harness虏 uses the generic Reflection goal and limits evolution to its in
     'examples/harness/dsh-harness2/recipe.yaml',
     registry,
   );
+  assert.equal(recipe.memory?.library, 'default');
+  assert.equal(recipe.memory?.categories, undefined);
   assert.equal(recipe.memory?.evidenceView, 'execution');
   assert.ok(recipe.memory?.consumers.includes('invariantProposer'));
   assert.ok(!recipe.memory.consumers.includes('selector'));

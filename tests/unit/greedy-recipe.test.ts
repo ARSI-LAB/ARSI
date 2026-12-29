@@ -19,7 +19,10 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { object } from '../../src/shared/json.js';
+import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
+import { Recipe } from '../../src/runtime/loaders/recipe.js';
+import { Registry } from '../../src/runtime/registry/index.js';
 import { prepareEvaluationConfig } from '../../src/plugins/shared/evaluator-adapter/harness-config.js';
 import {
   parseTarget,
@@ -35,6 +38,65 @@ const config = {
   },
   run: { maxUnits: 1 },
 };
+
+test('Greedy inherits Memory for tool-capable workers and respects Recipe overrides', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'greedy-memory-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  await registerBuiltins(registry);
+  await writeFile(join(root, 'eval.yaml'), JSON.stringify(config));
+  const load = (overrides: JsonObject, lockedEvolution = false) =>
+    Recipe.fromJSON(
+      {
+        algorithm: 'greedy',
+        evaluation: 'eval.yaml',
+        optimization: { editable: ['skill'], discovery: false },
+        ...overrides,
+      },
+      registry,
+      { sourcePath: join(root, 'recipe.yaml'), lockedEvolution },
+    );
+  const inherited = await load({});
+  assert.equal(inherited.memory?.config.agentRef, 'agent');
+  assert.ok(inherited.memory?.consumers.includes('proposer'));
+  assert.deepEqual(inherited.memory?.trigger, {
+    on: 'policy-completed',
+    every: 1,
+  });
+  assert.equal(inherited.reflection, undefined);
+  assert.equal(
+    (await load({ memory: true })).memory?.digest,
+    inherited.memory?.digest,
+  );
+  assert.equal((await load({ memory: false })).memory, undefined);
+  assert.equal((await load({}, true)).memory, undefined);
+  await writeFile(
+    join(root, 'local.yaml'),
+    'library: local\ndreaming: false\n',
+  );
+  const custom = await load({ memory: { configFile: './local.yaml' } });
+  assert.equal(custom.memory?.library, 'local');
+  assert.equal(custom.memory?.dreaming, false);
+  await assert.rejects(load({ memory: 'yes' }), /memory/);
+
+  const optimization = {
+    editable: { skills: [{ name: 'review', operations: ['create'] }] },
+    discovery: false,
+  };
+  const authored = await load({ optimization });
+  assert.equal(authored.bindings.agent.config.textOnly, true);
+  assert.equal(authored.memory, undefined);
+  await assert.rejects(
+    load({ optimization, memory: true }),
+    /Dreaming requires an Agent with tools/,
+  );
+  const recordOnly = await load({
+    optimization,
+    memory: { configFile: './local.yaml' },
+  });
+  assert.equal(recordOnly.memory?.dreaming, false);
+});
 
 test('short recipe authorizes a single Markdown skill, preserves worker and rejects conflicting policy', async () => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-skill-'));

@@ -31,7 +31,9 @@ For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/
 
 Follow the [Recipe rules](recipes.md#memory-and-reflection). Omit both keys by default. A request to enable a module requires only `true`. The examples above demonstrate custom settings for short runs. Do not copy their files or trigger frequencies into new Recipes without an explicit customization request. When both modules match the same serial boundary, Memory runs first and Reflection second.
 
-Relative paths resolve from the file that declares them. Each configuration rejects unknown fields.
+Put workflow-specific Memory settings such as `evidence` and `targets` directly under `defaults.memory` in a Policy. The Recipe accepts a boolean or a configuration file. A Recipe file replaces all Policy settings for that module. Relative paths resolve from the file that declares them.
+
+New projects use the local `default` library. Omit `categories` to let Dreaming derive the first categories from verified findings. If a downstream project supplies headings, put them under `defaults.memory.categories` in its Policy. They only seed a library with no existing version. Use a separate workspace for a demo when its findings must stay isolated.
 
 | Field | Applies to | Required | Allowed values / defaults |
 | --- | --- | --- | --- |
@@ -40,13 +42,13 @@ Relative paths resolve from the file that declares them. Each configuration reje
 | `evidence` | Both | No | `view` defaults to `training`. Use `execution` for pure execution material or `training-summary` for feedback summaries. Select steps and bindings with `includeSteps`, `excludeSteps`, `includeBindings` and `excludeBindings`. Memory limits each newly attached or pushed item with `maxMaterialBytes` (262144 by default). Reflection also accepts `memory` as a source of consolidation receipts. |
 | `targets` | Memory | No | Use `include` and `exclude` to select business callers for query tools. Enabled Reflection and Watchdog get scoped read access separately. |
 | `session.writers` | Memory | No | Permit `write_session_note` using `bindings`, `reflection` or `watchdog`. All are disabled by default. |
-| `dreaming`, `history`, `categories` | Memory | No | Set `dreaming: false` for recording and queries without automatic consolidation. List authorized completed experiments in `history`. Seed the empty directory with `categories`. |
+| `dreaming`, `history`, `categories` | Memory | No | Set `dreaming: false` for recording and queries without automatic consolidation. List authorized completed experiments in `history`. Optionally seed a new library with `categories`. |
 | `targets` | Reflection | No | Omission allows only `x-rsi-tunable` settings. Explicit targets replace the default. Use `config: '*'` or a map of bindings to tunable JSON pointers. Use `include` with optional `exclude` to grant selected local resources such as `{ proposer: [prompt] }`. Grant flow, additive State declarations or trigger edits separately with `policy: true`, `state: true` or `triggers: [memory, reflection]` for enabled modules. |
 | `goal` | Reflection | No | Path to a nonempty UTF-8 file. Defaults to the generic Reflection goal. Memory uses the experiment context and visible call evidence. |
 | `implementation` | Both | No | Specify `contract`, `ref` and `config`. Defaults are `memory.experience` under `contract.memory` and `reflection.agent` under `contract.reflection`. Both accept `config.agentRef`, defaulting to the only declared Agent or `agent.pi`. Memory accepts `config.policyRef` (default `policy.memory.dreaming`). Reflection accepts `config.prompt` and `config.skills`. |
 | `budget` | Both | No | `timeoutSeconds` limits one invocation. Reflection also accepts `evidenceBytes`. |
 
-- Memory records calls, activated revisions and incidents without extra model calls. Agents may use `session_index`, `session_query`, `global_index` and `global_query`. No findings or guidance are injected by default. Open a Session record by `sessionId` and `id`, a published snapshot by `topicId` and `evidenceId`, or raw authorized history with `source: "history"`. Dreaming runs the Lead, optionally dispatches questions to Analyzers, and invokes the Organizer once if any verified findings remain.
+- Memory records calls, activated revisions and incidents without extra model calls. Agents may use `session_index`, `session_query`, `global_index` and `global_query`. ARSI briefly introduces the available tools at the start of a new Agent session. Queries are optional. No findings are injected automatically. Open a Session record by `sessionId` and `id`, a published snapshot by `topicId` and `evidenceId`, or raw authorized history with `source: "history"`. Dreaming runs the Lead, optionally dispatches questions to Analyzers, and invokes the Organizer once if any verified findings remain.
 - Default Reflection discovers tunable fields on business plugin bindings. Adding `x-rsi-tunable` to a TypeScript Policy's own config schema does not create an editable binding. If the selected plugins expose no eligible fields, report the skipped cycle. Editing a proposer prompt or Policy code requires an explicit grant. Preserve default permissions when the user requests them.
 - Reflection edits shared resource roots once and produces a joint revision covering affected bindings (`changedBindings`). Filtering Memory receipts out of Reflection’s evidence window does not isolate library text. Use separate libraries when isolation matters.
 - Memory keeps committed changes and retries missed or failed calls at normal completion. Reflection retains the previous revision after rejected edits. Cancellation, critical persistence errors and experiment-wide budget exhaustion still stop execution.
@@ -57,7 +59,7 @@ Inspect **Reflection & Memory** and **Call history** in the Dashboard. Use `arsi
 
 For Memory, check the evidence, publication, version pinned by the next experiment, query results and subsequent actions. For Reflection, verify the proposed revision, acceptance, loading, delivery and execution in the same unfinished task. Report partial evidence honestly. A final update alone cannot establish later use.
 
-Memory defaults to every matching boundary. Reflection defaults to every third match. The two-round examples explicitly set Reflection to `every: 1` so that the second round can acquire revised resources. Check the later Agent receipts for delivery.
+By default, Dreaming runs once at normal completion. Reflection defaults to every third match. The two-round examples explicitly set Reflection to `every: 1` so that the second round can acquire revised resources. Check the later Agent receipts for delivery.
 
 Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Reflection preserves existing files and file modes.
 

@@ -51,7 +51,9 @@ require:
   agent:
     contract: contract.agent
 defaults:
-  memory: { configFile: ./memory.yaml }
+  memory:
+    evidence:
+      includeSteps: [proposal, proposal_evaluation]
   reflection: { configFile: ./reflection.yaml }
   bindings:
     evolutionProposer:

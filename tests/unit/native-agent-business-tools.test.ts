@@ -57,6 +57,16 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
       const fixture = backend === 'claude' ? claudeAgentFixture : agentFixture;
       const f = await fixture(async (spec, consume, scope) => {
         launches++;
+        if (launches === 1) {
+          assert.match(spec.input, /`global_query`/);
+          assert.doesNotMatch(
+            spec.input,
+            /visible evidence|write_session_note/,
+          );
+        } else {
+          assert.match(spec.input, /Delivery supplement/);
+          assert.doesNotMatch(spec.input, /Memory tools are available/);
+        }
         let connection;
         if (backend === 'claude') {
           assert.equal(spec.args.includes('--resume'), launches > 1);
@@ -281,12 +291,13 @@ test('concurrent DSH Memory stages start independent sessions with the same bind
   });
   const f = await agentFixture(async (spec, consume, scope) => {
     directories.add(scope.agentProject!);
-    if (spec.input === 'first') {
+    assert.ok(spec.input.endsWith('\n\n' + scope.callId));
+    if (scope.callId === 'first') {
       started();
       await released;
     }
     assert.ok(!spec.args.some((arg) => arg.startsWith('--session-id')));
-    const sessionId = 'session-' + spec.input;
+    const sessionId = 'session-' + scope.callId;
     await consume(JSON.stringify({ type: 'session', sessionId }), () => {});
     await consume(
       JSON.stringify({

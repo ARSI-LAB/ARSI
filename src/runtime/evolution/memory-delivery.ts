@@ -67,7 +67,7 @@ export function attachMemory(
   };
 }
 
-/** Admission controls tools only. Reading zero records leaves the task, native feedback and project untouched. */
+/** Admission grants tools without fetching findings or changing native feedback. */
 export class MemoryDelivery {
   private readonly admitted = new WeakSet<BeforeAgentInvokeEvent>();
   constructor(

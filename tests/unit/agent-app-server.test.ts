@@ -18,7 +18,9 @@ import { join } from 'node:path';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
 import { createAgentTrae } from '../../src/plugins/agent-trae/service.js';
-import { object } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
+import { runtimeTools } from '../../src/runtime/services/agent-execution/runtime-tools.js';
+import { fixtureMemory } from '../helpers/memory-tools.js';
 import {
   agentFixture,
   mockAgentEnvironment,
@@ -65,6 +67,7 @@ for (const [name, create] of [
         assert.equal(start.method, 'thread/start');
         assert.deepEqual(object(start.params).dynamicTools, [
           { type: 'function', ...tool },
+          { type: 'function', ...index },
         ]);
         assert.equal(object(start.params).ephemeral, false);
       } else {
@@ -72,6 +75,19 @@ for (const [name, create] of [
         assert.equal(object(start.params).threadId, 's1');
       }
       await emit({ id: 2, result: { thread: { id: 's1' } } });
+      const input = object(sent.at(-1)!.params).input;
+      assert.ok(Array.isArray(input));
+      const prompt = string(object(input[0]).text);
+      if (launches === 1) {
+        assert.match(prompt, /`global_index`/);
+        assert.doesNotMatch(
+          prompt,
+          /session_index|session_query|global_query|write_session_note/,
+        );
+      } else {
+        assert.match(prompt, /Delivery supplement/);
+        assert.doesNotMatch(prompt, /global_index|Memory tools/);
+      }
       assert.equal('sandboxPolicy' in object(sent.at(-1)!.params), false);
       assert.equal('approvalPolicy' in object(sent.at(-1)!.params), false);
       if (launches === 2) {
@@ -131,10 +147,13 @@ for (const [name, create] of [
       ARSI_CODEX_HOME: undefined,
     });
     const agent = await create({ executable: process.execPath }, f.context);
+    const memory = await fixtureMemory(f.context);
+    const index = memory.tools.find((item) => item.name === 'global_index')!;
     const result = await f.execute(
       agent,
-      { ...f.request, tools: [tool] },
+      { ...f.request, tools: [tool, index] },
       f.context.extend({
+        [runtimeTools]: memory,
         agentDelivery: {
           missingDelivery: (calls) =>
             calls.length ? undefined : 'Submit a result.',

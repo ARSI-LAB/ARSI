@@ -72,6 +72,8 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
           Array.isArray(input.tools) &&
             input.tools.some((tool) => object(tool).name === 'session_query'),
         );
+        assert.match(String(input.message), /`global_query`/);
+        assert.doesNotMatch(String(input.message), /write_session_note/);
         const cwd = String(input.cwd);
         const metadata = JSON.parse(
           await readFile(join(cwd, 'context/input.json'), 'utf8'),

@@ -17,14 +17,22 @@ import test from 'node:test';
 import { join } from 'node:path';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { parse, stringify } from 'yaml';
-import { measurementFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
 import { GlobalReader } from '../../src/runtime/evolution/global-reader.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { memoryFixture } from '../helpers/memory-runtime.js';
-import { messageData, submit } from '../helpers/memory-agent.js';
+import { messageData, scriptedAgent, submit } from '../helpers/memory-agent.js';
 import { object, string } from '../../src/shared/json.js';
 import type { AgentHandler } from '../helpers/memory-agent.js';
-import type { RuntimeContext, JsonObject } from '../../src/contracts/index.js';
+import type {
+  AgentOutput,
+  RuntimeContext,
+  JsonObject,
+} from '../../src/contracts/index.js';
+import { AgentSessionUnavailableError } from '../../src/contracts/runtime/errors.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
@@ -54,6 +62,8 @@ function stages(route: Route, events: string[]): AgentHandler {
       request.tools?.map((t) => t.name),
       [...readTools, 'submit_result'],
     );
+    assert.match(request.message, /Memory tools are available/);
+    assert.doesNotMatch(request.message, /write_session_note/);
     const data = messageData(request.message);
     if (Array.isArray(data.findings)) {
       events.push('organizer');
@@ -219,13 +229,115 @@ test('Lead sees the experiment goal but receives no bulk Policy inputs or long d
   assert.equal(run.status, 'no-change', String(run.reason));
 });
 
-test('read-only tools preserve the native prompt, hide the active call and keep one pinned library version', async (t) => {
+test('disabled Memory leaves a business tool with the same name and the task untouched', async (t) => {
+  const tool = {
+    name: 'global_query',
+    description: 'Look up a product.',
+    inputSchema: { type: 'object' },
+  };
+  let calls = 0;
+  const f = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'Work on this task',
+        {},
+        [],
+        [],
+      );
+      return ctx.invokeAgent('backend', { cwd, message, tools: [tool] });
+    },
+    {
+      plugins: [
+        scriptedAgent(async (input) => {
+          calls++;
+          assert.equal(input.message, message);
+          assert.deepEqual(input.tools, [tool]);
+          return { text: 'done' };
+        }),
+      ],
+      bindings: { backend: { plugin: 'test.backend', config: {} } },
+    },
+  );
+  t.after(f.dispose);
+  await f.run();
+  assert.equal(calls, 1);
+});
+
+test('an excluded caller receives neither Memory tools nor guidance', async (t) => {
+  let calls = 0;
+  const f = await memoryFixture(
+    t,
+    business,
+    async (input) => {
+      calls++;
+      assert.equal(input.message, message);
+      assert.equal(input.tools, undefined);
+      return { text: 'done' };
+    },
+    { dreaming: false, targets: { exclude: ['driver'] } },
+    1,
+  );
+  await f.run();
+  assert.equal(calls, 1);
+});
+
+test('an expired session gets one fresh Memory introduction on fallback', async (t) => {
+  const prompts: string[] = [];
+  const f = await memoryFixture(
+    t,
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'Work on this task',
+        {},
+        [],
+        [],
+      );
+      return ctx.invokeAgent(
+        'backend',
+        { cwd, message },
+        {
+          maxSupplements: 1,
+          missingDelivery: (_, text) =>
+            text === 'done' ? undefined : 'Finish the task.',
+        },
+      );
+    },
+    async (input): Promise<AgentOutput> => {
+      prompts.push(input.message);
+      if (prompts.length === 1)
+        return { text: 'partial', sessionId: 'expired' };
+      if (input.sessionId) throw new AgentSessionUnavailableError('expired');
+      return { text: 'done' };
+    },
+    { dreaming: false },
+    1,
+  );
+  await f.run();
+  assert.equal(prompts.length, 3);
+  assert.ok(prompts[0]!.endsWith(message));
+  assert.doesNotMatch(prompts[1]!, /global_query|Memory tools/);
+  assert.match(prompts[1]!, /Delivery supplement 1 of 1/);
+  assert.ok(prompts[2]!.startsWith(prompts[0]! + '\n\n'));
+  assert.equal(prompts[2]!.split('global_query').length, 2);
+});
+
+test('read-only guidance allows zero queries and keeps the active call hidden and the library pinned', async (t) => {
   let calls = 0;
   const f = await memoryFixture(
     t,
     business,
     async (input, ctx) => {
-      assert.equal(input.message, message);
+      assert.ok(input.message.endsWith('\n\n' + message));
+      for (const name of readTools)
+        assert.equal(input.message.split(name).length, 2);
+      assert.match(input.message, /decide whether, when, and how/i);
+      assert.match(input.message, /hypotheses/);
+      assert.doesNotMatch(
+        input.message,
+        /write_session_note|Original|Future|hidden|not for delivery/,
+      );
       assert.ok(!('memory' in input));
       assert.deepEqual(
         input.tools?.map((tool) => tool.name),
@@ -293,6 +405,12 @@ test('read-only tools preserve the native prompt, hide the active call and keep 
   const agents = records.filter((c) => c.bindingId === 'backend');
   assert.equal(agents.length, 2);
   assert.deepEqual(object(agents[0]!.metadata).memoryQueries, []);
+  const queries = object(agents[1]!.metadata).memoryQueries;
+  assert.ok(Array.isArray(queries));
+  assert.deepEqual(
+    queries.map((q) => object(q).name),
+    ['global_index', 'session_query', 'session_query', 'session_query'],
+  );
 });
 
 test('explicit writers append an idempotent note while ordinary backfill can rebuild the directory', async (t) => {
@@ -301,9 +419,11 @@ test('explicit writers append an idempotent note while ordinary backfill can reb
     t,
     business,
     async (input, ctx) => {
-      if (!input.message.startsWith(message))
+      if (input.tools?.some((tool) => tool.name === 'submit_result'))
         return submit(ctx, { findings: [], tasks: [] });
-      assert.ok(input.message.includes('write_session_note'));
+      assert.ok(input.message.includes(message));
+      assert.equal(input.message.split('write_session_note').length, 2);
+      assert.equal(input.message.split('global_query').length, 2);
       if (!n++) {
         const note = { text: 'Unverified hypothesis' };
         const a = await ctx.callAgentTool('write_session_note', note);

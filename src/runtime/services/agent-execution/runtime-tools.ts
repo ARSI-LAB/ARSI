@@ -66,6 +66,8 @@ export interface RuntimeTools {
   readonly deliveryMetrics?: DeliveryMetrics;
   /** Bind direct Agent tools only once their exact attempt has been admitted. */
   bindAttempt?(receipt: JsonObject): void;
+  /** Describe only scoped tools available in this fresh backend session. */
+  initialGuidance?(available: (name: string) => boolean): string | undefined;
   beforeLaunch?(): void;
   usage?(observation: AgentObservation, round: number): void;
   settleUsage?(context: RuntimeContext): Promise<void>;

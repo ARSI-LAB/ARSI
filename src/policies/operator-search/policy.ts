@@ -249,7 +249,9 @@ async function metricsRound(ctx: PolicyContext): Promise<void> {
     // the next proposal without promoting it to incumbent.
     const explore =
       state.kernelFormat === 'ascendc' && result.latency && ratio > 1.05;
-    const near = ratio <= 1.05 && noImprovement + 1 < plateau;
+    const near =
+      ratio <= 1.05 &&
+      (config.fixedMetricsRounds || noImprovement + 1 < plateau);
     if (
       (near || explore) &&
       round < Number(config.maxRounds) &&
@@ -301,18 +303,20 @@ async function metricsRound(ctx: PolicyContext): Promise<void> {
     result.summary.outcome === 'no-change'
       ? Number(state.consecutiveNoChangeCount) + 1
       : 0;
-  if (proposal.reasonCode === 'no-new-hypothesis')
-    state.stopReason = 'no-new-hypothesis';
-  else if (
-    state.consecutiveNoChangeCount >= Number(config.maxConsecutiveNoChange)
-  )
-    state.stopReason = 'consecutive-no-change';
-  else if (
-    state.stopReason === 'max-rounds' &&
-    !state.exploration &&
-    Number(state.noImprovementCount) >= plateau
-  )
-    state.stopReason = 'no-improvement';
+  if (!config.fixedMetricsRounds) {
+    if (proposal.reasonCode === 'no-new-hypothesis')
+      state.stopReason = 'no-new-hypothesis';
+    else if (
+      state.consecutiveNoChangeCount >= Number(config.maxConsecutiveNoChange)
+    )
+      state.stopReason = 'consecutive-no-change';
+    else if (
+      state.stopReason === 'max-rounds' &&
+      !state.exploration &&
+      Number(state.noImprovementCount) >= plateau
+    )
+      state.stopReason = 'no-improvement';
+  }
   ctx.reportProgress({
     name: 'metrics',
     current: round,

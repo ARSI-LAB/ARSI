@@ -26,6 +26,9 @@ properties:
     type: integer
     minimum: 1
     default: 10
+  fixedMetricsRounds:
+    type: boolean
+    default: false
   maxNoImprovement:
     type: integer
     minimum: 1

@@ -58,7 +58,7 @@ recipe="$kit/$kernel.recipe.yaml"
 state="$workspace/.rsi"
 [[ -d $previous && -d $(dirname -- "$workspace") ]] || die 'Both the previous workspace and destination parent must exist'
 [[ $workspace != "$previous" && $workspace != "$previous/"* && $workspace != "$kit" && $workspace != "$kit/"* ]] || die 'Choose a destination outside the previous workspace and the kit'
-[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt && -r $kit/cannbot-skills/rsi-skill-index.json && -r $kit/cannbot-catalog/SKILL.md ]] || die 'Missing runtime or kit inputs'
+[[ -x $runtime && -r $recipe && -r $kit/cannbot-skills-commit.txt && -r $kit/cannbot-skills/rsi-skill-index.json && -r $kit/cannbot-catalog/SKILL.md ]] || die 'Missing runtime or kit inputs'
 
 if [[ $mode != --run-prepared ]]; then
   for entry in baseline/input.py task/problem.py task/replay.py task/task.json target.yaml; do
@@ -143,7 +143,7 @@ PY
 "$runtime" @python -B "$kit/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" discover --json \
   > "$state/cannbot-query.json"
 # Set the pinned catalog after the runtime has loaded its site environment.
-run_cli=("$runtime" @python -c 'import os, sys; os.environ["RSI_CANNBOT_SKILLS_ROOT"] = sys.argv[1]; os.execvp("node", ["node", *sys.argv[2:]])' "$kit/cannbot-skills" "$cli" --plugin-dir "$kit/plugin")
+run_cli=("$runtime" @python -c 'import os, sys; os.environ["RSI_CANNBOT_SKILLS_ROOT"] = sys.argv[1]; os.execvp("node", ["node", *sys.argv[2:]])' "$kit/cannbot-skills" "$cli")
 "${run_cli[@]}" doctor recipe.yaml --json | tee "$state/rerun-doctor.json"
 id=$(cat -- "$state/rerun-id")
 printf '%s\n' "$id" > "$state/rerun-started"

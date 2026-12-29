@@ -45,7 +45,6 @@ test('the MMOE kit launches with its bundled runtime and site environment', asyn
   const site = join(root, 'site environment.sh');
   const lock = join(root, 'locks', 'npu.lock');
   const files = {
-    [join(kit, 'plugin/index.mjs')]: '',
     [join(kit, 'arsi-commit.txt')]: 'arsi\n',
     [join(kit, 'cannbot-skills-commit.txt')]: 'skills\n',
     [join(kit, 'hardware-context.md')]: 'Recorded Ascend device\n',
@@ -66,7 +65,7 @@ print(json.dumps([sys.argv[1:], os.getenv("CANNBOT_KNOWLEDGE_PLATFORM")]))
     [join(kit, 'cli/dist/src/entries/cli/main.js')]: `
 const { env, argv } = process;
 console.log(JSON.stringify({
-  command: argv[4], cwd: process.cwd(), skillRoot: env.RSI_CANNBOT_SKILLS_ROOT,
+  command: argv[2], cwd: process.cwd(), skillRoot: env.RSI_CANNBOT_SKILLS_ROOT,
   agentConfig: env.OPENCODE_CONFIG, buildDir: env.ASCENDC_WORKDIR,
 }));
 `,

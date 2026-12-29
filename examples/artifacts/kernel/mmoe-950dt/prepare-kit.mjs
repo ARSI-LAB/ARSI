@@ -41,9 +41,6 @@ const skillsCommit = execFileSync(
 ).trim();
 const skillsDirectory = join(kit, 'cannbot-skills');
 const rounds = 10;
-const policyId = 'policy.mmoe-fixed-rounds';
-const plugin = join(kit, 'plugin');
-const policyDirectory = join(plugin, 'policies/operator-search');
 const readYaml = async (path) => parse(await readFile(path, 'utf8'));
 const writeYaml = (path, value) =>
   writeFile(path, stringify(value, { lineWidth: 0 }));
@@ -61,12 +58,12 @@ if (
   );
 }
 
-async function exportTree(checkout, revision, paths, directory) {
+async function exportTree(checkout, revision, directory) {
   await mkdir(directory);
   const archive = join(kit, 'source.tar');
   execFileSync(
     'git',
-    ['archive', '--format=tar', '--output', archive, revision, '--', ...paths],
+    ['archive', '--format=tar', '--output', archive, revision],
     { cwd: checkout },
   );
   execFileSync('tar', ['-xf', archive, '-C', directory]);
@@ -75,13 +72,7 @@ async function exportTree(checkout, revision, paths, directory) {
 
 await mkdir(kit);
 try {
-  await exportTree(
-    repo,
-    prCommit + ':src',
-    ['policies/operator-search', 'contracts/policies/candidate-input.yaml'],
-    plugin,
-  );
-  await exportTree(skillsCheckout, skillsCommit, [], skillsDirectory);
+  await exportTree(skillsCheckout, skillsCommit, skillsDirectory);
   const skillFiles = execFileSync(
     'git',
     ['ls-tree', '-r', '--name-only', '-z', skillsCommit],
@@ -113,51 +104,6 @@ try {
       'Use the recorded operator, source and measured profile to plan work distribution and UB usage.\n',
   );
 
-  // Keep collecting metrics after a round with no change or no improvement.
-  const policyPath = join(policyDirectory, 'policy.yaml');
-  const policy = await readYaml(policyPath);
-  const loop = policy.steps.find((step) => step.id === 'metrics_loop');
-  for (const id of ['check_search_progress', 'check_plateau']) {
-    const index = loop.steps.findIndex((step) => step.id === id);
-    if (index < 0) throw new Error('Missing metrics loop step: ' + id);
-    loop.steps.splice(index, 1);
-  }
-  const nearMiss = loop.steps.find((step) => step.id === 'profile_near_miss');
-  const plateauGuard =
-    'state.noImprovementCount + 1 < config.maxNoImprovement && ';
-  if (!nearMiss.if.includes(plateauGuard))
-    throw new Error('Unexpected near-miss profiling condition');
-  nearMiss.if = nearMiss.if.replace(plateauGuard, '');
-  policy.id = policyId;
-  await writeYaml(policyPath, policy);
-
-  const configPath = join(policyDirectory, 'schemas/config.yaml');
-  const config = await readYaml(configPath);
-  delete config.properties.maxNoImprovement;
-  delete config.properties.maxConsecutiveNoChange;
-  await writeYaml(configPath, config);
-  const diagnosis = join(
-    policyDirectory,
-    'prompts-ascendc/diagnose-metrics.md',
-  );
-  await writeFile(
-    diagnosis,
-    (await readFile(diagnosis, 'utf8')).replace(
-      'No new hypothesis stops this search with the incumbent retained.',
-      'A round with no new hypothesis retains the incumbent for the next round.',
-    ),
-  );
-  await writeFile(
-    join(plugin, 'index.mjs'),
-    [
-      "import { fileURLToPath } from 'node:url';",
-      'export function register(registry) {',
-      `  registry.registerPolicy('${policyId}', fileURLToPath(new URL('./policies/operator-search/policy.yaml', import.meta.url)));`,
-      '}',
-      '',
-    ].join('\n'),
-  );
-
   for (const [arm, previous] of [
     ['embedding', 'embedding-concat'],
     ['relu', 'relu'],
@@ -186,7 +132,7 @@ try {
     delete recipe.bindings.deliveryBudget;
     delete recipe.bindings.agent.config.timeoutMs;
     recipe.policy = {
-      id: policyId,
+      id: 'policy.operator-search',
       config: {
         goal:
           search.goal +
@@ -195,6 +141,7 @@ try {
         maxAttempts: search.maxAttempts,
         repairLimit: search.repairLimit,
         metricsEnabled: true,
+        fixedMetricsRounds: true,
         maxRounds: rounds,
       },
     };

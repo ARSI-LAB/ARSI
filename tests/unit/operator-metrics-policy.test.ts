@@ -31,6 +31,7 @@ async function run(
     values?: Array<number | null>;
     candidateRefs?: string[];
     maxRounds?: number;
+    fixedMetricsRounds?: boolean;
     staticCandidateValue?: number;
     repeatStaticCandidateValue?: number;
     selectorMetric?: string;
@@ -256,6 +257,7 @@ async function run(
     repairLimit: 3,
     metricsEnabled: true,
     maxRounds: options.maxRounds ?? 10,
+    ...(options.fixedMetricsRounds ? { fixedMetricsRounds: true } : {}),
     maxNoImprovement: options.maxNoImprovement ?? 5,
     ...(options.maxConsecutiveNoChange === undefined
       ? {}
@@ -296,6 +298,23 @@ test('no new metric hypothesis records its summary, stops search and still asses
   assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 1);
   assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
   assert.equal(output.finalValidity, 'valid');
+});
+
+test('fixed metrics runs keep collecting evidence after empty proposals and a plateau', async () => {
+  const { output, calls } = await run({
+    applicationFormat: 'ascendc',
+    fixedMetricsRounds: true,
+    maxRounds: 6,
+    maxNoImprovement: 1,
+    maxConsecutiveNoChange: 2,
+    noChangeRounds: [1, 2],
+    noHypothesisRound: 3,
+    values: [10, 10, 10, 10, 10, 10],
+  });
+  assert.equal(output.stopReason, 'max-rounds');
+  assert.equal((output.metricsRounds as JsonValue[]).length, 6);
+  assert.equal(calls.filter((c) => c.binding === 'summarizer').length, 6);
+  assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
 });
 
 test('three consecutive empty metric proposals stop without inventing candidate measurements', async () => {

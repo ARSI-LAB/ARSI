@@ -291,7 +291,7 @@ for (const status of ['running', 'failed', 'cancelled', 'succeeded']) {
         (await recovered.run(recipe, { id: 'test', resume: true })).status,
         'succeeded',
       );
-      assert.equal(executions, 1);
+      assert.equal(executions, status === 'succeeded' ? 1 : 2);
       if (status !== 'succeeded')
         assert.equal(
           (await recovered.facts.list('cleanup-attempts'))[0]?.status,

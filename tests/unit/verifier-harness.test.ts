@@ -596,9 +596,9 @@ async function verify(
         memory: false,
         reflection: false,
         application: { plugin: 'test.application' },
-        policyExecution: { trust: 'cooperative' },
+        policyExecution: { trust: 'strategy' },
         policy: {
-          file: './policy.ts',
+          path: '.',
           config: {
             dataset: {
               trainTaskIds: [mode === 'protected' ? 'other' : 'task'],

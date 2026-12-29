@@ -197,15 +197,25 @@ test('Evaluator receipts are scanned only on explicit cleanup for a configured b
   const signal = new AbortController().signal;
   await cleanupExperiment(f.manager, 'test', true, signal);
   assert.deepEqual(cleanupScans(), []);
-  const policyPath = join(f.manager.rootDirectory, 'policy.yaml');
-  const policy = parseDocument(await readFile(policyPath, 'utf8'));
   const recipe = parseDocument(await readFile(recipePath, 'utf8'));
-  policy.setIn(['require', 'unused'], { contract: 'contract.agentbench' });
   recipe.setIn(['bindings', 'unused'], {
     plugin: 'evaluator.agentbench',
     config: agentConfig,
   });
-  await writeFile(policyPath, policy.toString());
+  await writeFile(
+    join(f.manager.rootDirectory, 'policy.ts'),
+    `export default {
+      id: 'test.policy',
+      require: {
+        driver: 'contract.test-driver',
+        unused: 'contract.agentbench',
+      },
+      defaults: { memory: false, reflection: false },
+      async run(ctx) {
+        return ctx.invoke('driver', {});
+      },
+    };`,
+  );
   await writeFile(recipePath, recipe.toString());
   assert.equal(
     (await f.manager.run(recipePath, { id: 'unused' })).status,

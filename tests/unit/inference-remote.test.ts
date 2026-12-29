@@ -264,29 +264,22 @@ test('a direct inference evaluation fails and releases a rejected remote instanc
         };
       },
     });
-    const policyPath = join(f.root, 'policy.yaml');
+    const policyPath = join(f.root, 'strategy');
+    await mkdir(policyPath);
     await writeFile(
-      policyPath,
-      stringify({
-        schemaVersion: 'rsi.policy/v1',
+      join(policyPath, 'policy.ts'),
+      `export default {
         id: 'test.inference-evaluation',
-        input_schema: { type: 'object' },
-        output_schema: { type: 'object' },
-        require: {
-          evaluator: { contract: inferencebenchContract.id },
+        require: { evaluator: '${inferencebenchContract.id}' },
+        async run(ctx) {
+          const evaluate = () =>
+            ctx.invoke('evaluator', {
+              candidateRef: ctx.application.initialCandidate,
+            });
+          const result = await ctx.step('check', evaluate);
+          return result;
         },
-        steps: [
-          {
-            id: 'check',
-            type: 'invoke',
-            use: 'evaluator',
-            with: {
-              candidateRef: '${{ application.initialCandidate }}',
-            },
-          },
-        ],
-        output: '${{ steps.check.output }}',
-      }),
+      };`,
     );
     registry.registerPolicy('test.inference-evaluation', policyPath);
     const recipePath = join(f.root, 'recipe.yaml');
@@ -905,37 +898,23 @@ test('a handled startup rejection leaves the real Manager alive for later trials
         };
       },
     });
-    const policyPath = join(f.root, 'policy.yaml');
+    const policyPath = join(f.root, 'strategy');
+    await mkdir(policyPath);
     await writeFile(
-      policyPath,
-      stringify({
-        schemaVersion: 'rsi.policy/v1',
+      join(policyPath, 'policy.ts'),
+      `export default {
         id: 'test.inference-evaluation',
-        input_schema: { type: 'object' },
-        output_schema: { type: 'object' },
-        require: {
-          evaluator: { contract: inferencebenchContract.id },
+        require: { evaluator: '${inferencebenchContract.id}' },
+        async run(ctx) {
+          const evaluate = () =>
+            ctx.invoke('evaluator', {
+              candidateRef: ctx.application.initialCandidate,
+            });
+          const result = await ctx.step('check', evaluate);
+          await ctx.step('next-trial', evaluate);
+          return result;
         },
-        steps: [
-          {
-            id: 'check',
-            type: 'invoke',
-            use: 'evaluator',
-            with: {
-              candidateRef: '${{ application.initialCandidate }}',
-            },
-          },
-          {
-            id: 'next-trial',
-            type: 'invoke',
-            use: 'evaluator',
-            with: {
-              candidateRef: '${{ application.initialCandidate }}',
-            },
-          },
-        ],
-        output: '${{ steps.check.output }}',
-      }),
+      };`,
     );
     registry.registerPolicy('test.inference-evaluation', policyPath);
     const recipePath = join(f.root, 'recipe.yaml');

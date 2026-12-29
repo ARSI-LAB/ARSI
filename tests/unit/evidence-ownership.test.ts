@@ -161,19 +161,19 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
     try {
       await mkdir(join(root, 'baseline'));
       await writeFile(join(root, 'baseline/source.txt'), 'test');
+      const strategy = join(root, 'strategy');
+      await mkdir(strategy);
       await writeFile(
-        join(root, 'policy.yaml'),
-        stringify({
-          schemaVersion: 'rsi.policy/v1',
+        join(strategy, 'policy.ts'),
+        `export default {
           id: 'test.policy',
-          input_schema: { type: 'object' },
-          output_schema: { type: 'object' },
-          require: { reader: { contract: driver.contract.id } },
-          output: '${{ steps.read.output }}',
-          steps: [{ id: 'read', type: 'invoke', use: 'reader', with: {} }],
-        }),
+          require: { reader: '${driver.contract.id}' },
+          async run(ctx) {
+            return ctx.invoke('reader', {});
+          },
+        };`,
       );
-      registry.registerPolicy('test.policy', join(root, 'policy.yaml'));
+      registry.registerPolicy('test.policy', strategy);
       await writeFile(
         join(root, 'recipe.yaml'),
         stringify({

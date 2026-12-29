@@ -264,7 +264,14 @@ test('each evaluator attempt owns only its published measurements across all que
   const { queries, callId, refs, resume } = await retryEvaluator(t, 0);
   const first = await queries.snapshot('test');
   await resume();
-  const attempts = await queries.attempts('test', callId);
+  const nextCall = (await queries.calls('test')).items.find(
+    (row) => row.bindingId === 'eval' && row.callId !== callId,
+  );
+  assert.ok(nextCall);
+  const attempts = [
+    ...(await queries.attempts('test', callId)),
+    ...(await queries.attempts('test', nextCall.callId)),
+  ];
   assert.deepEqual(
     attempts.map((a) => a.status),
     ['failed', 'succeeded'],

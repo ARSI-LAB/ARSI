@@ -43,22 +43,18 @@ function generator(
   };
 }
 const memory: JsonObject = {
-  trigger: { on: 'loop', every: 1 },
+  trigger: { on: 'session-completed', every: 1 },
   implementation: { ref: 'test.memory' },
   evidence: { includeSteps: ['deliver'] },
 };
 function policy(settings: JsonObject): JsonObject {
   return {
     defaults: { memory: settings, reflection: false },
-    steps: [
-      {
-        id: 'rounds',
-        type: 'loop',
-        maxIterations: 3,
-        steps: [{ id: 'deliver', type: 'invoke', use: 'driver' }],
-      },
-    ],
-    output: {},
+    body: `
+      for (let i = 0; i < 3; i++) {
+        await ctx.session.run('search', () => ctx.step('deliver', () => ctx.invoke('driver', {})));
+      }
+      return {};`,
   };
 }
 async function managerFixture(
@@ -163,15 +159,13 @@ test('an evolution deadline permits the next step while the generator lease drai
         defaults: {
           memory: {
             ...memory,
-            trigger: { on: 'after-step', step: 'deliver' },
             budget: { timeoutSeconds: 1 },
           },
         },
-        steps: [
-          { id: 'deliver', type: 'invoke', use: 'driver' },
-          { id: 'next', type: 'invoke', use: 'driver' },
-        ],
-        output: {},
+        body: `
+          await ctx.session.run('search', () => ctx.step('deliver', () => ctx.invoke('driver', {})));
+          await ctx.step('next', () => ctx.invoke('driver', {}));
+          return {};`,
       },
     },
   );
@@ -184,7 +178,7 @@ test('an evolution deadline permits the next step while the generator lease drai
   assert.equal(object(result.evolution).memoryLibrary, 'default');
   // Policy completion can invoke Memory again, and the store does not order calls by time.
   const run = (await fixture.manager.facts.list('evolution-runs')).find(
-    (entry) => entry.triggerPath === 'steps/deliver',
+    (entry) => String(entry.stepPath).includes('@session-completed'),
   );
   assert.ok(typeof run?.callId === 'string');
   assert.equal(run.status, 'rejected');
@@ -210,7 +204,18 @@ test('Memory refuses a publication without a verified draft and leaves the exper
   const result = await fixture.run();
   assert.equal(result.status, 'succeeded');
   const attempts = await fixture.manager.facts.list('evolution-runs');
-  assert.equal(attempts.length, 3);
+  assert.equal(
+    attempts.filter((attempt) =>
+      String(attempt.stepPath).includes('@session-completed'),
+    ).length,
+    3,
+  );
+  assert.equal(
+    attempts.filter((attempt) =>
+      String(attempt.stepPath).includes('@policy-completed'),
+    ).length,
+    1,
+  );
   for (const attempt of attempts) {
     assert.equal(attempt.status, 'rejected');
     assert.match(String(attempt.reason), /Missing verified/);

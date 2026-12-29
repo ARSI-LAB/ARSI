@@ -136,3 +136,52 @@ for (const mode of [
     },
   );
 }
+
+test('TS comparisons without required delivery check the baseline only when a winner is returned', async (t) => {
+  let mode = 'development';
+  const f = await managerFixture(async (ctx) => {
+    const initial = (await ctx.applicationMetadata()).initialCandidateRef;
+    const sample = await measurementFixture(ctx);
+    const baselineMeasurementRef = await ctx.recordMeasurement({
+      ...sample,
+      candidateRef: initial,
+      comparisonKey: mode,
+    });
+    if (mode === 'empty')
+      return {
+        candidateRef: null,
+        measurementRef: null,
+        baselineMeasurementRef,
+      };
+    const candidateRef = await ctx.recordCandidate(
+      await ctx.artifacts.putJson({ n: 2 }),
+      null,
+    );
+    const measurementRef = await ctx.recordMeasurement({
+      ...sample,
+      candidateRef,
+      comparisonKey: 'heldout',
+    });
+    return { candidateRef, measurementRef, baselineMeasurementRef };
+  });
+  t.after(f.dispose);
+  const file = join(f.manager.rootDirectory, 'recipe.yaml');
+  const recipe = parse(await readFile(file, 'utf8'));
+  recipe.policy = { file: './policy.ts' };
+  recipe.policyExecution = { trust: 'cooperative' };
+  await writeFile(file, stringify(recipe));
+  await writeFile(
+    join(f.manager.rootDirectory, 'policy.ts'),
+    `import {definePolicy} from 'arsi/policy';
+export default definePolicy({
+  id:'policy.report', require:{driver:'contract.test-driver'},
+  outputSchema:{type:'object'},
+  async run(ctx){ return await ctx.invoke('driver', {}); }
+});`,
+  );
+  await assert.rejects(f.run(), /same nonempty comparisonKey/);
+  for (mode of ['heldout', 'empty']) {
+    const result = await f.manager.run(file, { id: mode });
+    assert.equal(result.status, 'succeeded');
+  }
+});

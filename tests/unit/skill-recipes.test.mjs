@@ -20,6 +20,8 @@ import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { compileTypescript } from '../../src/runtime/policy/typescript-compiler.js';
 import { createRuntime, Recipe } from '../../src/index.js';
+import { checkPolicyCases } from '../../src/entries/cli/policy-cases.js';
+import { readYaml } from '../../src/shared/yaml.js';
 
 test('paired repeats rejects comparison drift within each split and keeps splits separate', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-pairs-'));
@@ -147,6 +149,75 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
     async () => {
       await import(pathToFileURL(join(root, 'minimal/run.mjs')).href);
     },
+  );
+});
+
+test('Policy cases exercise the selected objective, constraints and strict cutoff using scalar inputs', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-skill-cases-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await cp('skills/arsi/assets/minimal', root, { recursive: true });
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+    pluginDirectories: [join(root, 'extension')],
+  });
+  t.after(() => runtime.dispose());
+  const recipePath = join(root, 'recipe-ts.yaml');
+  const file = join(root, 'policy-cases.yaml');
+  const signal = new AbortController().signal;
+  const check = async () => {
+    const recipe = await Recipe.load(recipePath, runtime.registry);
+    try {
+      return await checkPolicyCases(recipe, file, signal);
+    } finally {
+      await recipe.localRegistry?.dispose();
+    }
+  };
+  assert.equal((await check()).length, 1);
+  const {
+    cases: [sample],
+  } = await readYaml(file);
+  sample.calls.pop();
+  const recipe = await readYaml(recipePath);
+  recipe.policy.config.maxRounds = 1;
+  const config = {
+    metric: 'recall',
+    direction: 'maximize',
+    minRelativeImprovement: 0.03,
+    constraints: [{ metric: 'precision', min: 0.98 }],
+  };
+  recipe.bindings.selector.config = config;
+  const cases = [
+    ['exactly three percent', 0.99, 0.515, false],
+    ['below cutoff', 0.99, 0.51, false],
+    ['at precision floor', 0.98, 0.52, true],
+    ['ineligible high recall', 0.97, 1, false],
+    ['tie', 1, 0.5, false],
+  ].map(([name, precision, recall, wins]) => {
+    const example = structuredClone(sample);
+    example.name = name;
+    example.calls[0].metrics = { precision: 1, recall: 0.5 };
+    example.calls[2].metrics = { precision, recall };
+    if (!wins)
+      example.expect = { candidateRef: 'original', measurementRef: 'before' };
+    return example;
+  });
+  await writeFile(recipePath, JSON.stringify(recipe));
+  await writeFile(file, JSON.stringify({ cases }));
+  assert.equal((await check()).length, 5);
+  for (const [metric, threshold, failing] of [
+    ['recall', 0, 'exactly three percent'],
+    ['precision', 0.03, 'at precision floor'],
+  ]) {
+    config.metric = metric;
+    config.minRelativeImprovement = threshold;
+    await writeFile(recipePath, JSON.stringify(recipe));
+    await assert.rejects(check(), new RegExp(failing));
+  }
+  cases[0].calls[3].output = { accepted: true };
+  await writeFile(file, JSON.stringify({ cases }));
+  await assert.rejects(check(), (error) =>
+    /Omit selector replies/.test(error.cause?.message),
   );
 });
 

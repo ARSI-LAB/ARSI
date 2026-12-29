@@ -49,11 +49,32 @@ async function verifiedMeasurement(
   throw new Error(label);
 }
 
-export async function verifyFinalMeasurement(
-  delivery: NonNullable<RecipeDeclaration['delivery']>,
+// An ordinary TypeScript Policy can return a comparison directly, without
+// requiring a measured winner on branches that make no recommendation.
+export function deliveryReferences(
+  delivery: RecipeDeclaration['delivery'],
   output: JsonValue,
-  context: RuntimeContext,
-): Promise<void> {
+):
+  | {
+      candidateRef: string;
+      measurementRef: string;
+      baselineMeasurementRef?: string;
+    }
+  | undefined {
+  if (!delivery) {
+    if (!output || typeof output !== 'object' || Array.isArray(output)) return;
+    const { candidateRef, measurementRef, baselineMeasurementRef } = output;
+    if (
+      typeof candidateRef === 'string' &&
+      candidateRef &&
+      typeof measurementRef === 'string' &&
+      measurementRef &&
+      typeof baselineMeasurementRef === 'string' &&
+      baselineMeasurementRef
+    )
+      return { candidateRef, measurementRef, baselineMeasurementRef };
+    return;
+  }
   let candidateRef: string, measurementRef: string;
   try {
     const value = object(output);
@@ -64,13 +85,7 @@ export async function verifyFinalMeasurement(
       'Required final measurement is missing from the Policy output',
     );
   }
-  const winner = await verifiedMeasurement(
-    context,
-    candidateRef,
-    measurementRef,
-    'Required final measurement must be complete, successful and belong to the delivered candidate',
-  );
-  if (!delivery.baselineMeasurementRef) return;
+  if (!delivery.baselineMeasurementRef) return { candidateRef, measurementRef };
   let baselineRef: string;
   try {
     baselineRef = string(
@@ -81,6 +96,28 @@ export async function verifyFinalMeasurement(
       'Required baseline measurement is missing from the Policy output',
     );
   }
+  return { candidateRef, measurementRef, baselineMeasurementRef: baselineRef };
+}
+
+export async function verifyFinalMeasurement(
+  delivery: RecipeDeclaration['delivery'],
+  output: JsonValue,
+  context: RuntimeContext,
+): Promise<void> {
+  const refs = deliveryReferences(delivery, output);
+  if (!refs) return;
+  const {
+    candidateRef,
+    measurementRef,
+    baselineMeasurementRef: baselineRef,
+  } = refs;
+  const winner = await verifiedMeasurement(
+    context,
+    candidateRef,
+    measurementRef,
+    'Required final measurement must be complete, successful and belong to the delivered candidate',
+  );
+  if (baselineRef === undefined) return;
   const initial = string(
     (await context.applicationMetadata()).initialCandidateRef,
   );

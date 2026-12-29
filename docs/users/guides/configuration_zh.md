@@ -150,6 +150,8 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
 | `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
 
+未声明 `delivery` 的 TypeScript Policy 也能返回对照结果。在未启用 `evaluationProtocol` 时，如果输出顶层的 `candidateRef`、`measurementRef` 和 `baselineMeasurementRef` 均为非空字符串，ARSI 会校验两份测量，要求初始候选和交付结果使用相同的非空比较键。空推荐不会触发该检查。若要求每次成功运行都返回指定引用，请声明 `delivery`。
+
 仅在信任代码可与 Runtime 共享进程时启用[动态插件](writing-plugins_zh.md#runtime-进程内的动态插件)。下例没有为新增插件授予服务权限。`workerTimeoutSeconds` 限制异步等待时间，无法中断阻塞循环。要求 `separateProcess` 或更强隔离的 Recipe 会在启动前被拒绝。旧检查点需要保留原执行后端。
 
 ```yaml

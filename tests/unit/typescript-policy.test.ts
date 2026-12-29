@@ -659,7 +659,7 @@ test('restore replays only unfinished operations and fails closed on divergence'
   assert.equal(calls, 2);
 });
 
-test('policy check validates the selected file without running it and missing selections never invoke an Agent', async (t) => {
+test('policy check only exercises branches for --cases and never dispatches scripted plugin calls', async (t) => {
   let called = 0;
   const f = await managerFixture(
     async () => {
@@ -701,6 +701,53 @@ test('policy check validates the selected file without running it and missing se
   await assert.rejects(
     command('policy', 'check', other, '--recipe', path),
     /different Policy/,
+  );
+  const cases = join(root, 'cases.yaml');
+  const example = {
+    name: 'second step confirms the proposal',
+    initialCandidate: 'original',
+    checkpoints: 1,
+    calls: [
+      {
+        binding: 'driver',
+        input: { action: 'propose' },
+        output: { id: 'new' },
+      },
+      {
+        binding: 'driver',
+        input: { action: 'evaluate', candidate: { id: 'new' } },
+        output: { candidateRef: null, measurementRef: null },
+      },
+    ],
+    expect: { candidateRef: null, measurementRef: null },
+  };
+  const check = () =>
+    command('policy', 'check', output, '--recipe', path, '--cases', cases);
+  await writeFile(cases, JSON.stringify({ cases: [example] }));
+  await assert.rejects(
+    command('policy', 'check', output, '--cases', cases),
+    /requires --recipe/,
+  );
+  const checked = await check();
+  assert.deepEqual(object(JSON.parse(string(checked.stdout))).cases, [
+    { name: example.name, calls: 2, checkpoints: 1 },
+  ]);
+  await writeFile(
+    path,
+    JSON.stringify({
+      ...recipe,
+      delivery: {
+        candidateRef: '/candidateRef',
+        measurementRef: '/measurementRef',
+      },
+    }),
+  );
+  await assert.rejects(
+    check(),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.cause instanceof Error &&
+      /Required final measurement/.test(error.cause.message),
   );
   await writeFile(path, JSON.stringify({ ...recipe, policy: undefined }));
   await assert.rejects(f.run(), /policy/);

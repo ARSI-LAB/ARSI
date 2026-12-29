@@ -33,6 +33,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { evolutionContext } from '../../src/plugins/shared/agent-editing/evolution-context.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
@@ -1836,6 +1837,84 @@ test('Oversized candidate snapshots leave a reference and preserve smaller obser
   assert.deepEqual(comparison, { ...omission, parentRef: null, diffs: [] });
   assert.deepEqual(await candidatePatch(context, 'candidate'), omission);
   assert.match(JSON.stringify(files), /useful output/);
+});
+
+test('Default Reflection publishes both sides of a revision comparison even when training archives are oversized', async (t) => {
+  const f = await fixture(t);
+  const resourceRef = await f.artifacts.putJson({
+    kind: 'file-tree',
+    files: [],
+  });
+  const omitted: JsonObject[] = [];
+  for (const [round, revision] of ['initial', 'updated'].entries()) {
+    await f.facts.write('revisions', revision, {
+      experimentId: 'experiment',
+      ref: revision,
+      rootRef: 'initial',
+      parentRef: round ? 'initial' : null,
+      kind: round ? 'generated' : 'initial',
+      bindings: ['proposer'],
+      resourceRef,
+    });
+    // Sparse placeholders must be omitted on size alone, before any JSON read.
+    const artifactRef = await f.artifacts.putJson(revision);
+    await truncate(
+      join(f.root, 'artifacts', artifactRef.slice(9) + '.json'),
+      evidenceReadLimit + 1,
+    );
+    const ref = 'train-' + revision;
+    omitted.unshift({
+      sourceMeasurement: ref,
+      entries: [{ artifactRef, truncated: true }],
+    });
+    const evidenceIndexRef = await f.artifacts.putJson({
+      entries: [{ access: 'execution', kind: 'trajectory', artifactRef }],
+    });
+    await f.facts.write('measurements', ref, {
+      schemaVersion: 'rsi.measurement/v1',
+      experimentId: 'experiment',
+      ref,
+      evidenceIndexRef,
+      metrics: { score: round },
+    });
+    await f.call('proposal-' + revision, 'proposer', 2 * round + 1, {
+      revisionRef: revision,
+      input: { evidenceRefs: [ref] },
+    });
+    const { result } = await f.collect(revision, 2 * round + 2);
+    const evidence = await evolutionContext(
+      'reflection',
+      [string(result.ref)],
+      f.context,
+    );
+    const cwd = await prepareAgentProject(
+      f.context,
+      'Compare training results.',
+      evidence.files,
+      [],
+      [],
+    );
+    const read = async (name: string): Promise<unknown> =>
+      JSON.parse(
+        await readFile(join(cwd, 'context/evolution', name + '.json'), 'utf8'),
+      );
+    assert.partialDeepStrictEqual(await read('evaluation-index'), {
+      measurements: omitted,
+    });
+    if (round) {
+      assert.deepEqual(result.callIds, ['proposal-updated']);
+      assert.partialDeepStrictEqual(await read('index'), {
+        indexes: [{ comparisons: [{ previousCallId: 'proposal-initial' }] }],
+      });
+      assert.partialDeepStrictEqual(await read('training-summary'), {
+        measurements: [{ metrics: { score: 1 } }, { metrics: { score: 0 } }],
+      });
+      const recovered = await f.collect(revision, 2 * round + 2, {
+        priorRef: string(result.ref),
+      });
+      assert.equal(recovered.result.ref, result.ref);
+    }
+  }
 });
 
 test('Execution files cannot starve the index of omitted archives', async (t) => {

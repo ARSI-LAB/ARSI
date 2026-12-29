@@ -49,7 +49,7 @@ arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 
-Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
+Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. Add `--cases policy-cases.yaml` with `--recipe` to [exercise trusted TS branches](typescript-policy.md#check-decision-branches) on synthetic scalar measurements.
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
@@ -71,6 +71,7 @@ If the summary omits tokens, check [reported Agent usage](web.md#check-reported-
 
 - Read `arsi show <id> --summary` first. Use `arsi show <id>` for the full Policy output, especially if a preview is truncated. Filter out private configuration locally. Use the returned candidate and measurement references, never the last evaluation by position.
 - Use `arsi measurements <id>` for comparable totals and `arsi measurements <id> --items <measurement-ref>` for item rows. Each item has an `item.id` and metrics. Follow `nextOffset` with `--offset` until null for both commands. Report missing coverage. Keep separate comparisons for development and held-out data.
+- For `policy.gepa`, compare `output.baselineCandidateRef` and `output.bestCandidateRef` in the search run. If they differ, look up both in `output.candidates` by `ref` and compare their `artifactRef` values. Separate test runs can assign new candidate IDs to identical files. Trace each test back to its source artifact. For the same candidate or artifact, report test scores as repeats and describe their variation without attributing it to GEPA. If references are missing, report the uncertainty. Keep `bestAggregateScore` separate from test scores.
 - For `application.harness`, export the selected copy to a fresh directory with `arsi export-harness <id> <directory>`. Confirm its candidate reference against the selection. For deterministic work, an independent recomputation on approved data can verify the report. Distinguish it from recorded measurements. If evidence is missing, say so. Never read internal files under `.rsi/experiments` to fill gaps.
 
 ## Inspect a checkpoint result

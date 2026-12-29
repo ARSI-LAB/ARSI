@@ -103,6 +103,8 @@ arsi show terminal-skills-01
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
+使用 `policy.gepa` 时，如果选中的候选或制品与基线相同，交互式摘要会提示这一点。在 `arsi show <experiment-id>` 中比较 `output.baselineCandidateRef` 和 `output.bestCandidateRef`。若 ID 不同，按 `output.candidates[].ref` 找到两条记录，比较其 `artifactRef`。不同测试实验可能为相同文件分配不同的候选 ID。同一制品的复测分差不能证明 GEPA 带来了收益。请分开报告选优分数 `bestAggregateScore` 和独立测试分数。
+
 启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。
 
 实验记录和制品保存在 `.rsi/experiments/<experiment-id>/`，请备份整个目录。旧格式实验可用原版本续跑，或换用新 ID 重新运行。

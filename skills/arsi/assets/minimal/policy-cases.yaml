@@ -1,0 +1,29 @@
+cases:
+  - name: An improvement becomes the next parent and wins
+    initialCandidate: original
+    calls:
+      - binding: evaluator
+        input: { candidateRef: original, taskIds: [prompt-check] }
+        output: { measurementRef: before }
+        metrics: { checkPhrase: 0 }
+      - binding: proposer
+        input:
+          parent: original
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [before]
+        output: { status: created, candidateRef: edited, diffRef: edit, rationale: changed }
+      - binding: evaluator
+        input: { candidateRef: edited, taskIds: [prompt-check] }
+        output: { measurementRef: after }
+        metrics: { checkPhrase: 1 }
+      - binding: selector
+        input: { incumbentMeasurementRef: before, candidateMeasurementRef: after }
+      - binding: proposer
+        input:
+          parent: edited
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [after]
+        output: { status: no-change, candidateRef: edited, diffRef: null, rationale: unchanged }
+    expect: { candidateRef: edited, measurementRef: after, baselineMeasurementRef: before }

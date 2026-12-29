@@ -17,8 +17,22 @@ policyExecution: { trust: cooperative }
 
 4. Run `arsi policy check policy.ts --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml` in the same workspace. Repeat each `--plugin-dir` on both commands and on launch. Compare `digest` and `policyDigest`. For compiler diagnostics alone run `arsi policy check policy.ts`. Static checks do not execute the decision branches or establish service readiness. Correct errors in the saved files and recheck after edits.
 
-5. Check the decision against the requested rule at the exact threshold, just below it, when the baseline already qualifies and when no alternative qualifies. Keep the constraint separate from the objective. A strict improvement over 3% excludes exactly 3%. A no-recommendation outcome needs a result shape that permits empty references.
+5. [Check decision branches](#check-decision-branches) against independent expectations. Fix the saved Policy and Recipe and repeat the checks before presenting the launch review.
 6. For a required held-out comparison, add `baselineMeasurementRef: /baselineMeasurementRef` to the Recipe's `delivery` alongside the candidate and measurement pointers. Return the original's measurement on that same held-out workload. Treat different scores from the same candidate as a repeat measurement.
+
+## Check decision branches
+
+Write expected outcomes from the user’s rule before reading the generated decisions. Include these cases where applicable.
+
+- The original already qualifies. A first-hit search must stop before proposing anything and report success.
+- All settings fail. Distinguish a required fallback from no recommendation. For a valid empty recommendation return null winning references, retain the baseline measurement and omit mandatory `delivery`.
+- Two settings qualify. Make the constraint and the objective favor different winners. For example, set `metric: recall` with a precision floor of 0.98. An ineligible original cannot block a lower-recall eligible trial.
+- Measurements land just below, exactly at and just beyond the cutoff. For a strict gain over 3%, a drop from 100 to 97 fails and 96 passes. Keep development selection and confirmation in separate bindings when their thresholds differ.
+- A later trial ties or loses to the incumbent. Keep the earlier winner and its own measurement.
+
+Adapt the [example cases](../assets/minimal/policy-cases.yaml) and run `arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml` with the same plugin directories. Give each case a name, initial candidate, ordered calls, count of returned checkpoints (default zero) and expected result fields. Include the actual binding and exact input on every call. Script non-selector outputs. Add scalar `metrics` for AgentBench and InferenceBench replies, including each constraint. Supply only binding and input for `selector.metric`. ARSI runs the configured comparison and rejects scripted selector replies.
+
+This executes the trusted Policy with synthetic evidence. It covers single comparisons on top-level scalar metrics. It cannot verify plugin effects, actual scores or recovery. For other decision types, test the branches separately and report coverage gaps.
 
 ## Compose the calls
 

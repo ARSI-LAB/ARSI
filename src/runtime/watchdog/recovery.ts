@@ -31,7 +31,9 @@ import type {
 } from '../../contracts/index.js';
 import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
-import { object, string } from '../../shared/json.js';
+import { redactConfiguration } from '../../shared/errors.js';
+import { incidentReceipts } from './records.js';
+import { object, string, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { watchdogAccess } from '../../shared/agent-delivery.js';
 import {
@@ -241,6 +243,8 @@ export async function diagnose(
   });
   const environment = await loadEnvironment(settings, request);
   const mode = incident.trigger === 'task-failed' ? 'inspect' : config.mode;
+  const ids = strings(incident.interruptedCalls ?? []);
+  const index = ids.length ? await manager.records(id).index?.() : undefined;
   const files = {
     'settings/recipe.yaml': source,
     'settings/environment.json': JSON.stringify(environment, null, 2),
@@ -249,6 +253,15 @@ export async function diagnose(
         experimentId: id,
         mode,
         incident,
+        ...(index && {
+          receipts: await incidentReceipts(
+            index,
+            context.facts,
+            id,
+            ids,
+            redactConfiguration({ recipe, env: environment }),
+          ),
+        }),
         originalRecipe: recipePath,
         dataDirectory: manager.directory,
         workspace: manager.rootDirectory,

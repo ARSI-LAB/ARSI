@@ -24,9 +24,14 @@ export function register(registry) {
     async create() {
       return {
         async execute({ cwd }, ctx) {
-          const { incident, userInstructions } = JSON.parse(
+          const { incident, userInstructions, receipts } = JSON.parse(
             await readFile(join(cwd, 'incident.json'), 'utf8'),
           );
+          if (incident.budgetMetric === 'operations')
+            await writeFile(
+              join(ctx.rootDirectory, 'diagnostic-receipts.json'),
+              JSON.stringify(receipts),
+            );
           if (incident.canContinue) {
             await writeFile(
               join(ctx.rootDirectory, 'live-diagnosis-started'),

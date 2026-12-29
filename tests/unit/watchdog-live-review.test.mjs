@@ -189,6 +189,16 @@ test(
     assert.match(incident.detail, /Budget exceeded: operations/);
     assert.equal(incident.calls.length, 1);
     const receipt = await manager.facts.read('calls', incident.calls[0].callId);
+    const receipts = JSON.parse(
+      await readFile(
+        join(manager.rootDirectory, 'diagnostic-receipts.json'),
+        'utf8',
+      ),
+    );
+    const child = receipts.find((item) => item.callId === receipt.callId);
+    assert.match(child.errorPreview, /Optional result unavailable/);
+    assert.equal(child.parent.callId, receipt.parentCallId);
+    assert.equal('input' in child, false);
     assert.equal(receipt.input.name, 'optional');
     assert.equal(receipt.status, 'failed');
   },

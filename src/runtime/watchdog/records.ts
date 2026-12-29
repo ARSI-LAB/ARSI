@@ -12,7 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { attemptKey } from '../storage/history.js';
+import { isPrivateRecord } from '../../shared/secrets.js';
+import { attemptKey, type HistoryIndex } from '../storage/history.js';
 import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
@@ -45,6 +46,109 @@ export async function interruptedCalls(
       interrupted.push(call.callId);
   }
   return interrupted;
+}
+
+/** Project only the interrupted attempts and their immediate recovery evidence.
+ * Use the original parent attempt even if that call has since been retried. */
+export async function incidentReceipts(
+  index: HistoryIndex,
+  facts: FactStore,
+  experimentId: string,
+  ids: string[],
+  redact: (text: string) => string,
+): Promise<JsonObject[]> {
+  const releases = new Map<string, JsonObject>();
+  for (const [key, call] of index.attempts) {
+    if (
+      call.experimentId !== experimentId ||
+      call.bindingId !== '_application' ||
+      call.path !== 'release' ||
+      isPrivateRecord(call)
+    )
+      continue;
+    const parent = index.parents.get(key);
+    const instance = instanceId(call);
+    if (parent && instance)
+      releases.set(JSON.stringify([parent, instance]), call);
+  }
+
+  function instanceId(call: JsonObject): string | undefined {
+    const input = call.input;
+    if (
+      input &&
+      typeof input === 'object' &&
+      !Array.isArray(input) &&
+      typeof input.instanceId === 'string'
+    )
+      return input.instanceId;
+  }
+
+  function summary(call: JsonObject): JsonObject {
+    const error = call.error ?? call.errorPreview;
+    return {
+      callId: string(call.callId),
+      attemptId: attemptKey(call),
+      bindingId: call.bindingId ?? null,
+      status: call.status ?? null,
+      ...(typeof error === 'string' && {
+        errorPreview: redact(error).slice(0, 1024),
+      }),
+    };
+  }
+
+  const results: JsonObject[] = [];
+  for (const callId of new Set(ids)) {
+    const call = index.calls.get(callId);
+    if (!call || call.experimentId !== experimentId || isPrivateRecord(call)) {
+      results.push({ callId, unavailable: true });
+      continue;
+    }
+    const result = summary(call);
+    const key = index.parents.get(attemptKey(call));
+    const parent = key && index.attempts.get(key);
+    if (
+      parent &&
+      parent.experimentId === experimentId &&
+      !isPrivateRecord(parent)
+    ) {
+      const parentSummary = summary(parent);
+      result.parent = parentSummary;
+      const output = parent.output ?? parent.outputLinks;
+      if (
+        output &&
+        typeof output === 'object' &&
+        !Array.isArray(output) &&
+        typeof output.measurementRef === 'string'
+      ) {
+        const ref = output.measurementRef;
+        const publication = index.objects.get('measurements')?.get(ref);
+        if (publication?.attemptId === key) {
+          const m = await facts.read('measurements', ref);
+          if (
+            m.experimentId === experimentId &&
+            m.callId === parent.callId &&
+            !isPrivateRecord(m)
+          )
+            parentSummary.measurement = {
+              ref,
+              status: m.status ?? null,
+              coverage: m.coverage ?? null,
+            };
+        }
+      }
+      const instance = instanceId(call);
+      if (
+        call.bindingId === '_application' &&
+        call.path === 'acquire' &&
+        instance
+      ) {
+        const release = releases.get(JSON.stringify([key, instance]));
+        result.release = release ? summary(release) : null;
+      }
+    }
+    results.push(result);
+  }
+  return results;
 }
 
 export async function interruptedAttempts(

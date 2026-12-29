@@ -8,6 +8,8 @@ Two consecutive Reflection errors or two rejected Memory runs in one worker trig
 
 When [Memory](memory.md) is enabled, the Runtime records the incident, decision and replay status in `WatchDogMemory`. An exact historical match adds no advice to the incident prompt. The diagnostic Agent can query authorized records. Only `session.writers.watchdog: true` enables optional notes. A retry decision alone cannot prove recovery.
 
+For interrupted calls, the diagnostic workspace includes receipt summaries in `incident.json`. These show the recorded status, a redacted error preview when available, and the parent attempt. For a failed instance acquisition, the Runtime also looks for a release of the same instance in that attempt. Missing evidence leaves the outcome unconfirmed. Even a successful release does not establish that an external job is safe to repeat.
+
 ## Choose a recovery mode
 
 Set `watchdog` at the top level of the Recipe.

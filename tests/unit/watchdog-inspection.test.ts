@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import {
+  incidentReceipts,
   interruptedAttempts,
   interruptedCalls,
   passedInterruptedCalls,
@@ -125,5 +126,96 @@ test('CLI lists a startup-only experiment and shows the blocked diagnosis with o
   assert.deepEqual(
     await command('show', startup.id, '--checkpoint'),
     completed,
+  );
+});
+
+test('diagnosis correlates the exact parent and instance without exposing call payloads', async (t) => {
+  const f = await managerFixture(async () => ({}));
+  t.after(f.dispose);
+  const store = f.manager.records('test');
+  const parent = {
+    bindingId: 'evaluator',
+    status: 'succeeded',
+    output: { privateText: 'sensitive', measurementRef: 'measurement-1' },
+  };
+  await store.write('calls', 'evaluate', parent);
+  await store.write('measurements', 'measurement-1', {
+    experimentId: 'test',
+    callId: 'evaluate',
+    ref: 'measurement-1',
+    status: 'failed',
+    coverage: 'none',
+    metrics: { secretData: 'sensitive' },
+  });
+  const application = {
+    bindingId: '_application',
+    parentCallId: 'evaluate',
+    input: { instanceId: 'one', password: 'private-value' },
+  };
+  await store.write('calls', 'acquire', {
+    ...application,
+    path: 'acquire',
+    status: 'failed',
+    error: 'startup timed out private-value secret',
+  });
+  await store.write('calls', 'release', {
+    ...application,
+    path: 'release',
+    status: 'succeeded',
+  });
+  await store.write('calls', 'other', {
+    ...application,
+    path: 'release',
+    input: { instanceId: 'two' },
+    status: 'unknown',
+  });
+  await store.write('calls', 'evaluate', {
+    ...parent,
+    attemptId: 'retry',
+    status: 'running',
+  });
+  await store.write('calls', 'next', {
+    ...application,
+    path: 'release',
+    status: 'unknown',
+  });
+  const index = await store.index!();
+  const evidence = await incidentReceipts(
+    index,
+    store,
+    'test',
+    ['acquire', 'missing'],
+    (s) => s.replace('secret', '[masked]'),
+  );
+  assert.deepEqual(evidence, [
+    {
+      callId: 'acquire',
+      attemptId: 'acquire',
+      bindingId: '_application',
+      status: 'failed',
+      errorPreview: 'startup timed out [REDACTED] [masked]',
+      parent: {
+        callId: 'evaluate',
+        attemptId: 'evaluate',
+        bindingId: 'evaluator',
+        status: 'succeeded',
+        measurement: {
+          ref: 'measurement-1',
+          status: 'failed',
+          coverage: 'none',
+        },
+      },
+      release: {
+        callId: 'release',
+        attemptId: 'release',
+        bindingId: '_application',
+        status: 'succeeded',
+      },
+    },
+    { callId: 'missing', unavailable: true },
+  ]);
+  assert.deepEqual(
+    await incidentReceipts(index, store, 'other', ['acquire'], (s) => s),
+    [{ callId: 'acquire', unavailable: true }],
   );
 });

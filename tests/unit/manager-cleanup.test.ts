@@ -395,6 +395,63 @@ test('cleanup timeout cannot overwrite a committed successful cleanup receipt', 
   }
 });
 
+test('an acquisition starts but throws after allocation and still needs release', async (t) => {
+  const actions: string[] = [];
+  const fixture = await managerFixture(
+    (ctx) =>
+      ctx.withInstance('candidate-test', 'fake', async () => ({ ok: true })),
+    {
+      instanceActions: {
+        async acquire(input) {
+          actions.push(input.instanceId);
+          throw new Error('allocation failed');
+        },
+        async release(input) {
+          actions.push(input.instanceId);
+          return {
+            action: 'release',
+            instanceId: input.instanceId,
+            status: 'released',
+          };
+        },
+      },
+    },
+  );
+  t.after(fixture.dispose);
+  await assert.rejects(fixture.run(), /allocation failed/);
+  await fixture.manager.dispose();
+  assert.equal(actions.length, 2);
+  assert.equal(actions[0], actions[1]);
+});
+
+test('an acquisition refused by the operation budget needs no release even when shared', async (t) => {
+  const fixture = await managerFixture(
+    (ctx) => {
+      const request = () =>
+        ctx.withInstance('candidate-test', 'fake', async () => ({ ok: true }));
+      return Promise.all([request(), request()]);
+    },
+    {
+      budget: { operations: 2 },
+      instanceActions: {
+        async acquire() {
+          assert.fail('Acquisition was never admitted');
+        },
+        async release() {
+          assert.fail('No instance could have been created');
+        },
+      },
+    },
+  );
+  t.after(fixture.dispose);
+  await assert.rejects(fixture.run(), /Budget exceeded: operations/);
+  await fixture.manager.dispose();
+  assert.equal(
+    (await fixture.manager.records('test').read('cleanup', 'test')).status,
+    'succeeded',
+  );
+});
+
 for (const failDiagnostic of [false, true]) {
   test(`failed instance release preserves the original failure and ownership (diagnostic failure: ${failDiagnostic})`, async (t) => {
     let instanceId = '';

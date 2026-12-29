@@ -120,7 +120,7 @@ export interface CallExecutor {
     input: JsonValue,
     context: RuntimeContext,
     path?: string,
-    options?: AgentCallOptions,
+    options?: CallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
   close(): void;
@@ -128,7 +128,9 @@ export interface CallExecutor {
   unconfirmed(): Promise<string[]>;
 }
 
-interface AgentCallOptions {
+interface CallOptions {
+  /** An existing receipt or a new dispatch may require instance cleanup. */
+  onDispatch?: () => void;
   metadata?: JsonObject;
   deadlineSignal?: AbortSignal;
 }
@@ -251,7 +253,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    { metadata, deadlineSignal }: AgentCallOptions = {},
+    { metadata, deadlineSignal, onDispatch }: CallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -330,7 +332,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               : undefined,
           );
     const existing = active.get(callId);
-    if (existing) return existing;
+    if (existing) {
+      // The owner handles a partial allocation. A shared rejection can predate dispatch.
+      const output = await existing;
+      onDispatch?.();
+      return output;
+    }
     const checkedOutput = (value: unknown): JsonValue => {
       json(value);
       const output = structuredClone(value);
@@ -378,6 +385,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       }
 
       const prior = await records.call(callId);
+      if (prior) onDispatch?.();
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -782,6 +790,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               object(input),
             );
           }
+          if (!prior) onDispatch?.();
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();

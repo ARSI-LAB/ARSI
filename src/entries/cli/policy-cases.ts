@@ -182,7 +182,7 @@ async function checkCase(
   // A correct fallback can still have skipped required evaluations.
   if (replies.some((call) => call.metrics !== undefined))
     throw new Error('Missing required measurement');
-  const refs = deliveryReferences(recipe.delivery, result, true);
+  const refs = deliveryReferences(recipe.delivery, result);
   if (refs)
     checkDeliveryMeasurements(
       refs,

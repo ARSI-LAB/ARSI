@@ -59,13 +59,11 @@ interface DeliveryReferences {
 export function deliveryReferences(
   delivery: RecipeDeclaration['delivery'],
   output: JsonValue,
-  isTypescript: boolean,
 ): DeliveryReferences | undefined {
   // The two standard final pointers must not disable a top-level TS comparison.
   // Custom pointers and explicitly required baselines keep their own meaning.
   const paths = delivery ?? standardPair;
   if (
-    isTypescript &&
     paths.candidateRef === standardPair.candidateRef &&
     paths.measurementRef === standardPair.measurementRef &&
     !delivery?.baselineMeasurementRef &&
@@ -146,9 +144,8 @@ export async function verifyFinalMeasurement(
   delivery: RecipeDeclaration['delivery'],
   output: JsonValue,
   context: RuntimeContext,
-  isTypescript: boolean,
 ): Promise<void> {
-  const refs = deliveryReferences(delivery, output, isTypescript);
+  const refs = deliveryReferences(delivery, output);
   if (!refs) return;
   const winner = await publishedMeasurement(
     context,

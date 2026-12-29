@@ -539,6 +539,10 @@ export class Manager {
           resumedRecord.status === 'succeeded' ||
           resumedRecord.status === 'degraded'
         ) {
+          if (options.replaceStrategy)
+            throw new Error(
+              'Strategy replacement requires an unfinished experiment',
+            );
           publishLogRedactor(options, locked);
           await assertCleanupResolved(facts, id);
           controller.signal.throwIfAborted();
@@ -1230,7 +1234,7 @@ export class Manager {
       const requirement = recipe.delivery;
       const checkDelivery = requirement
         ? (output: JsonValue) =>
-            verifyFinalMeasurement(requirement, output, root, true)
+            verifyFinalMeasurement(requirement, output, root)
         : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
         dataset: recipe.evidenceDataset,

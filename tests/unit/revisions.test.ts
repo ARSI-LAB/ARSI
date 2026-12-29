@@ -74,6 +74,7 @@ test('manual Strategy replacement validates and migrates the last checkpoint, su
   const result = await resume();
   assert.deepEqual(result.output, { score: 11, after: 2 });
   assert.equal(object(result.usage).operations, 3);
+  await assert.rejects(resume(), /unfinished experiment/);
   const next = await StrategyHead.open(facts, 'test');
   assert.equal(next.pending, undefined);
   assert.notEqual(next.active?.revision, base.revision);

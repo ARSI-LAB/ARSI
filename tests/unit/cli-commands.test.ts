@@ -94,8 +94,8 @@ test('doctor discovers registered Agents and filters the native Codex catalog wi
     if (args === '--help') console.log('  debug  Tools');
     else if (args === 'debug --help') console.log('  models  Catalog');
     else if (args === 'debug models') console.log(JSON.stringify({ models: [
-      {slug: 'visible', visibility: 'list', instructions: 'private'},
-      {slug: 'hidden', visibility: 'hide'},
+      {slug: 'visible', visibility: 'list', instructions: 'private-instructions-marker'},
+      {slug: 'hidden-model-marker', visibility: 'hide'},
     ] }));
     else process.exitCode = 1;
   `,
@@ -125,7 +125,10 @@ test('doctor discovers registered Agents and filters the native Codex catalog wi
   assert.deepEqual(JSON.parse(report.stdout ?? '').agents[0].models, [
     'visible',
   ]);
-  assert.doesNotMatch(report.stdout ?? '', /private|hidden/);
+  assert.doesNotMatch(
+    report.stdout ?? '',
+    /private-instructions-marker|hidden-model-marker/,
+  );
   assert.equal((await runCommand([...args, 'absent'], context)).exitCode, 1);
   await writeFile(
     cli,

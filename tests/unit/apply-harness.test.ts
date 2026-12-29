@@ -37,7 +37,7 @@ test(
   'a tie previews the baseline, a named candidate can be applied partially and rolled back',
   { skip: process.platform === 'win32' },
   async (t) => {
-    const home = await mkdtemp(join(tmpdir(), 'delivery-'));
+    const home = await realpath(await mkdtemp(join(tmpdir(), 'delivery-')));
     t.after(() => rm(home, { recursive: true, force: true }));
     const executable = join(home, 'fixture');
     await writeFile(executable, '#!/bin/sh\necho codex-cli 0.177.3\n');

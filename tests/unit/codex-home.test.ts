@@ -23,6 +23,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   symlink,
   writeFile,
@@ -79,7 +80,7 @@ async function file(path: string, data: string) {
   await writeFile(path, data);
 }
 beforeEach(async () => {
-  root = await mkdtemp(join(tmpdir(), 'codex-home-'));
+  root = await realpath(await mkdtemp(join(tmpdir(), 'codex-home-')));
   home = join(root, '.codex');
   baseline = join(root, 'baseline');
   candidate = join(root, 'candidate');

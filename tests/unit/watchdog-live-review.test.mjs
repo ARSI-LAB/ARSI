@@ -20,6 +20,8 @@ import { setImmediate } from 'node:timers/promises';
 import { OperationRejectedError } from '../../src/contracts/runtime/errors.ts';
 import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
 import { workerAttempt } from '../../src/runtime/manager/index.ts';
+import { registerWorkerWatchdog } from '../../src/runtime/builtins.ts';
+import { diagnose } from '../../src/runtime/watchdog/recovery.ts';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.ts';
 
 const pipelineTimeout = 240_000;
@@ -36,6 +38,73 @@ async function budgetFixture(t, scenario, budget = {}) {
   await writeFile(join(f.root, 'watchdog.md'), 'Allow five minutes.');
   return f;
 }
+
+for (const [release, measured, decision] of [
+  ['succeeded', false, 'blocked'],
+  [null, true, 'blocked'],
+  ['unknown', true, 'blocked'],
+  ['failed', true, 'blocked'],
+  ['succeeded', true, 'retry'],
+])
+  test(`automatic retry requires confirmed release (${release}) and readable measurement (${measured})`, async (t) => {
+    const { root, path, manager, recipe } = await budgetFixture(t, 'handled', {
+      elapsedWallMs: 30_000,
+    });
+    await registerWorkerWatchdog(manager.options.registry);
+    await writeFile(join(root, 'environment.json'), '{}');
+    const store = manager.records('wd');
+    await store.write('calls', 'evaluate', {
+      bindingId: 'evaluator',
+      status: 'succeeded',
+      output: { measurementRef: 'm1' },
+    });
+    if (measured)
+      await store.write('measurements', 'm1', {
+        ref: 'm1',
+        experimentId: 'wd',
+        callId: 'evaluate',
+        status: 'failed',
+        coverage: 'none',
+      });
+    const application = {
+      bindingId: '_application',
+      parentCallId: 'evaluate',
+      input: { instanceId: 'one' },
+    };
+    await store.write('calls', 'acquire', {
+      ...application,
+      path: 'acquire',
+      status: 'failed',
+    });
+    if (release)
+      await store.write('calls', 'release', {
+        ...application,
+        path: 'release',
+        status: release,
+      });
+    const result = await diagnose(
+      manager,
+      {
+        id: 'wd',
+        recipePath: path,
+        settings: root,
+        config: recipe.watchdog,
+        instructions: 'Allow five minutes.',
+        incident: {
+          id: 'incomplete',
+          trigger: 'experiment-failed',
+          budgetMetric: 'elapsedWallMs',
+          interruptedCalls: ['acquire'],
+        },
+      },
+      t.signal,
+    );
+    assert.equal(result.decision, decision);
+    if (decision === 'blocked') {
+      assert.match(result.reason, /Incomplete incident receipts/);
+      assert.equal(result.candidateSettings, undefined);
+    } else assert.equal(typeof result.candidateSettings, 'string');
+  });
 
 test(
   'Listener calls drain before diagnosis and queued calls stay paused on retry',
@@ -189,6 +258,16 @@ test(
     assert.match(incident.detail, /Budget exceeded: operations/);
     assert.equal(incident.calls.length, 1);
     const receipt = await manager.facts.read('calls', incident.calls[0].callId);
+    const receipts = JSON.parse(
+      await readFile(
+        join(manager.rootDirectory, 'diagnostic-receipts.json'),
+        'utf8',
+      ),
+    );
+    const child = receipts.find((item) => item.callId === receipt.callId);
+    assert.match(child.errorPreview, /Optional result unavailable/);
+    assert.equal(child.parent.callId, receipt.parentCallId);
+    assert.equal('input' in child, false);
     assert.equal(receipt.input.name, 'optional');
     assert.equal(receipt.status, 'failed');
   },

@@ -331,6 +331,27 @@ interface SummaryRow {
   candidateRef?: string;
 }
 
+function selectedBaselineArtifact(output: JsonObject): boolean {
+  const { baselineCandidateRef, bestCandidateRef, candidates } = output;
+  if (
+    typeof baselineCandidateRef !== 'string' ||
+    typeof bestCandidateRef !== 'string'
+  )
+    return false;
+  if (baselineCandidateRef === bestCandidateRef) return true;
+  if (!Array.isArray(candidates)) return false;
+  // A candidate ID also depends on its experiment and parent.
+  const artifactFor = (ref: string) =>
+    record(candidates.find((candidate) => record(candidate)?.ref === ref))
+      ?.artifactRef;
+  const baseline = artifactFor(baselineCandidateRef);
+  return (
+    typeof baseline === 'string' &&
+    baseline.length > 0 &&
+    baseline === artifactFor(bestCandidateRef)
+  );
+}
+
 function summarizeMeasurement(
   label: string,
   measurement: JsonObject,
@@ -523,6 +544,17 @@ export async function reportRunSummary(
             .detail
         : '';
     rows.push({ label: 'Selected', candidateRef: selected, detail });
+    const policy = record(record(experiment?.recipe)?.policy);
+    if (
+      policy?.id === 'policy.gepa' &&
+      output &&
+      selectedBaselineArtifact(output)
+    )
+      rows.push({
+        label: 'GEPA',
+        detail:
+          'Same artifact as baseline. Retest differences cannot establish a GEPA gain.',
+      });
   }
   const delivery = record(experiment?.result);
   if (delivery) {

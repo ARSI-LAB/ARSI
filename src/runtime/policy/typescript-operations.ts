@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import { isExhaustedResult } from '../../contracts/operation.js';
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from './policy.js';
@@ -72,6 +73,7 @@ function checkOutcome(outcome: JsonObject, key: string, slot: string): void {
 export interface SegmentOperations {
   readonly size: number;
   readonly count: number;
+  readonly onlyCallExhausted: boolean;
   drain(): Promise<void>;
   next(calls: Invocation[]): Promise<() => void>;
   restore(count: number, legacy: boolean): Promise<void>;
@@ -94,6 +96,7 @@ export function segmentOperations(
   let wake: (() => void) | undefined;
   let issued = 0;
   let delivered = 0;
+  let exhausted = false;
   let replaying = true;
 
   async function execute(item: Pending): Promise<JsonObject> {
@@ -229,6 +232,9 @@ export function segmentOperations(
     get count() {
       return issued;
     },
+    get onlyCallExhausted() {
+      return issued === 1 && exhausted;
+    },
     async drain() {
       await Promise.all(active);
     },
@@ -260,6 +266,11 @@ export function segmentOperations(
       }
       const { item, outcome } = result;
       pending.delete(item.slot);
+      if (issued === 1 && !item.control && outcome.value !== undefined)
+        exhausted = isExhaustedResult(
+          policy.requirements[item.call.request.binding]!,
+          outcome.value,
+        );
       if (item.control) {
         if (item.prior) await sessions.apply(item.control, item.slot, true);
       } else sources?.added.push(item.slot);

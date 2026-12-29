@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import type { JsonObject, JsonSchema, JsonValue } from './json.js';
+import type {
+  GridProposerInput,
+  GridProposerOutput,
+} from './plugin-types/proposer-grid.js';
 import type { ProposerInput, ProposerOutput } from './plugin-types/proposer.js';
 import type {
   MetricSelectorInput,
@@ -37,6 +41,7 @@ export type { JsonObject, JsonSchema, JsonValue };
 type Contracts = {
   'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
+  'contract.proposer-grid': [GridProposerInput, GridProposerOutput];
   'contract.selector-metrics': [MetricSelectorInput, MetricSelectorOutput];
   'contract.inferencebench': [InferencebenchInput, InferencebenchOutput];
   'contract.operatorbench': [OperatorbenchInput, OperatorbenchOutput];

@@ -1016,7 +1016,47 @@ export class ObservationQueries {
       ),
     };
   }
-  async overview(id: string): Promise<ExperimentOverview> {
+  private async measurementCounts(
+    id: string,
+  ): Promise<NonNullable<ExperimentOverview['measurementCounts']>> {
+    const rows = await this.records(id).objects('measurements');
+    const counts = {
+      total: rows.headers.length,
+      complete: 0,
+      incomplete: 0,
+      failed: 0,
+      cancelled: 0,
+      unknown: 0,
+    };
+    for (const header of rows.headers) {
+      // Older journals only indexed identity and timing. Load those facts one at a time.
+      let row = header;
+      if (header.status === undefined || header.coverage === undefined) {
+        try {
+          row = await rows.load(header);
+        } catch (error) {
+          if (
+            !missing(error) &&
+            !(error instanceof Error && missing(error.cause))
+          )
+            throw error;
+          counts.unknown++;
+          continue;
+        }
+      }
+      if (row.status === 'succeeded') {
+        if (row.coverage === 'complete') counts.complete++;
+        else counts.incomplete++;
+      } else if (row.status === 'failed' || row.status === 'cancelled')
+        counts[row.status]++;
+      else counts.unknown++;
+    }
+    return counts;
+  }
+  async overview(
+    id: string,
+    options: { includeMeasurementCounts?: boolean } = {},
+  ): Promise<ExperimentOverview> {
     const record = await this.experiment(id),
       secrets = await this.secrets(id);
     const incidents = await readWatchdog(this.facts, id);
@@ -1033,6 +1073,9 @@ export class ObservationQueries {
     }
     return {
       ...(await this.summary(record, secrets)),
+      ...(options.includeMeasurementCounts && {
+        measurementCounts: await this.measurementCounts(id),
+      }),
       ...(record.failedCall && {
         failedCall: {
           callId: string(object(record.failedCall).callId),

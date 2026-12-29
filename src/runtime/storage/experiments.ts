@@ -999,6 +999,11 @@ export class ExperimentFiles implements ScopedStore {
             ? {
                 candidateRef: record.candidateRef ?? null,
                 startedAt: record.startedAt ?? null,
+                ...(typeof record.status === 'string' &&
+                  typeof record.coverage === 'string' && {
+                    status: record.status,
+                    coverage: record.coverage,
+                  }),
                 ...(links?.itemCount !== undefined
                   ? {
                       itemCount: links.itemCount,

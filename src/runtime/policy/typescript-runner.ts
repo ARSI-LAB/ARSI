@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isDeepStrictEqual } from 'node:util';
 import { createContext, Script } from 'node:vm';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import { definePolicy } from '../../contracts/typescript-policy.js';
@@ -281,6 +282,15 @@ export async function runSegments(
       );
       if (unconsumed.size)
         throw new Error('TS Policy replay omitted a recorded operation');
+      // A terminal reply and identical state would repeat the same operation.
+      if (
+        operations.onlyCallExhausted &&
+        resume &&
+        isDeepStrictEqual(result.checkpoint, resume)
+      )
+        throw new Error(
+          'TS Policy returned an unchanged checkpoint after its only operation was exhausted',
+        );
       entry = { version, protocol: 2, count: operations.count, ...result };
     } else {
       if (

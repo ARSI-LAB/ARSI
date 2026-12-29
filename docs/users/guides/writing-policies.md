@@ -104,7 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
+The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. By default, neither command runs the Policy or calls an Agent. Add `--cases policy-cases.yaml` to the second command to execute trusted TypeScript against [sample inputs and expected results](../../../skills/arsi/assets/minimal/policy-cases.yaml).
 
 ## What a YAML Policy file contains
 

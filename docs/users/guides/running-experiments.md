@@ -105,6 +105,8 @@ arsi list
 arsi show terminal-skills-01
 ```
 
+The dashboard shows the latest saved `ctx.reportProgress` value. If several updates arrive during a write, Runtime keeps only the newest pending value. Safe points can proceed while a write is in progress. Use checkpoints to save state for recovery.
+
 ## Read results and evidence
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.

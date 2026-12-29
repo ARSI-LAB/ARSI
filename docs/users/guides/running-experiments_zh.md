@@ -105,6 +105,8 @@ arsi list
 arsi show terminal-skills-01
 ```
 
+工作台展示最近保存的 `ctx.reportProgress` 值。写入期间收到多次更新时，Runtime 只保留最新一条待写入的进度。安全点无需等待进度写入。用于恢复的状态应通过检查点保存。
+
 ## 读取结果与证据
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。

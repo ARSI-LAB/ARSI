@@ -751,6 +751,7 @@ export class Manager {
         throw new Error('Experiment no longer accepts business calls');
     };
     const diagnostics = new Set<Promise<void>>();
+    let writingProgress: Promise<void> | undefined;
     const businessTasks = new Set<Promise<unknown>>();
     const businessWait = <T>(
       job: Promise<T>,
@@ -898,7 +899,20 @@ export class Manager {
       const { reflection, memory } = recipe;
       const strategyHead = await StrategyHead.open(facts, id);
       const strategyExecution = new StrategyExecution();
-      let progress = Promise.resolve();
+      // Progress is a display snapshot. Only cleanup waits for the writer.
+      let latestProgress: JsonObject | undefined;
+      const flushProgress = async (): Promise<void> => {
+        while (latestProgress) {
+          const entry = latestProgress;
+          latestProgress = undefined;
+          try {
+            await facts.write('strategy-progress', id, entry);
+          } catch (error) {
+            diagnose('strategy.progress', error);
+          }
+        }
+        writingProgress = undefined;
+      };
       const origin = object(definition!.strategyOrigin);
       const sessionStore = new SessionStore(this.directory, id);
       const policySessions = new PolicySessions(
@@ -1397,21 +1411,16 @@ export class Manager {
               invoke: (name, value, path, opts) =>
                 admit(() => invokeNative(name, value, root, path, opts)),
               progress(value) {
-                const entry = {
+                latestProgress = {
                   ...structuredClone(value),
                   experimentId: id,
                   revision: strategyHead.active!.revision,
                 };
-                progress = progress
-                  .then(async () => {
-                    await facts.write('strategy-progress', id, entry);
-                  })
-                  .catch((error) => diagnose('strategy.progress', error));
+                writingProgress ??= Promise.resolve().then(flushProgress);
               },
               drain: async () => {
                 do {
                   await Promise.all([
-                    progress,
                     calls.idle(),
                     CleanupLifecycle.bounded(events.idle(), cleanupMs),
                   ]);
@@ -1615,7 +1624,10 @@ export class Manager {
       const cleanupJob = cleanup.start(
         drain,
         finalNotification,
-        () => Promise.allSettled([...diagnostics]),
+        async () => {
+          await writingProgress;
+          await Promise.allSettled([...diagnostics]);
+        },
         terminal !== 'succeeded' && terminal !== 'degraded',
       );
       void cleanupJob.then(

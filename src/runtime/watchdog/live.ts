@@ -37,6 +37,7 @@ export interface WatchdogAttempt {
   dispatch: WatchdogDispatch;
   prepare(signal: AbortSignal): Promise<JsonObject>;
   business(): void;
+  handoff?(active: boolean, cleanupMs?: number): Promise<void>;
   terminal(status: ExperimentFinishedEvent['status']): void;
 }
 

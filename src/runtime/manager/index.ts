@@ -1372,6 +1372,7 @@ export class Manager {
             strategy: {
               head: strategyHead,
               execution: strategyExecution,
+              handoff: (active) => attempt?.handoff?.(active, cleanupMs),
               revision:
                 strategyHead.active?.revision ?? string(origin.revision),
               prepare: (pending, current) =>

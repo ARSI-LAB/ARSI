@@ -292,6 +292,13 @@ process.once('message', async (request: WorkerRequest) => {
           business() {
             notify({ type: 'business' });
           },
+          handoff(active, cleanupMs) {
+            return send({
+              type: 'handoff',
+              active,
+              ...(cleanupMs !== undefined && { cleanupMs }),
+            });
+          },
           terminal(status) {
             terminal = status;
             notify({ type: 'terminal', status });

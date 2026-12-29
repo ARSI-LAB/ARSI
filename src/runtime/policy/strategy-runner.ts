@@ -65,6 +65,7 @@ export interface StrategyHost {
     options?: { signal?: AbortSignal },
   ): Promise<unknown>;
   drain?(): Promise<void>;
+  handoff?(active: boolean): Promise<void> | undefined;
   coordinate?(kind: Coordination, snapshot: StrategySnapshot): Promise<void>;
   prepare?(
     pending: PendingRevision,
@@ -243,6 +244,9 @@ export async function runStrategy(
           );
           return;
         }
+        scope.live();
+        // Arm the external observer before old code can block in finally.
+        await host.handoff?.(true);
         scope.retire();
       });
     }
@@ -492,6 +496,8 @@ export async function runStrategy(
         await interrupted(signal.aborted ? 'cancelled' : 'failed');
       }
       throw error;
+    } finally {
+      if (replacement) await host?.handoff?.(false);
     }
     policy = replacement.policy;
     config = structuredClone(replacement.config ?? config);

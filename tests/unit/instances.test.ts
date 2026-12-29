@@ -1077,6 +1077,44 @@ test('managed plugin calls detect circular waits and allow cancellation of a que
   assert.equal(failures.length, 0);
 });
 
+test(
+  'reentrant calls sharing a full binding reject only the call closing the cycle',
+  { timeout: 5000 },
+  async (t) => {
+    let entered = 0;
+    let unblock!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    const { executor, context, failures } = await strategyFixture(t, {
+      concurrency: 2,
+      async execute(input: JsonObject, ctx: PluginContext) {
+        if (!input.outer) return { done: true };
+        if (++entered === 2) unblock();
+        await ready;
+        return ctx.invoke('first', {});
+      },
+    });
+    const run = () =>
+      executor.invokeNative('first', { outer: true }, context, undefined, {
+        signal: t.signal,
+      });
+    const results = await Promise.allSettled([run(), run()]);
+    assert.deepEqual(
+      results.filter((r) => r.status === 'fulfilled'),
+      [{ status: 'fulfilled', value: { done: true } }],
+    );
+    assert.match(
+      String(results.find((r) => r.status === 'rejected')?.reason),
+      /Circular wait for binding first \(concurrency 2\)/,
+    );
+    assert.deepEqual(await executor.invokeNative('first', {}, context), {
+      done: true,
+    });
+    assert.equal(failures.length, 0);
+  },
+);
+
 test('omitting a native input never exposes a held-out result through observe', async (t) => {
   const dataset = { trainTaskIds: ['train'], testTaskIds: ['hidden'] };
   const { executor, context, facts } = await strategyFixture(

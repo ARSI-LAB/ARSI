@@ -27,21 +27,24 @@ export class BindingSlots {
   private readonly children = new Map<string, Set<string>>();
   private readonly blockers = new Map<string, Set<string>>();
 
-  private blocked(
-    id: string,
-    target: string,
-    visited = new Set<string>(),
-  ): boolean {
-    if (id === target) return true;
-    if (visited.has(id)) return false;
-    visited.add(id);
-    for (const child of this.children.get(id) ?? [])
-      if (this.blocked(child, target, visited)) return true;
-    const busy = this.blockers.get(id);
-    return (
-      !!busy?.size &&
-      [...busy].every((other) => this.blocked(other, target, new Set(visited)))
-    );
+  private blocked(holders: Set<string>): boolean {
+    // A parent needs all its children to finish. A queued child needs only
+    // one holder to finish. Eliminate runnable parents until no more can run.
+    const blocked = new Set(this.children.keys());
+    let before: number;
+    do {
+      for (const id of holders) if (!blocked.has(id)) return false;
+      before = blocked.size;
+      for (const id of blocked) {
+        const canFinish = [...this.children.get(id)!].every((child) => {
+          if (blocked.has(child)) return false;
+          const busy = this.blockers.get(child);
+          return !busy || [...busy].some((holder) => !blocked.has(holder));
+        });
+        if (canFinish) blocked.delete(id);
+      }
+    } while (blocked.size < before);
+    return true;
   }
 
   async acquire(
@@ -67,7 +70,8 @@ export class BindingSlots {
     };
     try {
       if (limit !== undefined && slot.active.size >= limit) {
-        if ([...slot.active].every((holder) => this.blocked(holder, id)))
+        this.blockers.set(id, slot.active);
+        if (this.blocked(slot.active))
           throw new OperationRejectedError(
             'Circular wait for binding ' +
               binding +
@@ -75,24 +79,24 @@ export class BindingSlots {
               limit +
               ')',
           );
-        this.blockers.set(id, slot.active);
         await new Promise<void>((resolve, reject) => {
           const listener = addAbortListener(signal, () => {
             slot.waiting.delete(id);
+            this.blockers.delete(id);
             reject(signal.reason);
           });
           slot.waiting.set(id, () => {
             listener[Symbol.dispose]();
+            this.blockers.delete(id);
             slot.active.add(id);
             resolve();
           });
         });
       } else slot.active.add(id);
     } catch (error) {
+      this.blockers.delete(id);
       detach();
       throw error;
-    } finally {
-      this.blockers.delete(id);
     }
     return () => {
       slot.active.delete(id);

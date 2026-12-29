@@ -26,7 +26,11 @@ import {
   submit,
   type AgentHandler,
 } from '../helpers/memory-agent.js';
-import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import {
+  OperationRejectedError,
+  type JsonObject,
+  type RuntimeContext,
+} from '../../src/contracts/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { SessionReader } from '../../src/runtime/evolution/session-reader.js';
@@ -329,6 +333,39 @@ test('Invalid Policy notes can be corrected and free text inherits each delivere
   const unrestricted = all.search({ source: 'PolicyMemory' });
   assert.ok(Array.isArray(unrestricted.items));
   assert.equal(unrestricted.items.length, 3);
+});
+
+test('Policy notes inherit the visibility of a caught business rejection', async (t) => {
+  const f = await setup(
+    t,
+    `try {
+      await ctx.step('private', () => ctx.invoke('driver', {}));
+    } catch (error) {
+      await ctx.memory.write({id:'rejected', text:String(error)});
+    }
+    return {};`,
+    async () => {
+      throw new OperationRejectedError('withheld');
+    },
+    undefined,
+    { dreaming: false, evidence: { excludeSteps: ['private'] } },
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const view = await f.reader();
+  assert.doesNotMatch(
+    JSON.stringify(view.search({ source: 'PolicyMemory' })),
+    /withheld/,
+  );
+  const all = await SessionReader.open(
+    new MemoryHistory(view.history.context, {
+      ...view.history.config,
+      observe: {},
+    }),
+  );
+  assert.match(
+    JSON.stringify(all.search({ source: 'PolicyMemory' })),
+    /withheld/,
+  );
 });
 
 for (const outcome of ['written', 'absent', 'unrelated']) {

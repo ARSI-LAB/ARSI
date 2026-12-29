@@ -302,11 +302,10 @@ export async function runStrategy(
           execution.completedPaths.push(path);
           return value as T;
         } catch (error) {
-          if (
-            !(error instanceof OperationRejectedError) &&
-            !opts?.signal?.aborted
-          )
-            scope.fail(error);
+          // A confirmed rejection can inform later calls and notes just like a result.
+          if (error instanceof OperationRejectedError)
+            execution.completedPaths.push(path);
+          else if (!opts?.signal?.aborted) scope.fail(error);
           throw error;
         } finally {
           activeCalls--;

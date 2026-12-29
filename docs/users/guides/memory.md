@@ -133,7 +133,7 @@ async function proposeRound(
 
 Await any call whose output you need before writing a Policy note. Names may repeat. Each start creates a new ID. Sessions cannot nest. Use `await ctx.session.resume(ctx.session.resumable.id)` when a saved Session exists and should continue in a new attempt. `ctx.memory.write` appends `PolicyMemory`. It accepts full candidate and measurement references from this experiment. Calls outside explicit Sessions use `default`.
 
-A note inherits the visibility of the results already delivered to its writer, including those omitted from `refs`. A restricted reader cannot retrieve it by ID, preview, or keyword. A rejected reference can be corrected using the same note ID. Repeating the same ID and content keeps the first note and its original visibility. A conflicting body is rejected. After an interrupted write, only an exact matching record confirms the write. An unconfirmed Policy write stops execution for recovery.
+A note inherits the visibility of all results and business rejection messages delivered to its writer, even when omitted from `refs`. A restricted reader cannot retrieve it by ID, preview, or keyword. A rejected reference can be corrected using the same note ID. Repeating the same ID and content keeps the first note and its original visibility. A conflicting body is rejected. After an interrupted write, only an exact matching record confirms the write. An unconfirmed Policy write stops execution for recovery.
 
 ## Configure Memory
 

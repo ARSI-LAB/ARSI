@@ -32,7 +32,7 @@ export function executionTrace(call: JsonObject): JsonObject {
     attemptId: attemptKey(call),
     path: call.path ?? null,
     status: call.status ?? 'unknown',
-    revisionRef: call.revisionRef ?? null,
+    revisionRef: call.revisionRef ?? call.policyRevisionRef ?? null,
     delivered: call.revisionDelivered === true,
     used: strings(call.usedRevisionFields ?? []),
     inputCandidate: ref(input.candidateRef),

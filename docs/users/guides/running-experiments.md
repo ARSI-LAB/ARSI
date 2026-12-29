@@ -33,7 +33,7 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection list [experiment-id]` | List sealed Strategy revisions and historical plugin snapshots, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview a historical plugin snapshot and changes at the selected destination. |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply a historical plugin snapshot at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md). |
-| `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
+| `arsi reflection evidence <experiment-id>` | Inspect activation decisions, business calls with each Strategy revision and official scores. |
 | `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | Export a sealed Strategy revision to a new directory. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
@@ -224,7 +224,7 @@ Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone
 
 Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
-Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. In **Evolution**, select a Strategy proposal to see its activation status and follow the link to calls recorded under that version. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
+Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. In **Evolution**, select a Strategy proposal to see its activation status. As in `arsi reflection evidence`, the business calls are grouped by revision content across activations. Delivery confirms that a plugin received the call. Verify its output before attributing an effect to a particular change. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
 
 The Runtime tracks each submitted proposal by its operation ID. A failure in the Agent's final response after submission leaves the proposal pending. A later decision records `activated`, `rejected`, or `superseded` when replacement or rollback cancels a pending proposal. The dashboard counts only confirmed activations as applied, even when several proposals contain the same files.
 

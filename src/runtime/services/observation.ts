@@ -464,9 +464,22 @@ export class ObservationQueries {
       ]),
     );
     const byRef = new Map(snapshots.map((s) => [s.ref, s]));
+    const strategy = memory ? null : await strategyCheckpoint(this.records(id));
+    const reviews = new Map(
+      memory
+        ? []
+        : [...attempts.values()].map(
+            (run) => [run, strategyReview(run, strategy)] as const,
+          ),
+    );
+    const activated = new Set(
+      [...reviews.values()]
+        .filter((review) => review.status === 'activated')
+        .map((review) => review.revision),
+    );
     const traces = new Map<string, JsonObject[]>();
     const firstCalls = new Map<string, Map<string, JsonObject>>();
-    if (!memory && snapshots.length) {
+    if (!memory && (snapshots.length || activated.size)) {
       const journal = this.records(id).journal;
       const calls = journal
         ? [...(await journal.index()).attempts.values()]
@@ -476,7 +489,7 @@ export class ObservationQueries {
         const policyRef = call.policyRevisionRef ?? call.revisionRef ?? initial;
         if (
           typeof policyRef === 'string' &&
-          artifacts.has(policyRef) &&
+          (artifacts.has(policyRef) || activated.has(policyRef)) &&
           call.parentCallId === 'root' &&
           String(call.path).startsWith('steps/')
         ) {
@@ -604,9 +617,8 @@ export class ObservationQueries {
       ['failed', 'cancelled', 'succeeded', 'degraded'].includes(
         String((await this.experiment(id)).status),
       );
-    const strategy = memory ? null : await strategyCheckpoint(this.records(id));
     for (const run of attempts.values()) {
-      const update = !memory ? strategyReview(run, strategy) : null;
+      const update = reviews.get(run);
       const interrupted = ended && isEvolutionInProgress(run.status);
       records.push({
         id: run.evolutionId ?? null,
@@ -646,6 +658,9 @@ export class ObservationQueries {
               inProgress: update.status === 'pending',
               parentRef: update.parent,
               strategyVersion: update.revision,
+              ...(update.status === 'activated'
+                ? { executions: traces.get(update.revision) ?? [] }
+                : {}),
               strategyChanges: update.changes.map((path) => ({
                 path,
                 action: 'changed',

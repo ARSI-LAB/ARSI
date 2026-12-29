@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import {
   reflectionContract,
   parseFileTree,
+  type JsonObject,
 } from '../../src/contracts/index.js';
 import { string, object } from '../../src/shared/json.js';
 import { projectSessions } from '../../src/runtime/evolution/session-history.js';
@@ -162,6 +163,18 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
     reviews.find((r) => r.callId === failed?.callId)?.strategyVersion,
     calls[0]!.policyRevisionRef,
   );
+  const report = await f.manager.observations.adaptive('test');
+  const versions = report.revisions as JsonObject[];
+  for (const call of calls) {
+    const record = versions.find(
+      (row) => row.strategyVersion === call.policyRevisionRef,
+    );
+    const executions = record?.executions as JsonObject[];
+    assert.equal(executions.length, 1);
+    assert.equal(executions[0]?.callId, call.callId);
+    assert.equal(executions[0]?.revisionRef, call.policyRevisionRef);
+    assert.equal(executions[0]?.delivered, true);
+  }
   const sessions = await projectSessions(f.manager.directory, 'test', facts);
   const decisions = [...sessions.values()].flatMap((session) =>
     [...session.entries.values()].filter(
@@ -175,6 +188,10 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
   );
   const active = object((await facts.read('checkpoints', 'test')).active);
   assert.deepEqual(active.bindings, {});
+  assert.deepEqual(
+    versions.find((row) => row.strategyVersion === active.revision)?.executions,
+    [],
+  );
   const target = join(dir, 'exported');
   await f.manager.exportStrategy('test', target);
   await assert.rejects(readFile(join(target, 'bindings.ts')), {

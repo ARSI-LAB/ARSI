@@ -556,7 +556,7 @@ function Detail({
               <Snapshot id={id} artifact={record.resourceRef} prefix={prefix} />
             )}
           </>
-        ) : record.hasStrategy ? null : (
+        ) : record.hasStrategy || record.strategyVersion ? null : (
           <p className="empty-state">
             {record.inProgress
               ? memory
@@ -675,7 +675,13 @@ export function Evolution({
         (item) =>
           item.id === selection.revision ||
           item.evolutionId === selection.revision,
-      ) ?? (filter || status ? items[0] : undefined))
+      ) ??
+      items.find(
+        (item) =>
+          item.strategyVersion === selection.revision &&
+          item.status === 'activated',
+      ) ??
+      (filter || status ? items[0] : undefined))
     : items[0];
   const reset = {
     revision: undefined,

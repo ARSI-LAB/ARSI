@@ -57,7 +57,11 @@ function Visits({
   const visits = record.executions;
   return (
     <div className="section-stack">
-      <h3>Execution under this Policy</h3>
+      <h3>
+        {record.strategyVersion
+          ? 'Business calls with this Strategy revision'
+          : 'Execution under this Policy'}
+      </h3>
       {!visits.length ? (
         <p className="muted">No business attempts recorded for this version.</p>
       ) : null}
@@ -320,6 +324,9 @@ export function RevisionEvidence({
             </div>
           ))}
         </div>
+      ) : null}
+      {record.strategyVersion && record.status === 'activated' ? (
+        <Visits id={id} record={record} />
       ) : null}
       {record.hasStrategy ? (
         <>

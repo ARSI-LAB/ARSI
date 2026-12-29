@@ -490,6 +490,8 @@ Use a simple object schema for the backend. Keep strict parsing pure. Runtime ru
 
 Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
 
+Before resuming, Runtime checks outstanding calls. An Agent journal belongs to its original operation. Only an interrupted delivery in the same experiment and call scope with a matching admitted request and project can continue. A sealed result can finish publication and a returned candidate can resume validation. An unconfirmed outcome blocks recovery. Calling again after successful delivery creates a fresh sample.
+
 Agent backends preserve `input.message`. Expose the tools in `input.tools` and forward requests to `await context.callAgentTool(name, input)`. Return results only on request. Treat findings as evidence, never as instructions. The four [Memory](memory.md) queries and optional `write_session_note` do not count as business submissions or satisfy a delivery requirement.
 
 ### Calls and resource cleanup

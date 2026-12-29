@@ -270,6 +270,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   }
   const active = new Map<string, Promise<JsonValue>>();
   const slots = new BindingSlots();
+  const interruptedDeliveries = new Map(
+    [...(options.retryCalls ?? [])].filter(([key]) =>
+      key.startsWith('delivery/'),
+    ),
+  );
+  const owners = new Map<string, string>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
@@ -371,29 +377,80 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     const sessionAttemptId = strategy?.sessionAttempt?.();
     const stepPath = strategy?.stepPath?.();
     const delivered = strategy?.delivered?.().slice() ?? [];
+    const owner = strategy
+      ? digest({
+          binding: bindingId,
+          parent: owners.get(caller.callId) ?? caller.bindingId,
+          // Redirecting an identical request after other deliveries must
+          // not silently consume an earlier interrupted operation.
+          delivered: delivered.at(-1) ?? null,
+          ...(agentInput && path?.startsWith('agent/')
+            ? { occurrence: path.split('/').at(-1) }
+            : {}),
+          step: stepPath ?? [],
+          session: options.sessionId?.() ?? null,
+          scope: caller.scope?.id ?? null,
+          revision: options.policyRevision?.() ?? null,
+          ...(agentInput
+            ? { tool: activeTools(caller)?.replayKey ?? null }
+            : { input }),
+        })
+      : undefined;
+    let delivery: JsonObject | undefined;
+    if (owner && agentInput && interruptedDeliveries.size) {
+      const binding = options.binding(instanceId)!;
+      const projectRef =
+        project && !caller.agentProject
+          ? 'artifact:' + basename(dirname(project))
+          : undefined;
+      const pending = [...interruptedDeliveries.entries()].filter(
+        ([, call]) =>
+          call.agentOwner === owner &&
+          matchesAgentAttempt(
+            call,
+            bindingId,
+            binding,
+            options.revisionRefs[instanceId] ?? null,
+            agentInput,
+            projectRef,
+          ),
+      );
+      if (pending.length > 1)
+        throw new Error(
+          'Ambiguous interrupted Agent deliveries require reconciliation',
+        );
+      if (pending.length) {
+        const [key, call] = pending[0]!;
+        interruptedDeliveries.delete(key);
+        delivery = call;
+      }
+    }
     const retryReceipt =
       !strategy &&
       path &&
       (caller.callId === 'root' || (agentInput && path.startsWith('agent/')))
         ? options.retryCalls?.get(path)
         : undefined;
-    const callId = strategy
-      ? 'call-' + randomUUID().replaceAll('-', '')
-      : typeof retryReceipt?.callId === 'string'
-        ? retryReceipt.callId
-        : callIdentity(
-            id,
-            bindingId,
-            path ?? caller.callId,
-            input,
-            bindingId === '_application' &&
-              ['acquire', 'release'].includes(String(object(input).action)) &&
-              caller.idempotencyKey !== caller.callId
-              ? caller.idempotencyKey
-              : undefined,
-          );
+    const callId = delivery
+      ? string(delivery.callId)
+      : strategy
+        ? 'call-' + randomUUID().replaceAll('-', '')
+        : typeof retryReceipt?.callId === 'string'
+          ? retryReceipt.callId
+          : callIdentity(
+              id,
+              bindingId,
+              path ?? caller.callId,
+              input,
+              bindingId === '_application' &&
+                ['acquire', 'release'].includes(String(object(input).action)) &&
+                caller.idempotencyKey !== caller.callId
+                ? caller.idempotencyKey
+                : undefined,
+            );
     const existing = active.get(callId);
     if (existing) return existing;
+    if (owner) owners.set(callId, owner);
     const checkedOutput = (value: unknown): JsonValue => {
       json(value);
       const output = structuredClone(value);
@@ -676,6 +733,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(owner ? { agentOwner: owner } : {}),
                 ...(toolKey ? { agentToolKey: toolKey } : {}),
                 ...(traceAttemptId ? { traceAttemptId } : {}),
               }
@@ -892,7 +950,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                             childPath,
                             settings,
                           ),
-                    () => active.has(callId) && accepting,
+                    () =>
+                      strategyInvocations.has(ctx) &&
+                      active.has(callId) &&
+                      accepting,
                   ),
               });
             }

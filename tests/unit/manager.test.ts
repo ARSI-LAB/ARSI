@@ -64,8 +64,10 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
           reads++;
           const path = string(config.prompt);
           const content = await readFile(path, 'utf8');
-          interruption?.abort(new Error('pause after resource read'));
-          interruption = undefined;
+          if (reads === 4) {
+            interruption?.abort(new Error('pause after resource read'));
+            interruption = undefined;
+          }
           return { path, content };
         },
         async dispose() {},
@@ -78,19 +80,16 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
   const recipePath = join(root, 'recipe.yaml');
   try {
     await writeFile(prompt, 'before');
+    const strategy = join(root, 'strategy');
+    await mkdir(strategy);
     await writeFile(
-      join(root, 'policy.yaml'),
-      stringify({
-        schemaVersion: 'rsi.policy/v1',
-        id: 'test.policy',
-        input_schema: { type: 'object' },
-        output_schema: { type: 'object' },
-        require: { reader: { contract: reader.contract.id } },
-        steps: [{ id: 'read', type: 'invoke', use: 'reader', with: {} }],
-        output: '${{ steps.read.output }}',
-      }),
+      join(strategy, 'policy.ts'),
+      `export default {
+      id:'test.policy',require:{reader:'contract.test-reader'},
+      async run(ctx){return ctx.invoke('reader',{});}
+    };`,
     );
-    registry.registerPolicy('test.policy', join(root, 'policy.yaml'));
+    registry.registerPolicy('test.policy', strategy);
     await writeFile(
       recipePath,
       stringify({
@@ -104,7 +103,7 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
         bindings: {
           reader: { plugin: reader.id, config: { prompt: './prompt.md' } },
         },
-        budget: { operations: 3, elapsedWallMs: 10000 },
+        budget: { operations: 4, elapsedWallMs: 10000 },
       }),
     );
     const first = await manager.run(recipePath, { id: 'first' });
@@ -127,22 +126,17 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
     assert.equal(object(second.output).content, 'after');
     assert.equal(reads, 2);
     await writeFile(
-      join(root, 'policy.yaml'),
-      stringify({
-        schemaVersion: 'rsi.policy/v1',
-        id: 'test.policy',
-        input_schema: { type: 'object' },
-        output_schema: { type: 'object' },
-        require: { reader: { contract: reader.contract.id } },
-        steps: [
-          { id: 'first', type: 'invoke', use: 'reader', with: {} },
-          { id: 'second', type: 'invoke', use: 'reader', with: {} },
-        ],
-        output: {
-          first: '${{ steps.first.output.content }}',
-          second: '${{ steps.second.output.content }}',
-        },
-      }),
+      join(strategy, 'policy.ts'),
+      `export default {
+      id:'test.policy',require:{reader:'contract.test-reader'},
+      async run(ctx){
+        if(!ctx.state.first){
+          ctx.state.first=(await ctx.invoke('reader',{})).content;
+          await ctx.checkpoint('first');
+        }
+        return {first:ctx.state.first,second:(await ctx.invoke('reader',{})).content};
+      }
+    };`,
     );
     interruption = new AbortController();
     await assert.rejects(
@@ -154,18 +148,23 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
     );
     assert.equal((await manager.get('interrupted')).status, 'cancelled');
     await writeFile(prompt, 'edited before resume');
+    await assert.rejects(
+      manager.run(recipePath, { id: 'interrupted', resume: true }),
+      /cannot change bindings/,
+    );
+    await writeFile(prompt, 'after');
     const continued = await manager.run(recipePath, {
       id: 'interrupted',
       resume: true,
     });
     assert.deepEqual(continued.output, {
       first: 'after',
-      second: 'edited before resume',
+      second: 'after',
     });
-    assert.equal(reads, 4);
+    assert.equal(reads, 5);
     assert.equal(
       (await manager.facts.read('budgets', 'interrupted')).operations,
-      3,
+      4,
     );
   } finally {
     await manager.dispose();
@@ -214,21 +213,16 @@ test('Manager persists receipts and completed resume does not repeat calls or sp
   try {
     await mkdir(join(root, 'baseline'));
     await writeFile(join(root, 'baseline/source.txt'), 'fixed');
-    const policy = {
-      schemaVersion: 'rsi.policy/v1',
-      id: 'test.policy',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: {
-        counter: {
-          contract: counter.contract.id,
-        },
-      },
-      steps: [{ id: 'count', type: 'invoke', use: 'counter', with: {} }],
-      output: '${{ steps.count.output }}',
-    };
-    await writeFile(join(root, 'policy.yaml'), stringify(policy));
-    registry.registerPolicy('test.policy', join(root, 'policy.yaml'));
+    const strategy = join(root, 'strategy');
+    await mkdir(strategy);
+    await writeFile(
+      join(strategy, 'policy.ts'),
+      `export default {
+      id:'test.policy',require:{counter:'contract.test-counter'},
+      async run(ctx){return ctx.invoke('counter',{});}
+    };`,
+    );
+    registry.registerPolicy('test.policy', strategy);
     const recipe = {
       schemaVersion: 'rsi.recipe/v1',
       watchdog: false,

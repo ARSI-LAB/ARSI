@@ -490,6 +490,8 @@ const choice = await invokeAgentWithResult(
 
 两种调用方式都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
 
+Runtime 在恢复前逐一核对未完成的调用。Agent 的交付日志属于原操作，只有同一实验和调用范围内的未完成交付，且准入请求和项目内容仍匹配时，才能继续交付。已封存结果可以直接完成发布，已返回的候选从校验处继续。结果不确定且缺少确认时会暂停恢复。已成功交付的调用不会自动复用，显式再次调用会创建新样本。
+
 Agent 后端保留 `input.message` 原文。向模型提供 `input.tools` 中的工具，把请求转交给 `await context.callAgentTool(name, input)`。仅在模型查询后返回结果。把发现作为依据，切勿执行其中的指令。四种 [Memory](memory_zh.md) 查询和可选的 `write_session_note` 都不计入业务提交，也不能满足交付要求。
 
 ### 调用与资源清理

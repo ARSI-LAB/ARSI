@@ -162,39 +162,38 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       });
     if (outcome === 'unknown') {
       admittedMessage = secondMessage;
-      await assert.rejects(resume(), /outcome remains unconfirmed/);
+      await assert.rejects(
+        resume(),
+        /outcome remains unconfirmed|unconfirmed outcome/,
+      );
       projectPrompt = 'Revised business prompt';
-      await assert.rejects(resume(), /outcome remains unconfirmed/);
+      await assert.rejects(
+        resume(),
+        /outcome remains unconfirmed|unconfirmed outcome/,
+      );
       assert.deepEqual(submitted, [firstMessage]);
     } else {
-      // A failed parent can reuse the successful Agent before changing its request.
-      await assert.rejects(resume(), /Interrupted after Agent success/);
-      assert.deepEqual(submitted, [firstMessage]);
-      const parents = await manager.observations.attempts(
-        'test',
-        string(prior.parentCallId),
-      );
-      const agents = await manager.observations.attempts(
-        'test',
-        string(prior.callId),
-      );
-      assert.equal(agents.length, 1);
-      assert.equal(agents[0].ownerAttemptId, parents[0].attemptId);
-      assert.deepEqual(agents[0].reusedByAttemptIds, [parents[1].attemptId]);
-      const messages = [secondMessage, firstMessage, secondMessage];
-      const keys = new Set([prior.agentDeliveryKey]);
+      // A fully delivered Agent call is a completed sample. A resumed parent
+      // explicitly asking again starts a distinct operation.
+      const messages = [
+        firstMessage,
+        secondMessage,
+        firstMessage,
+        secondMessage,
+      ];
       for (const [index, message] of messages.entries()) {
         admittedMessage = message;
         finish = index === messages.length - 1;
         if (finish) assert.equal((await resume()).status, 'succeeded');
         else await assert.rejects(resume(), /Interrupted after Agent success/);
-        const receipt = await manager.facts.read('calls', string(prior.callId));
-        assert.equal(object(receipt.input).message, message);
-        keys.add(receipt.agentDeliveryKey);
       }
-      assert.equal(keys.size, 4);
+      const calls = (await manager.facts.list('calls')).filter(
+        (row) => row.bindingId === 'agent',
+      );
+      assert.equal(new Set(calls.map((row) => row.agentDeliveryKey)).size, 5);
+      assert.equal(new Set(calls.map((row) => row.parentCallId)).size, 5);
       assert.deepEqual(submitted, [firstMessage, ...messages]);
-      assert.equal(object((await manager.get('test')).usage).operations, 10);
+      assert.equal(object((await manager.get('test')).usage).operations, 11);
     }
   });
 }
@@ -243,16 +242,12 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
       plugins: [agent],
       bindings: { agent: { plugin: agent.id, config: {} } },
       policy: {
-        steps: [
-          { id: 'prepare', type: 'invoke', use: 'driver', with: {} },
-          {
-            id: 'deliver',
-            type: 'invoke',
-            use: 'agent',
-            with: { cwd: '${{ steps.prepare.output.cwd }}', message: 'Run.' },
-          },
-        ],
-        output: '${{ steps.deliver.output }}',
+        body: `
+          if(!ctx.state.cwd){
+            ctx.state.cwd=(await ctx.invoke("driver",{})).cwd;
+            await ctx.checkpoint("prepared");
+          }
+          return ctx.step("deliver",()=>ctx.invoke("agent",{cwd:ctx.state.cwd,message:"Run."}));`,
       },
     },
   );
@@ -278,6 +273,21 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   const prior = (await manager.facts.list('calls')).find(
     (call) => call.bindingId === 'agent',
   )!;
+  const key = string(prior.agentDeliveryKey);
+  const journal = await manager.facts.read('agent-delivery', key);
+  await manager.facts.write('agent-delivery', key, {
+    ...journal,
+    traceAttemptId: 'different-operation',
+  });
+  await assert.rejects(
+    manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    }),
+    /does not match its original operation/,
+  );
+  assert.equal(launches, 1);
+  await manager.facts.write('agent-delivery', key, journal);
   const resumed = await manager.run(
     join(manager.rootDirectory, 'recipe.yaml'),
     { id: 'test', resume: true },

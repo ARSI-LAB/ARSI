@@ -22,7 +22,6 @@ import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { isHandledEvolutionFailure } from '../evolution/records.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { digest, object, string } from '../../shared/json.js';
-import type { Policy } from '../policy/policy.js';
 
 export function agentReplayKey(
   binding: string,
@@ -62,42 +61,6 @@ export function matchesAgentAttempt(
   );
 }
 
-function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
-  if (!Array.isArray(value)) throw new Error('Invalid locked Policy steps');
-  return value.map((raw) => {
-    const step = object(raw);
-    const shape: JsonObject = { id: step.id!, type: step.type! };
-    if (step.type === 'invoke')
-      shape.contract = object(requirements[string(step.use)]).contract!;
-    if (step.type === 'if') {
-      shape.then = stepShape(object(step.then).steps!, requirements);
-      shape.else = stepShape(object(step.else).steps!, requirements);
-    }
-    if (step.type === 'loop' || step.type === 'foreach')
-      shape.steps = stepShape(step.steps!, requirements);
-    return shape;
-  });
-}
-
-export function assertRetryShape(locked: JsonObject, policy: Policy): void {
-  if (policy.isTypescript || object(locked.policy).typescript !== undefined) {
-    if (digest(locked.policy) !== digest(policy.toJSON()))
-      throw new Error('Retry requires the locked TS Policy');
-    return;
-  }
-  const shape = (declaration: JsonObject): JsonObject => {
-    const requirements = object(declaration.require);
-    return {
-      requirements,
-      steps: stepShape(declaration.steps!, requirements),
-    };
-  };
-  if (digest(shape(object(locked.policy))) !== digest(shape(policy.toJSON())))
-    throw new Error(
-      'Retry requires the same Policy shape (steps and plugin contracts)',
-    );
-}
-
 /**
  * Exact operation IDs are the only authority for uncertain independent calls.
  * A resumed strategy can skip this branch, so reconcile before entering it.
@@ -122,22 +85,78 @@ async function reconcileStrategyCall(
       current.status === 'cancelled')
   )
     return;
-  if (
-    receipt.contractId === agentContract.id &&
-    receipt.agentDeliveryKey === id
-  ) {
-    const journal = await optionalFact(facts, 'agent-delivery', id);
-    if (
-      journal &&
-      journal.experimentId === receipt.experimentId &&
-      journal.phase === 'sealed' &&
-      typeof journal.traceAttemptId === 'string' &&
-      journal.result !== undefined
-    )
-      return;
-  }
   throw Object.assign(
     new Error('Cannot resume a Strategy with an unconfirmed outcome for ' + id),
+    { status: 'unknown' },
+  );
+}
+
+/**
+ * Only interrupted deliveries can cross a Strategy attempt. Their original
+ * operation key owns the journal. A completed sample is never a retry ticket.
+ */
+async function interruptedAgent(
+  facts: FactStore,
+  call: JsonObject,
+): Promise<boolean> {
+  if (
+    call.status === 'succeeded' ||
+    call.policyRejection ||
+    call.contractId !== agentContract.id
+  )
+    return false;
+  const id = string(call.callId);
+  if (call.agentDeliveryKey !== id) return false;
+  const journal = await optionalFact(facts, 'agent-delivery', id);
+  if (!journal) {
+    if (call.status === 'unknown')
+      throw Object.assign(
+        new Error(
+          'Cannot resume an Agent call with an unconfirmed execution outcome',
+        ),
+        { status: 'unknown' },
+      );
+    // The running journal precedes every launch. A receipt on its own
+    // therefore describes an interrupted admission with no external effect.
+    return call.status === 'running';
+  }
+  if (journal.experimentId !== call.experimentId)
+    throw new Error('Agent delivery recovery identity mismatch');
+  const { cwd: _cwd, capture = [], ...task } = object(call.input);
+  if (
+    call.agentProjectArtifactRef &&
+    journal.taskDigest !==
+      digest({
+        ...task,
+        capture,
+        inputProjectRef: call.agentProjectArtifactRef,
+      })
+  )
+    throw new Error('Agent delivery recovery identity mismatch');
+  if (journal.phase === 'sealed' || journal.phase === 'returned') {
+    const trace =
+      journal.phase === 'sealed'
+        ? journal.traceAttemptId
+        : object(journal.returned).traceAttemptId;
+    if (
+      (trace !== id &&
+        !(
+          typeof trace === 'string' &&
+          trace.startsWith(id + '-') &&
+          /^[a-f0-9]{24}$/.test(trace.slice(id.length + 1))
+        )) ||
+      (journal.phase === 'sealed' && !journal.result)
+    )
+      throw new Error(
+        'Agent delivery receipt does not match its original operation',
+      );
+    return true;
+  }
+  if (journal.phase === 'settled') return true;
+  throw Object.assign(
+    new Error(
+      'Previous Agent round did not settle; outcome remains unconfirmed',
+    ),
     { status: 'unknown' },
   );
 }
@@ -154,7 +173,11 @@ export async function readRetryCalls(
     const { path } = call;
     if (call.experimentId !== id) continue;
     if (call.strategyCall === true) {
-      if (!rootCallId) await reconcileStrategyCall(facts, call);
+      if (!rootCallId) {
+        if (await interruptedAgent(facts, call))
+          receipts.set('delivery/' + string(call.callId), call);
+        else await reconcileStrategyCall(facts, call);
+      }
       continue;
     }
     if (typeof path !== 'string') continue;
@@ -186,14 +209,14 @@ export function checkpointedCalls(
   restore: JsonObject | undefined,
   hasInitialCandidate: boolean,
 ): JsonObject[] {
-  const journal = restore ? object(restore.journal) : {};
+  const delivered = new Set(
+    Array.isArray(restore?.delivered) ? restore.delivered : [],
+  );
   return [...(calls?.entries() ?? [])]
     .filter(([path, call]) => {
-      const entry = journal[path];
       if (path === 'initialize')
         return hasInitialCandidate && call.status === 'succeeded';
-      if (!entry || object(object(entry).result).kind !== 'completed')
-        return false;
+      if (!delivered.has(path)) return false;
       return call.status === 'succeeded' || isHandledEvolutionFailure(call);
     })
     .map(([, call]) => call);

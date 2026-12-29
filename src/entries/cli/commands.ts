@@ -18,7 +18,7 @@ import {
   registerNativeDelivery,
 } from './native-delivery.js';
 import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { aborted } from 'node:util';
 import {
   Argument,
@@ -153,9 +153,15 @@ export async function runCommand(
     );
   program
     .command('policy')
-    .description('Check Policy files and Recipe bindings')
-    .command('check <file>')
-    .description('Compile a Policy without starting an experiment')
+    .description('Check trusted Strategy directories and Recipe bindings')
+    .command('check <directory>')
+    .description(
+      'Type-check and load a trusted Strategy without starting an experiment',
+    )
+    .option(
+      '--trust-strategy',
+      'Authorize loading a trusted directory without a Recipe',
+    )
     .option(
       '--recipe <file>',
       'Check the selected Policy, bindings and configuration',
@@ -167,27 +173,53 @@ export async function runCommand(
     .action(
       (
         file: string,
-        options: { recipe?: string; cases?: string },
+        options: { recipe?: string; cases?: string; trustStrategy?: boolean },
         command: Command,
       ) =>
         runJson(command, async (runtime) => {
           if (options.cases !== undefined && !options.recipe)
             throw new Error('--cases requires --recipe');
-          const { Policy } = await import('../../runtime/policy/policy.js');
-          const policy = await Policy.load(resolve(file), runtime.registry);
-          const checked = options.recipe
-            ? await inspectRecipe(options.recipe, runtime, {
-                digest: policy.digest,
-                cases: options.cases,
-              })
-            : undefined;
-          return {
-            valid: true,
-            id: policy.id,
-            digest: policy.digest,
-            checkpoints: policy.checkpoints,
-            ...(checked?.cases && { cases: checked.cases }),
-          };
+          const directory = resolve(
+            basename(file) === 'policy.ts' ? dirname(file) : file,
+          );
+          if (options.recipe) {
+            const checked = await inspectRecipe(options.recipe, runtime, {
+              directory,
+              cases: options.cases,
+            });
+            return {
+              valid: true,
+              id: checked.policy,
+              digest: checked.policyDigest,
+              ...(checked.cases && { cases: checked.cases }),
+            };
+          }
+          if (!options.trustStrategy)
+            throw new Error(
+              'Checking a Strategy runs trusted code. Use --trust-strategy or --recipe with policyExecution.trust: strategy.',
+            );
+          const { loadStrategyDirectory } = await import(
+            '../../runtime/loaders/strategy-directory.js'
+          );
+          const loaded = await loadStrategyDirectory(
+            directory,
+            runtime.registry,
+            {
+              trust: 'strategy',
+              runtimeDirectory: runtime.manager.directory,
+              check: true,
+              signal: context.signal,
+            },
+          );
+          try {
+            return {
+              valid: true,
+              id: loaded.policy.id,
+              digest: loaded.policy.digest,
+            };
+          } finally {
+            await loaded.registry.dispose();
+          }
         }),
     );
 
@@ -503,21 +535,15 @@ export async function runCommand(
         );
     if (kind === 'reflection')
       group
-        .command('export <revisionID>')
-        .description('Export a portable Policy strategy to a new directory')
-        .requiredOption('--to <directory>', 'New directory for strategy.json')
-        .option('--binding <alias>', 'Export one committed plugin')
-        .action(
-          (
-            id: string,
-            options: { to: string; binding?: string },
-            command: Command,
-          ) =>
-            runJson(command, ({ manager }) =>
-              options.binding
-                ? manager.exportPlugin(id, options.binding, options.to)
-                : manager.exportStrategy(id, options.to),
-            ),
+        .command('export <experiment-id>')
+        .description(
+          'Export the active Strategy and editable sources to a new directory',
+        )
+        .requiredOption('--to <directory>', 'New directory for the Strategy')
+        .action((id: string, options: { to: string }, command: Command) =>
+          runJson(command, ({ manager }) =>
+            manager.exportStrategy(id, options.to),
+          ),
         );
     for (const operation of ['show', 'apply'] as const) {
       group
@@ -677,16 +703,17 @@ export async function runCommand(
   async function inspectRecipe(
     file: string,
     { registry, manager }: Runtime,
-    check?: { digest: string; cases: string | undefined },
+    check?: { directory: string; cases: string | undefined },
   ) {
     const { Recipe } = await import('../../runtime/loaders/recipe.js');
     const recipe = await Recipe.load(resolve(file), registry, {
       rootDirectory: manager.rootDirectory,
       runtimeDirectory: manager.directory,
+      expectedStrategyDirectory: check?.directory,
+      checkStrategy: !!check,
+      signal: context.signal,
     });
     try {
-      if (check && check.digest !== recipe.policy.digest)
-        throw new Error('The Recipe selects a different Policy');
       const cases =
         check?.cases !== undefined
           ? await (

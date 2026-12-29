@@ -15,6 +15,8 @@
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { object } from '../../shared/json.js';
 import { resolve } from 'node:path';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import type {
   DoctorBinding,
   DoctorContext,
@@ -181,17 +183,19 @@ export async function doctorRecipe(
     native,
     experimentId ? sourceRuntime.manager.artifactsFor(experimentId) : undefined,
   );
-  let ownedRegistry: Registry|undefined;
+  const staging = await mkdtemp(resolve(tmpdir(), 'arsi-doctor-'));
+  let ownedRegistry: Registry | undefined;
   try {
     let recipe: Recipe;
     try {
       recipe = await Recipe.load(resolve(recipePath), sourceRuntime.registry, {
         rootDirectory: sourceRuntime.context.rootDirectory,
-        runtimeDirectory: sourceRuntime.manager.directory,
+        runtimeDirectory: staging,
+        diagnoseResources: true,
         nativeInputs,
         signal,
       });
-      ownedRegistry=recipe.localRegistry;
+      ownedRegistry = recipe.localRegistry;
       await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
     } catch (error) {
       signal.throwIfAborted();
@@ -261,8 +265,15 @@ export async function doctorRecipe(
         report.checks.push({ id, status: 'failed', reason: errorText(error) });
       }
     }
-    if(recipe.reflection){
-       report.checks.push({id:'reflection.strategy',status:'passed',details:{trust:recipe.policyExecution!.trust,dependencies:recipe.permissions?.dependencies??'locked'}});
+    if (recipe.reflection) {
+      report.checks.push({
+        id: 'reflection.strategy',
+        status: 'passed',
+        details: {
+          trust: recipe.policyExecution!.trust,
+          dependencies: recipe.permissions?.dependencies ?? 'locked',
+        },
+      });
     }
     await checkBindings(
       sourceRuntime,
@@ -275,7 +286,14 @@ export async function doctorRecipe(
     signal.throwIfAborted();
     return redactDoctorReport(report, redact);
   } finally {
-    try{await ownedRegistry?.dispose();}finally{await nativeInputs.dispose();}
+    try {
+      await ownedRegistry?.dispose();
+    } finally {
+      await Promise.all([
+        nativeInputs.dispose(),
+        rm(staging, { recursive: true, force: true }),
+      ]);
+    }
   }
 }
 
@@ -287,7 +305,7 @@ async function checkBindings(
   cleanupFailures: Error[],
   experimentId?: string,
 ): Promise<void> {
-  const registry=recipe.localRegistry??sourceRuntime.registry;
+  const registry = recipe.localRegistry ?? sourceRuntime.registry;
   const bindings = getDoctorBindings(recipe, registry);
   const probeRuntime = await openProbeRuntime(
     sourceRuntime,

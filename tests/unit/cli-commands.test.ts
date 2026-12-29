@@ -428,3 +428,49 @@ test('a missing legacy measurement leaves the rest of the summary readable', asy
   await writeFile(path, '{');
   await assert.rejects(show(), SyntaxError);
 });
+
+test('catalog and unauthorized checks never evaluate a Strategy module', async (t) => {
+  const { context, openRuntime } = commandFixture(t);
+  const { registry } = await openRuntime([]);
+  const directory = await mkdtemp(join(home, 'policy-'));
+  const marker = join(home, 'module-initialized');
+  const recipe = join(home, 'unauthorized.yaml');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+   import {writeFileSync} from 'node:fs';
+   import {definePolicy} from 'arsi/policy';
+   writeFileSync(${JSON.stringify(marker)},'ran');
+   export default definePolicy({id:'test.local',async run(){return {}}});
+ `,
+  );
+  await writeFile(
+    recipe,
+    JSON.stringify({
+      schemaVersion: 'rsi.recipe/v1',
+      id: 'unauthorized',
+      policy: { path: directory },
+      application: { plugin: 'example' },
+    }),
+  );
+  registry.registerPolicy('test.local', directory);
+  const catalog = await runCommand(['list', 'policies'], context);
+  assert.equal(JSON.parse(catalog.stdout!)[0].id, 'test.local');
+  await assert.rejects(
+    runCommand(['policy', 'check', directory], context),
+    /trust-strategy/,
+  );
+  await assert.rejects(
+    runCommand(['policy', 'check', directory, '--recipe', recipe], context),
+    /policyExecution/,
+  );
+  const report = await runCommand(['doctor', recipe, '--json'], context);
+  assert.equal(report.exitCode, 1);
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  const checked = await runCommand(
+    ['policy', 'check', directory, '--trust-strategy'],
+    context,
+  );
+  assert.equal(JSON.parse(checked.stdout!).id, 'test.local');
+  assert.equal(await readFile(marker, 'utf8'), 'ran');
+});

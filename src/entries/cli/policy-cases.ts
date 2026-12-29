@@ -135,7 +135,7 @@ async function checkCase(
     checkpoints = 0;
   const result = object(
     await recipe.policy.execute({
-      application: { initialCandidate },
+      application: { initialCandidate, config: recipe.application.config },
       input: recipe.policyInput,
       config: recipe.policyConfig,
       policyExecution: recipe.policyExecution,
@@ -173,16 +173,9 @@ async function checkCase(
           throw new Error('Missing reply for ' + name);
         return call.output;
       },
-      incrementalCheckpoint: {
-        async append(change) {
-          if (
-            change.kind === 'boundary' &&
-            change.path !== 'policy-completed'
-          ) {
-            checkpoints++;
-            await setImmediate();
-          }
-        },
+      async checkpoint() {
+        checkpoints++;
+        await setImmediate();
       },
     }),
     'Policy result',
@@ -214,8 +207,6 @@ export async function checkPolicyCases(
   file: string,
   signal: AbortSignal,
 ): Promise<JsonObject[]> {
-  if (!recipe.policy.isTypescript)
-    throw new Error('--cases requires a TypeScript Policy');
   const { cases } = await readYaml(file);
   if (!Array.isArray(cases) || !cases.length)
     throw new Error('Expected nonempty policy cases');

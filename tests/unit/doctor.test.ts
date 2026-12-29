@@ -122,11 +122,15 @@ async function fixture(): Promise<{
       };
     },
   });
-  const policy = join(root, 'policy.yaml');
+  await mkdir(join(root, 'strategy'));
+  await writeFile(
+    join(root, 'strategy/policy.ts'),
+    'export default {async run(){throw new Error("Unexpected execution")}}',
+  );
+  const policy = join(root, 'strategy/definition.yaml');
   await writeFile(
     policy,
     JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
       id: 'test.doctor',
       input_schema: { type: 'object' },
       output_schema: { type: 'object' },
@@ -147,11 +151,9 @@ async function fixture(): Promise<{
           },
         },
       },
-      steps: [],
-      output: {},
     }),
   );
-  runtime.registry.registerPolicy('test.doctor', policy);
+  runtime.registry.registerPolicy('test.doctor', join(root, 'strategy'));
   const path = join(root, 'recipe.yaml');
   await writeFile(
     path,
@@ -344,7 +346,7 @@ test('doctor checks effective per-binding overrides and reports uncovered implem
       /test.application/,
     );
     assert.deepEqual(await f.runtime.manager.list(), []);
-    assert.deepEqual(await readdir(f.root), ['policy.yaml', 'recipe.yaml']);
+    assert.deepEqual(await readdir(f.root), ['recipe.yaml', 'strategy']);
     verifyReport(report);
   } finally {
     await f.dispose();
@@ -440,7 +442,7 @@ test('doctor accepts native tools for read-only Memory and a separate Dreaming b
     'agent.opencode': () => [],
     'agent.pi': () => [],
   });
-  const policyPath = join(f.root, 'policy.yaml');
+  const policyPath = join(f.root, 'strategy/definition.yaml');
   const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
   object(policy.require).agent = { contract: 'contract.agent' };
   await writeFile(policyPath, JSON.stringify(policy));
@@ -485,7 +487,7 @@ test('doctor stops a binding at its first invalid reference and continues other 
   const f = await fixture();
   t.after(f.dispose);
   f.doctors({ 'agent.pi': () => [] });
-  const policyPath = join(f.root, 'policy.yaml');
+  const policyPath = join(f.root, 'strategy/definition.yaml');
   const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
   object(policy.require).agent = { contract: 'contract.agent' };
   await writeFile(policyPath, JSON.stringify(policy));
@@ -748,7 +750,7 @@ test('agent editor doctor uses declared path failures and still checks skill con
   f.doctors({ 'agent.pi': () => [] });
   await writeFile(join(f.root, 'prompt.md'), 'Instructions.');
   await mkdir(join(f.root, 'skill'));
-  const policyPath = join(f.root, 'policy.yaml');
+  const policyPath = join(f.root, 'strategy/definition.yaml');
   const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
   object(policy.require).agent = { contract: 'contract.agent' };
   object(policy.require).editor = { contract: 'contract.proposer' };
@@ -807,7 +809,7 @@ test('doctor retains Recipe schema, Policy, binding, budget and Reflection valid
   const f = await fixture();
   try {
     const original = object(JSON.parse(await readFile(f.path, 'utf8')));
-    const policyPath = join(f.root, 'policy.yaml');
+    const policyPath = join(f.root, 'strategy/definition.yaml');
     const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
     policy.config_schema = {
       type: 'object',
@@ -883,6 +885,7 @@ test('doctor retains Recipe schema, Policy, binding, budget and Reflection valid
       {
         name: 'unknown Reflection field',
         change(recipe) {
+          recipe.policyExecution = { trust: 'strategy' };
           recipe.reflection = { configFile: 'missing.yaml' };
         },
         reason: /reflection|configFile/i,

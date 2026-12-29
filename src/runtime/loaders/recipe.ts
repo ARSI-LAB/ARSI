@@ -73,6 +73,9 @@ export interface RecipeLoadOptions {
   /** Parent supplied when checking an edited revision. */
   parentStrategy?: StrategySource;
   checkStrategy?: boolean;
+  expectedStrategyDirectory?: string;
+  /** Doctor checks each resource separately and reports every failing binding. */
+  diagnoseResources?: boolean;
   signal?: AbortSignal;
   /** Supplied by Runtime when loading immutable experiment definitions. */
   memory?: MemoryConfig;
@@ -242,7 +245,7 @@ export class Recipe {
     const delivery = data.delivery && object(data.delivery, 'recipe.delivery');
     const runtime =
       options.runtimeDirectory ??
-      resolve(options.rootDirectory ?? directory, '.rsi');
+      resolve(options.rootDirectory ?? process.cwd(), '.rsi');
     const execution =
       data.policyExecution === undefined
         ? undefined
@@ -273,33 +276,36 @@ export class Recipe {
         'Explicit policyExecution.trust: strategy is required for local Strategies and Strategy evolution',
       );
     const provided = object(data.bindings ?? {}, 'recipe.bindings');
+    const location =
+      selectedPolicy.path !== undefined
+        ? resolve(directory, string(selectedPolicy.path))
+        : options.policy || options.lockedStrategy
+          ? directory
+          : registry.policy(string(selectedPolicy.id));
+    if (
+      options.expectedStrategyDirectory &&
+      resolve(location) !== resolve(options.expectedStrategyDirectory)
+    )
+      throw new Error('The Recipe selects a different Policy');
     const loaded = options.policy
       ? undefined
-      : await loadStrategyDirectory(
-          selectedPolicy.path !== undefined
-            ? resolve(directory, string(selectedPolicy.path))
-            : options.lockedStrategy
-              ? directory
-              : registry.policy(string(selectedPolicy.id)),
-          registry,
-          {
-            trust: 'strategy',
-            runtimeDirectory: runtime,
-            application: object(data.application),
-            provided,
-            permissions,
-            locked: options.lockedStrategy,
-            parent: options.parentStrategy,
-            include: selectedPolicy.include
-              ? strings(selectedPolicy.include)
-              : undefined,
-            exclude: selectedPolicy.exclude
-              ? strings(selectedPolicy.exclude)
-              : undefined,
-            check: options.checkStrategy,
-            signal: options.signal,
-          },
-        );
+      : await loadStrategyDirectory(location, registry, {
+          trust: 'strategy',
+          runtimeDirectory: runtime,
+          application: object(data.application),
+          provided,
+          permissions,
+          locked: options.lockedStrategy,
+          parent: options.parentStrategy,
+          include: selectedPolicy.include
+            ? strings(selectedPolicy.include)
+            : undefined,
+          exclude: selectedPolicy.exclude
+            ? strings(selectedPolicy.exclude)
+            : undefined,
+          check: options.checkStrategy,
+          signal: options.signal,
+        });
     try {
       const localRegistry = loaded?.registry ?? options.localRegistry;
       if (localRegistry) registry = localRegistry;
@@ -442,7 +448,7 @@ export class Recipe {
         registry: trustedRegistry,
       });
       const strategySource =
-        loaded && !options.lockedStrategy
+        loaded && !options.lockedStrategy && !options.diagnoseResources
           ? await recordStrategyOverrides(
               loaded.source,
               directory,

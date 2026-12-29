@@ -15,6 +15,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi catalog`                         | List registered plugin and Policy IDs.                                                                                                    |
 | `arsi list plugins`                    | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                          |
 | `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
+| `arsi policy check <directory> --trust-strategy` | Type-check and load an explicitly trusted Strategy. |
+| `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]` | Check the directory selected by the Recipe and optionally exercise branches with scripted replies. |
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
 | `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
@@ -30,14 +32,14 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
-| `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
+| `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md). |
 | `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
-| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
+| `arsi reflection export <experiment-id> --to <directory>` | Export the active Strategy for an experiment to a new directory. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
-When assembling a Recipe, use `arsi list policies` to compare `input_schema.required` with `defaultedInputs`, the names of inputs supplied by the Policy when omitted. For example, `policy.parameter-grid` supplies `candidateRef` while `policy.harness2` expects the Recipe to provide it. Use `require.<slot>.plugins` to find contract matches. An optional `binding_schema` on the same slot further constrains the resolved plugin and configuration. Check the saved Recipe with `arsi recipe inspect <recipe.yaml>`.
+`arsi list policies` reads static metadata. A Strategy without `definition.yaml` is still discoverable by registered ID. Use `arsi recipe inspect <recipe.yaml>` to see effective bindings. Review local sources and dependencies before setting `policyExecution: { trust: strategy }` in the Recipe. Checking, diagnosis and execution can all run module initialization code. See [trust and dependency settings](configuration.md).
 
-Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
+`arsi reflection export review --to ./review-strategy` exports the active revision, excluding any pending proposal. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
 
 ### Interactive CLI
 

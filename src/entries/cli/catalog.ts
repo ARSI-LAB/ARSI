@@ -12,9 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { join } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import type { Registry } from '../../runtime/registry/index.js';
-import { Policy } from '../../runtime/policy/index.js';
+import { readPolicyDocument } from '../../runtime/compiler/document.js';
+import { exists } from '../../runtime/loaders/strategy-files.js';
+import { object, string } from '../../shared/json.js';
+
+/** Discovery reads only static metadata. Module evaluation belongs to a trusted load. */
+export async function strategyMetadata(directory: string): Promise<JsonObject> {
+  const path = join(directory, 'definition.yaml');
+  return (await exists(path)) ? object(await readPolicyDocument(path)) : {};
+}
 
 /** Compatibility denotes declared contract slots, not measured task suitability. */
 export async function describeCatalog(
@@ -22,10 +31,36 @@ export async function describeCatalog(
 ): Promise<{ plugins: JsonObject[]; policies: JsonObject[] }> {
   const catalog = registry.catalog();
   const policies = await Promise.all(
-    catalog.policies.map(async (id) => ({
-      id,
-      policy: await Policy.load(registry.policy(id), registry),
-    })),
+    catalog.policies.map(async (id) => {
+      const policy = await strategyMetadata(registry.policy(id));
+      const requirements = object(policy.require ?? {});
+      return {
+        id,
+        description: policy.description ?? null,
+        input_schema: policy.input_schema ?? { type: 'object' },
+        defaultedInputs: Object.keys(object(policy.input ?? {})),
+        output_schema: policy.output_schema ?? true,
+        config_schema: policy.config_schema ?? { type: 'object' },
+        require: Object.fromEntries(
+          Object.entries(requirements).map(([binding, raw]) => {
+            const declaration =
+              typeof raw === 'string' ? { contract: raw } : object(raw);
+            const contract = string(declaration.contract);
+            return [
+              binding,
+              {
+                ...declaration,
+                contract,
+                plugins: catalog.plugins.filter(
+                  (id) => registry.get(id).contract.id === contract,
+                ),
+              },
+            ];
+          }),
+        ),
+        defaults: policy.defaults ?? {},
+      };
+    }),
   );
   return {
     plugins: catalog.plugins.map((id) => {
@@ -37,38 +72,13 @@ export async function describeCatalog(
         input_schema: plugin.contract.input_schema,
         output_schema: plugin.contract.output_schema,
         config_schema: plugin.configSchema,
-        compatiblePolicies: policies.flatMap(({ id, policy }) =>
-          Object.entries(policy.requirements)
-            .filter(([, contract]) => contract.id === plugin.contract.id)
-            .map(([binding]) => ({ policy: id, binding })),
+        compatiblePolicies: policies.flatMap((policy) =>
+          Object.entries(policy.require)
+            .filter(([, slot]) => slot.contract === plugin.contract.id)
+            .map(([binding]) => ({ policy: policy.id, binding })),
         ),
       };
     }),
-    policies: policies.map(({ id, policy }) => ({
-      id,
-      description: policy.description ?? null,
-      input_schema: policy.inputSchema,
-      defaultedInputs: Object.keys(policy.inputDefaults),
-      output_schema: policy.outputSchema,
-      config_schema: policy.configSchema ?? {
-        type: 'object',
-        additionalProperties: false,
-      },
-      require: Object.fromEntries(
-        Object.entries(policy.requirements).map(([binding, contract]) => [
-          binding,
-          {
-            contract: contract.id,
-            ...(Object.hasOwn(policy.bindingSchemas, binding) && {
-              binding_schema: policy.bindingSchemas[binding],
-            }),
-            plugins: catalog.plugins.filter(
-              (id) => registry.get(id).contract.id === contract.id,
-            ),
-          },
-        ]),
-      ),
-      defaults: policy.defaults,
-    })),
+    policies,
   };
 }

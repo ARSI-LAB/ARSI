@@ -15,6 +15,7 @@
 import { evolutionFailures, evolutionObserver } from './health.js';
 
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
+import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import type {
   Binding,
   BudgetScope,
@@ -44,6 +45,7 @@ import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
   evidenceTime?: () => number;
+  remainingOperations?: number;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -329,6 +331,13 @@ export async function runEvolutionCycle(
     },
   };
   try {
+    // A resumed cycle may already have a submission or a publication receipt.
+    // Only preflight a new review. The ledger still checks every nested call.
+    const minimum = typeof config.config.agentRef === 'string' ? 2 : 1;
+    if (!prior && (options.remainingOperations ?? Infinity) < minimum)
+      return finish('skipped', {
+        reason: 'Insufficient operation budget for review',
+      });
     if (!prior) await save('started');
     const priorSubmission = handler.submission?.(identity);
     if (priorSubmission) return finish('submitted', priorSubmission);
@@ -343,8 +352,12 @@ export async function runEvolutionCycle(
         })
       : undefined;
     context.signal.throwIfAborted();
-    if (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
-      throw error;
+    if (
+      error instanceof ExperimentBudgetExceeded &&
+      error.metric === 'operations'
+    )
+      return submitted ?? finish('skipped', { reason: error.message });
+    if (error instanceof ExperimentBudgetExceeded) throw error;
     return submitted ?? finish('rejected', { error: errorText(error) });
   }
 }

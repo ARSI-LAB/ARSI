@@ -20,12 +20,14 @@ import { stringify } from 'yaml';
 import { join } from 'node:path';
 import {
   memoryContract,
+  reflectionContract,
   type JsonObject,
   type OperationDefinition,
   type RuntimeContext,
 } from '../../src/contracts/index.js';
-import { object } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import { managerFixture as baseFixture } from '../helpers/manager-fixture.js';
+import { registerMemory, scriptedAgent } from '../helpers/memory-agent.js';
 
 function generator(
   execute: (input: JsonObject, ctx: RuntimeContext) => Promise<JsonObject>,
@@ -221,3 +223,76 @@ test('Memory refuses a publication without a verified draft and leaves the exper
     assert.match(String(attempt.reason), /Missing verified/);
   }
 });
+
+test('A review with an Agent requires room for the owner and its Agent before starting', async (t) => {
+  const f = await baseFixture(async () => ({ selected: true }), {
+    budget: { operations: 3 },
+    register: registerMemory,
+    bindings: { backend: { plugin: 'test.backend', config: {} } },
+    plugins: [
+      scriptedAgent(async () => {
+        throw new Error('Agent should not run');
+      }),
+    ],
+    policy: { defaults: { memory: true } },
+  });
+  t.after(f.dispose);
+  const result = await f.run();
+  assert.deepEqual(result.output, { selected: true });
+  assert.equal(object(result.usage).operations, 2);
+  const records = f.manager.records('test');
+  assert.equal(
+    (await records.list('calls')).some((c) => c.bindingId === '_memory'),
+    false,
+  );
+  const [run] = await records.list('evolution-runs');
+  assert.equal(run?.kind, 'memory');
+  assert.equal(run.status, 'skipped');
+  assert.match(string(run.reason), /budget/i);
+});
+
+for (const operations of [2, 3]) {
+  test(
+    'Reflection cannot consume unavailable operations or fail the delivered result at limit ' +
+      operations,
+    async (t) => {
+      let generated = 0;
+      const f = await baseFixture(async () => ({ selected: true }), {
+        budget: { operations },
+        reflection: { configFile: './reflection.yaml' },
+        policy: {
+          body: `return ctx.session.run('work',()=>ctx.invoke('driver',{}));`,
+        },
+        plugins: [
+          {
+            id: 'test.reflect',
+            contract: reflectionContract,
+            configSchema: { type: 'object' },
+            async create() {
+              return {
+                async execute(_input, ctx) {
+                  generated++;
+                  await ctx.charge('operations', 1);
+                  throw new Error('Unexpected charge');
+                },
+                async dispose() {},
+              };
+            },
+          },
+        ],
+      });
+      t.after(f.dispose);
+      await writeFile(
+        join(f.manager.rootDirectory, 'reflection.yaml'),
+        'trigger: {on: session-completed, every: 1}\nimplementation: {ref: test.reflect}\n',
+      );
+      const result = await f.run();
+      assert.deepEqual(result.output, { selected: true });
+      assert.equal(object(result.usage).operations, operations);
+      assert.equal(generated, operations - 2);
+      const [run] = await f.manager.records('test').list('evolution-runs');
+      assert.equal(run?.status, 'skipped');
+      assert.match(string(run.reason), /budget/i);
+    },
+  );
+}

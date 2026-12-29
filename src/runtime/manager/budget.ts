@@ -70,6 +70,13 @@ export class BudgetLedger {
     return { ...this.snapshot.usage };
   }
 
+  get remainingOperations(): number {
+    return (
+      (this.limits.operations ?? Infinity) -
+      (this.snapshot.usage.operations ?? 0)
+    );
+  }
+
   restore(saved: JsonObject): void {
     const { scopes = {}, ...usage } = saved;
     Object.assign(this.snapshot.usage, counts(usage, 'Budget'));
@@ -119,8 +126,10 @@ export class BudgetLedger {
       const limit = this.limits[metric];
       if (limit !== undefined && next > limit) {
         const error = new ExperimentBudgetExceeded(metric);
-        // A skipped independent assessment cannot replace the selected result.
-        if (context[optionalWork] !== 'acceptance') this.fail(error);
+        // A skipped assessment or review cannot replace the selected result.
+        const work = context[optionalWork];
+        if (!work || (work === 'evolution' && metric !== 'operations'))
+          this.fail(error);
         throw error;
       }
       const staged: BudgetSnapshot = {

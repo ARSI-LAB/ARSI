@@ -42,6 +42,7 @@ export type CoordinatorOptions = Pick<
   | 'summaryEvidence'
   | 'dataset'
 > & {
+  remainingOperations(): number;
   diagnose(name: string, error: unknown): void;
   recipe: Recipe;
   activation: RuntimeEvolutionActivation;
@@ -74,6 +75,7 @@ export class RuntimeEvolutionCoordinator {
         ...(attempt ? { attempt } : {}),
       },
       priorAttempts: this.priorRuns.get(stepPath),
+      remainingOperations: this.options.remainingOperations(),
       triggerCount,
       context,
       directory,

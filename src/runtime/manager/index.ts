@@ -1246,6 +1246,7 @@ export class Manager {
             verifyFinalMeasurement(requirement, output, root)
         : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
+        remainingOperations: () => budget.remainingOperations,
         dataset: recipe.evidenceDataset,
         evidenceTime,
         context: root,

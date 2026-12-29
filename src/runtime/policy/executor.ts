@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { runStrategy, type StrategyHost } from './strategy-runner.js';
 import type { PolicySessions } from './session.js';
 import { runSegments } from './typescript-runner.js';
 import {
@@ -51,6 +52,7 @@ export interface BusinessDispatch {
 }
 
 export interface PolicyOptions {
+  strategy?: StrategyHost;
   sessions?: PolicySessions;
   policyExecution?: RecipeDeclaration['policyExecution'];
   input?: JsonObject;
@@ -325,6 +327,7 @@ export async function runPolicy(
   options: PolicyExecutionOptions,
   invocation: PolicyInvocation = validatedInvocation(options),
 ): Promise<JsonValue> {
+  if (policy.strategy) return runStrategy(policy, options);
   if (policy.isTypescript) {
     if (!options.policyExecution)
       throw new Error('TS Policy requires explicit policyExecution trust');

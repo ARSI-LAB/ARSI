@@ -75,6 +75,7 @@ export class RuntimeEvolutionCoordinator {
     this.memory = options.recipe.memory;
     this.reflection = options.recipe.reflection;
     if (
+      !options.recipe.policy.strategy &&
       this.reflection &&
       (this.reflection.strategy ||
         this.reflection.plugins ||
@@ -120,6 +121,8 @@ export class RuntimeEvolutionCoordinator {
 
   private subscribe(event: EventPipeline): void {
     for (const kind of ['memory', 'reflection'] as const) {
+      if (kind === 'reflection' && this.options.recipe.policy.strategy)
+        continue;
       const config = this[kind];
       if (!config) continue;
       event.on('rsi/policy-boundary-completed', async (boundary) => {
@@ -135,7 +138,8 @@ export class RuntimeEvolutionCoordinator {
         if (
           kind === 'memory' &&
           this.memory &&
-          boundary.boundary === 'step-completed'
+          (boundary.boundary === 'step-completed' ||
+            boundary.boundary === 'session-completed')
         ) {
           await this.recordSessions();
         }
@@ -303,10 +307,12 @@ export class RuntimeEvolutionCoordinator {
       },
       trigger: stepPath.includes('/@policy-completed/')
         ? 'policy-completed'
-        : (this.strategy?.trigger('memory') ?? this.memory.trigger).on ===
-            'after-step'
-          ? 'after-step'
-          : 'loop',
+        : this.options.recipe.policy.strategy
+          ? 'session-completed'
+          : (this.strategy?.trigger('memory') ?? this.memory.trigger).on ===
+              'after-step'
+            ? 'after-step'
+            : 'loop',
       constraints: memoryConstraints(this.options.recipe),
     });
   }
@@ -317,6 +323,8 @@ function matchesBoundary(
   event: PolicyBoundaryCompletedEvent,
 ): boolean {
   switch (trigger.on) {
+    case 'session-completed':
+      return event.boundary === 'session-completed';
     case 'policy-completed':
       return event.boundary === 'policy-completed';
     case 'before-step':

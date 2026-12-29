@@ -686,7 +686,7 @@ test('terminal persistence failure closes business admission and never publishes
   }
 });
 
-test('resume reuses committed calls without recreating their instances or replaying notifications', async () => {
+test('resume preserves initialization and resamples an uncheckpointed Strategy call', async () => {
   let service: RuntimeContext | undefined;
   let stop = true;
   const resumed: boolean[] = [];
@@ -740,7 +740,10 @@ test('resume reuses committed calls without recreating their instances or replay
     );
     assert.equal(result.status, 'succeeded');
     assert.deepEqual(resumed, [false]);
-    assert.deepEqual({ candidates, successes, executions }, before);
+    assert.deepEqual(
+      { candidates, successes, executions },
+      { ...before, executions: before.executions + 1 },
+    );
   } finally {
     await fixture.dispose();
   }

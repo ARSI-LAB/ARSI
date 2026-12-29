@@ -14,7 +14,6 @@
 
 import { fileURLToPath } from 'node:url';
 import { Registry } from './registry/index.js';
-import { Policy } from './policy/index.js';
 import { harnessDefinition } from '../plugins/application-harness/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
@@ -69,22 +68,22 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     registry.registerOperation(definition);
   registry.registerOperation(reflectionDefinition);
   registry.registerContract(memoryStageContract);
-  for (const path of [
-    'memory/dreaming.yaml',
-    'harness2/policy.yaml',
-    'greedy/policy.yaml',
-    'wikiskill/policy.yaml',
-    'gym-rsi/policy.yaml',
-    'operator-search/policy.yaml',
-    'parameter/grid/policy.yaml',
-    'parameter/optuna/policy.yaml',
-    'parameter/agent/policy.yaml',
-    'gepa/policy.yaml',
-  ]) {
-    const file = fileURLToPath(new URL(`../policies/${path}`, import.meta.url));
-    const policy = await Policy.load(file, registry);
-    registry.registerPolicy(String(policy.id), file);
-  }
+  for (const [id, directory] of Object.entries({
+    'memory.dreaming': 'memory',
+    harness2: 'harness2',
+    greedy: 'greedy',
+    wikiskill: 'wikiskill',
+    'gym-rsi': 'gym-rsi',
+    'operator-search': 'operator-search',
+    'parameter-grid': 'parameter/grid',
+    'parameter-optuna': 'parameter/optuna',
+    'parameter-agent': 'parameter/agent',
+    gepa: 'gepa',
+  }))
+    registry.registerPolicy(
+      'policy.' + id,
+      fileURLToPath(new URL('../policies/' + directory, import.meta.url)),
+    );
 }
 
 export function builtinSourceDefinitions(): [string, OperationDefinition][] {

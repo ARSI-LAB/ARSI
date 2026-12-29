@@ -88,7 +88,7 @@ export class PolicySessions {
       case 'start': {
         if (this.current !== 'default') throw new Error('Cannot nest Sessions');
         const key = command.id.toLowerCase();
-        if (this.used.has(key))
+        if (!replay && this.used.has(key))
           throw new Error('Session already exists: ' + command.id);
         this.used.add(key);
         this.current = command.id;

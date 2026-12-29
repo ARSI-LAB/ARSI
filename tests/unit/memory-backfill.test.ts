@@ -126,11 +126,7 @@ async function setup(
     },
     policy: {
       defaults: { memory: enabled ? { configFile: './memory.yaml' } : false },
-      steps: [
-        { id: 'first', type: 'invoke', use: 'driver' },
-        { id: 'second', type: 'invoke', use: 'driver' },
-      ],
-      output: {},
+      body: `for(const name of ['first','second'])await ctx.step(name,()=>ctx.invoke('driver',{}));return {}`,
     },
   });
   t.after(() => fixture.dispose());
@@ -401,7 +397,7 @@ test('backfill refuses a different branch before reviewing any calls', async (t)
 test('backfill reads the locked definition after source removal, and --config replaces it', async (t) => {
   const { manager, cli, path, counts } = await setup(t, true);
   assert.equal(counts().reviews, 1);
-  for (const name of ['recipe.yaml', 'policy.yaml', 'memory.yaml'])
+  for (const name of ['recipe.yaml', 'policy.ts', 'memory.yaml'])
     await rm(join(manager.rootDirectory, name));
   const preview = await cli('backfill', 'test', '--dry-run');
   assert.equal(preview.source, 'experiment');

@@ -109,6 +109,7 @@ export interface PolicyStepCompletedEvent extends PolicyEventInfo {
 }
 export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
   readonly boundary:
+    | 'session-completed'
     | 'iteration-completed'
     | 'loop-completed'
     | 'step-starting'

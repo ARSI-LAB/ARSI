@@ -20,7 +20,11 @@ export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
 const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'policy-completed' | 'loop' | (typeof stepTriggers)[number];
+  on:
+    | 'policy-completed'
+    | 'session-completed'
+    | 'loop'
+    | (typeof stepTriggers)[number];
   every: number;
   step?: string;
 };
@@ -77,7 +81,7 @@ export type MemoryConfiguration = Omit<
   categories?: string[];
   dreaming?: boolean;
   trigger?: {
-    on?: 'policy-completed' | 'loop' | 'after-step';
+    on?: 'policy-completed' | 'session-completed' | 'loop' | 'after-step';
     every?: number;
     step?: string;
   };
@@ -174,7 +178,7 @@ export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop', 'policy-completed', ...stepTriggers],
+      enum: ['loop', 'session-completed', 'policy-completed', ...stepTriggers],
     },
     every: positive,
     step: name,
@@ -240,7 +244,14 @@ export function runtimeEvolutionFileSchema(
               ...runtimeEvolutionTriggerSchema,
               properties: {
                 ...runtimeEvolutionTriggerSchema.properties,
-                on: { enum: ['policy-completed', 'loop', 'after-step'] },
+                on: {
+                  enum: [
+                    'policy-completed',
+                    'session-completed',
+                    'loop',
+                    'after-step',
+                  ],
+                },
               },
             },
             budget: {

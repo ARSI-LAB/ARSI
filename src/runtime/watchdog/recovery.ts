@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { watchdogMemory } from '../evolution/memory-delivery.js';
-import { loadStrategy } from '../loaders/strategy.js';
+import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { shorthandWorker } from '../../policies/greedy/preset.js';
 import {
   credentialReferences,
@@ -22,7 +22,7 @@ import {
 } from '../loaders/recipe-credentials.js';
 import { shorthandIdentity } from '../loaders/greedy-recipe.js';
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   JsonObject,
@@ -45,12 +45,8 @@ import { readAgentRecords } from '../storage/agent-records.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import type { Manager } from '../manager/index.js';
 import { assertDefinitionLock } from '../manager/definition-lock.js';
-import {
-  defaultAgentBinding,
-  selectAgentRef,
-} from '../loaders/agent-binding.js';
+import { defaultAgentBinding } from '../loaders/agent-binding.js';
 import { Binding } from '../loaders/binding.js';
-import { Policy } from '../policy/index.js';
 import { parseYaml, readYaml } from '../../shared/yaml.js';
 import { checkHarnessOverrides } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
@@ -150,49 +146,32 @@ export async function diagnose(
     ...((locked && lockedCredentials(locked)) ?? []),
   ];
   const short = shorthandIdentity(recipe);
-  const selection: JsonObject = short
-    ? { id: short.policy }
-    : object(recipe.policy, 'recipe.policy');
-  const imported =
-    !locked && !selection.id
-      ? await loadStrategy(selection, dirname(recipePath), manager.directory)
-      : undefined;
-  const policy = locked
-    ? new Policy(locked.policy, {
-        sourcePath: string(locked.policySourcePath),
-        contracts: registry,
-      })
-    : imported && typeof object(imported.manifest.body).source === 'string'
-      ? new Policy(
-          { typescript: object(imported.manifest.body).source },
-          { contracts: registry },
-        )
-      : await Policy.load(
-          selection.file !== undefined
-            ? resolve(dirname(recipePath), string(selection.file))
-            : registry.policy(
-                string(selection.id ?? imported?.manifest.policyId),
-              ),
-          registry,
-        );
-  const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');
-  // Do not resolve downloads or inspect the failed Solver again during startup diagnosis.
+  // Supervision never imports code from a failed Strategy.
   const declaration = locked
     ? object(locked.recipe)
     : short
       ? { bindings: { agent: shorthandWorker(recipe) } }
       : recipe;
+  const bindings = object(declaration.bindings ?? {});
+  const agents = Object.keys(bindings).filter((name) => {
+    const plugin = object(bindings[name]).plugin;
+    return (
+      typeof plugin === 'string' &&
+      registry.catalog().plugins.includes(plugin) &&
+      registry.get(plugin).contract.id === agentContract.id
+    );
+  });
+  const ref = config.agentRef ?? (agents.length === 1 ? agents[0] : undefined);
   const recipeDirectory = dirname(recipePath);
   const binding =
     ref === undefined
       ? defaultAgentBinding('_watchdog', registry, recipeDirectory)
-      : Binding.fromPolicy(
-          ref,
-          policy,
+      : Binding.resolve({
+          name: ref,
+          required: agentContract,
           registry,
-          object(declaration.bindings ?? {}),
-          recipeDirectory,
-        );
+          override: { declaration: bindings[ref], directory: recipeDirectory },
+        });
 
   // Diagnostic snapshots can contain private environment overrides. Keep them out of
   // the experiment's browsable candidate and artifact store.

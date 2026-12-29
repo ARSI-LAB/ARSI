@@ -13,18 +13,17 @@
 // limitations under the License.
 
 import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
-import { readWatchdog } from '../watchdog/records.js';
 import {
-  callScope,
   requireService,
   assertTraining,
   trainingTasks,
   applicationScope,
 } from './capabilities.js';
-import { installer } from '../evolution/plugin-revision.js';
 import { graderDigest } from '../loaders/trust.js';
+import { StrategyHead } from '../policy/strategy-head.js';
+import { StrategyExecution } from '../policy/strategy-runner.js';
+import { createStrategyView } from './strategy-facts.js';
 import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
-import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
@@ -46,7 +45,7 @@ import {
 } from '../../contracts/runtime-evolution.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
@@ -94,7 +93,6 @@ import {
   RuntimeEvolutionActivation,
   evolutionSummary,
 } from '../evolution/activation.js';
-import { exportStrategy, portableRevision } from '../evolution/portable.js';
 import { projectionTransitions } from '../evolution/strategy.js';
 import { PolicySessions } from '../policy/session.js';
 import { SessionStore } from '../storage/session-memory.js';
@@ -369,79 +367,36 @@ export class Manager {
       record.partialOutput !== undefined
     )
       return record;
-    const snapshot = await new PolicyCheckpoints(
+    const saved = await optionalFact(
       scopeFacts(this.facts, id),
+      'checkpoints',
       id,
-    ).restoreOrdered();
-    if (!snapshot) return record;
-    const locked = await this.facts.read('definitions', id);
-    assertDefinitionLock(locked);
-    if (object(locked.policy).partial_output === undefined) return record;
-    const policy = new Policy(locked.policy, {
-      sourcePath: string(locked.policySourcePath),
-      contracts: this.options.registry,
-    });
-    const settings = object(object(locked.recipe).policy);
-    const retry = object(locked.retry ?? {});
-    const saved =
-      retry.recovery === undefined ? undefined : object(retry.recovery);
-    const partial = partialPolicyOutput(
-      policy,
-      {
-        input: object(settings.input),
-        config: object(settings.config),
-        application: policyApplication(locked, object(record.application)),
-      },
-      snapshot,
-      saved && {
-        identity: string(saved.identity),
-        initialState: object(saved.initialState),
-      },
-      locked.reflection
-        ? await projectionTransitions(this.records(id), id)
-        : [],
     );
-    return partial === undefined
-      ? record
-      : { ...record, partialOutput: partial };
+    if (saved?.schemaVersion === 'rsi.strategy-head/v1') {
+      const active = object(saved.active);
+      const partialOutput = object(active.state).partialOutput;
+      return {
+        ...record,
+        ...(partialOutput !== undefined ? { partialOutput } : {}),
+        strategy: {
+          revision: active.revision!,
+          completed: active.completed!,
+          pending: saved.pending ? object(saved.pending).revision! : null,
+          decision: saved.decision ?? null,
+        },
+      };
+    }
+    return record;
   }
-  async exportPlugin(
-    revision: string,
-    binding: string,
-    directory: string,
-  ): Promise<JsonObject> {
-    const manifest = await portableRevision(
-      this.facts,
-      this.artifactsFor.bind(this),
-      revision,
+  /** Export only the active Strategy content. */
+  async exportStrategy(id: string, directory: string): Promise<JsonObject> {
+    const { exportActiveStrategy } = await import('../evolution/portable.js');
+    return exportActiveStrategy(
+      id,
+      directory,
+      this.records(id),
+      this.artifactsFor(id),
     );
-    const entry = object(
-      object(manifest.plugins ?? {})[binding],
-      'Committed plugin ' + binding,
-    );
-    const payload = object(object(manifest.packages)[string(entry.package)]);
-    const { writePluginPackage } = await import(
-      '../evolution/portable-plugin.js'
-    );
-    await writePluginPackage(resolve(directory), payload);
-    return {
-      directory: resolve(directory),
-      binding,
-      revision,
-      digest: digest(payload),
-    };
-  }
-  /** Export only the portable part of a committed revision into a fresh directory. */
-  async exportStrategy(
-    revision: string,
-    directory: string,
-  ): Promise<JsonObject> {
-    const manifest = await portableRevision(
-      this.facts,
-      this.artifactsFor,
-      revision,
-    );
-    return exportStrategy(manifest, directory);
   }
   /** Saved snapshots remain inspectable independently of an experiment's lifetime. */
   snapshots(kind: RuntimeEvolutionKind): ReturnType<typeof openSnapshots> {
@@ -569,7 +524,7 @@ export class Manager {
     let definition: JsonObject | undefined;
     let recovery: PolicyRecovery | undefined;
     let retryCalls: ReadonlyMap<string, JsonObject> | undefined;
-    const repairs = new Map<string, JsonObject>();
+
     let retryRef: string | undefined;
     let restore: JsonObject | undefined;
     const checkpoints = new PolicyCheckpoints(facts, id);
@@ -672,7 +627,7 @@ export class Manager {
         recipe = await Recipe.fromJSON(proposed, this.options.registry, {
           policy: lockedProgram,
           sourcePath: recipePath,
-          lockedTrust: object(locked.trust ?? {}),
+
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
           nativeInputs,
@@ -705,7 +660,7 @@ export class Manager {
           );
         if (!locked.strategyOrigin && recipe.strategySource)
           throw new Error('Retry cannot introduce a Policy strategy source');
-        assertRetryShape(locked, recipe.policy);
+        if (!recipe.policy.strategy) assertRetryShape(locked, recipe.policy);
         if (
           recipe.reflection?.strategy &&
           digest(locked.policy) !== digest(recipe.policy.toJSON())
@@ -714,10 +669,11 @@ export class Manager {
             'Retry requires the original Policy declaration for online strategy revisions',
           );
         retryCalls = await readRetryCalls(facts, id);
-        restore = await checkpoints.restore(
-          !!recipe.reflection &&
-            digest(locked.policy) === digest(recipe.policy.toJSON()),
-        );
+        if (!recipe.policy.strategy)
+          restore = await checkpoints.restore(
+            !!recipe.reflection &&
+              digest(locked.policy) === digest(recipe.policy.toJSON()),
+          );
         if (restore) {
           if (recovery) readPolicyCheckpoint(restore, recovery.identity);
           else
@@ -752,16 +708,11 @@ export class Manager {
             'application',
             'policyExecution',
           ])
-            if (digest(before[k]) !== digest(after[k]))
+            if (digest(before[k] ?? null) !== digest(after[k] ?? null))
               throw new Error('TS Policy retry cannot change ' + k);
         }
-        if (
-          (recipe.reflection?.strategy || recipe.policy.isTypescript) &&
-          digest(locked.bindingVersions) !== digest(definition.bindingVersions)
-        )
-          throw new Error(
-            'Retry cannot replace bindings underneath an online Policy revision',
-          );
+        if (digest(locked.plugins) !== digest(definition.plugins))
+          throw new Error('Locked plugin implementations changed');
         retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
@@ -775,8 +726,8 @@ export class Manager {
           {
             sourcePath: recipe.sourcePath,
             policy: recipe.policy,
-            packageInputs: recipe.trust?.packageInputs,
             localRegistry: recipe.localRegistry,
+            lockedStrategy: recipe.strategySource,
             ...lockedEvolution(definition),
           },
         );
@@ -858,6 +809,9 @@ export class Manager {
       });
     const readPartialOutput = async (): Promise<JsonValue | undefined> => {
       try {
+        if (recipe.policy.strategy)
+          return (await StrategyHead.open(facts, id)).active?.state
+            .partialOutput;
         const snapshot = await checkpoints.restoreOrdered();
         if (snapshot)
           return partialPolicyOutput(
@@ -919,10 +873,7 @@ export class Manager {
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
     const registry =
-      recipe.localRegistry ??
-      (recipe.security.pluginRuntime
-        ? this.options.registry.experimentView()
-        : this.options.registry);
+      recipe.localRegistry ?? this.options.registry.experimentView();
     const environment = new ExperimentExecution({
       base: execution,
       records,
@@ -1023,19 +974,13 @@ export class Manager {
         resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, registry, {
           sourcePath: string(locked.recipeSourcePath),
-          packageInputs: recipe.trust?.packageInputs,
           policy: recipe.policy,
           localRegistry: recipe.localRegistry,
+          lockedStrategy: recipe.strategySource,
           ...lockedEvolution(locked),
         });
       }
-      if (recipe.security.pluginRuntime)
-        await verifyBackend(
-          recipe.security.pluginRuntime.execution,
-          controller.signal,
-          recipe.trust?.isolation,
-        );
-      const limits = recipe.security.pluginRuntime;
+
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
       const permittedTraining =
@@ -1043,6 +988,14 @@ export class Manager {
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
+      const strategyHead = policy.strategy
+        ? await StrategyHead.open(facts, id)
+        : undefined;
+      const strategyExecution = new StrategyExecution();
+      let progress = Promise.resolve();
+      const origin = policy.strategy
+        ? object(definition!.strategyOrigin)
+        : undefined;
       const sessionStore = new SessionStore(this.directory, id);
       const policySessions = new PolicySessions(
         memory
@@ -1051,15 +1004,23 @@ export class Manager {
           : undefined,
       );
       const controlAgent =
-        limits && reflection && typeof reflection.config.agentRef === 'string'
+        reflection && typeof reflection.config.agentRef === 'string'
           ? reflection.config.agentRef
           : undefined;
       if (
         controlAgent &&
         bindings[controlAgent] &&
-        reflection?.plugins?.bindings?.[controlAgent]
+        (policy.strategy || reflection?.plugins?.bindings?.[controlAgent])
       )
         bindings._pinnedAgent = structuredClone(bindings[controlAgent]);
+      const memoryAgent = memory?.config.agentRef;
+      if (
+        reflection &&
+        policy.strategy &&
+        typeof memoryAgent === 'string' &&
+        bindings[memoryAgent]
+      )
+        bindings._pinnedMemoryAgent = structuredClone(bindings[memoryAgent]);
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
@@ -1089,7 +1050,6 @@ export class Manager {
       const sources =
         memory ||
         reflection ||
-        limits ||
         Object.values(bindings).some((b) => b.plugin === 'verifier.harness')
           ? new Map<string, CallSources>()
           : undefined;
@@ -1097,19 +1057,34 @@ export class Manager {
         calls,
         experimentFacts,
         isAgentBinding,
+        invokeNative,
         invokeBinding: dispatchBinding,
       } = environment.bind({
         evidenceTime,
         bindings: activation.bindings,
         adaptive: {
+          strategy: policy.strategy
+            ? {
+                state: strategyExecution.state,
+                sessionAttempt: strategyExecution.sessionAttempt,
+                stepPath: strategyExecution.stepPath,
+                delivered: strategyExecution.delivered,
+                dataset: recipe.evidenceDataset
+                  ? object(recipe.evidenceDataset)
+                  : undefined,
+              }
+            : undefined,
           policyRejections: policy.isTypescript,
           sessionId: () => policySessions.current,
           trainingScope: { protocol, training: permittedTraining },
           sources,
-          repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),
           ...(reflection || policy.isTypescript
-            ? { policyRevision: () => activation.reflectionRevisionRef }
+            ? {
+                policyRevision: () =>
+                  strategyHead?.active?.revision ??
+                  activation.reflectionRevisionRef,
+              }
             : {}),
           ...(reflection
             ? {
@@ -1120,25 +1095,7 @@ export class Manager {
           context: (name, callId, parent) => {
             const scoped = context(name, callId, parent);
             if (name === '_application') return applicationScope(scoped);
-            if (!limits || (name.startsWith('_') && name !== '_memory'))
-              return scoped;
-            const selected = activation.bindings[name];
-            if (!selected) return scoped;
-            const dynamic = selected.plugin.startsWith('generated.');
-            const grant =
-              limits.bindings?.[name === '_memory' ? 'memory' : name] ??
-              (dynamic &&
-              (!recipe.bindings[name] ||
-                recipe.trust?.packageInputs?.[name]?.added)
-                ? limits.added
-                : undefined);
-            return callScope(
-              scoped,
-              name,
-              grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
-              registry.get(selected.plugin).capabilities,
-              permittedTraining,
-            );
+            return scoped;
           },
           binding: (name) =>
             name === '_application'
@@ -1199,19 +1156,7 @@ export class Manager {
       ): Promise<JsonValue> => {
         if (binding === officialBinding)
           throw new Error('Official evaluation is Runtime owned');
-        if (official) {
-          const selected = activation.bindings[binding];
-          if (selected) {
-            const projection = official.project(
-              registry.get(selected.plugin).contract.id,
-              input,
-            );
-            if (projection) return projection;
-          }
-        }
-        const result = await dispatchBinding(binding, input, caller, path);
-        if (official && caller.callId === 'root') await official.settle();
-        return result;
+        return dispatchBinding(binding, input, caller, path);
       };
       const baseServices = environment.services;
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
@@ -1227,7 +1172,7 @@ export class Manager {
           const value = await experimentFacts.readMeasurement(ref, this);
           if (
             protocol &&
-            value.evaluator.pluginId === protocol.evaluator.plugin &&
+            (await records.call(value.callId))?.bindingId === officialBinding &&
             this.bindingId !== '_root'
           )
             throw new Error('Denied official measurement access');
@@ -1297,6 +1242,8 @@ export class Manager {
           );
         },
         async invoke(this: RuntimeContext, binding, input) {
+          if (!acceptingBusiness)
+            throw new Error('Business admission is closed');
           requireService(
             this,
             isAgentBinding(binding) ? 'invokeAgent' : 'invoke',
@@ -1316,6 +1263,12 @@ export class Manager {
             bindings._pinnedAgent
           )
             ref = '_pinnedAgent';
+          if (
+            this.bindingId === '_memory' &&
+            ref === memoryAgent &&
+            bindings._pinnedMemoryAgent
+          )
+            ref = '_pinnedMemoryAgent';
           return baseServices.invokeAgent.call(this, ref, input, options);
         },
         async readEvidence(this: RuntimeContext, refs, options) {
@@ -1392,7 +1345,7 @@ export class Manager {
       ]) {
         if (!registrations.has(b.plugin))
           if (!b.plugin.startsWith('generated.'))
-            registrations.set(b.plugin, this.options.registry.retain(b.plugin));
+            registrations.set(b.plugin, registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
       if (protocol && recipe.trust) {
@@ -1429,7 +1382,7 @@ export class Manager {
       }
       const requirement = recipe.delivery;
       const checkDelivery =
-        requirement || (policy.isTypescript && !official)
+        requirement || (policy.isTypescript && !policy.strategy && !official)
           ? (output: JsonValue) =>
               verifyFinalMeasurement(
                 requirement,
@@ -1439,42 +1392,7 @@ export class Manager {
               )
           : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
-        ...(recipe.trust &&
-        recipe.security.pluginRuntime &&
-        recipe.security.evolutionScope &&
-        reflection?.plugins
-          ? {
-              installPlugins: installer(
-                registry,
-                root,
-                recipe.security.pluginRuntime,
-                protocol,
-              ),
-              plugins: {
-                grants: recipe.trust.grants,
-                reservedIds: this.options.registry.catalog().plugins,
-                source: async (id: string) => {
-                  const { resolvePluginSource } = await import(
-                    '../loaders/plugin-sources.js'
-                  );
-                  return resolvePluginSource(
-                    id,
-                    this.options.registry.identity(id),
-                    (
-                      recipe.security.pluginRuntime?.sourceDirectories ?? []
-                    ).map((dir) => resolve(dirname(recipe.sourcePath), dir)),
-                  );
-                },
-                scope: recipe.security.evolutionScope,
-                runtime: recipe.security.pluginRuntime,
-                known: (id: string) => this.options.registry.findContract(id),
-              },
-            }
-          : {}),
-        checkDelivery:
-          official && requirement
-            ? async (output) => official!.checkProjection(output, requirement)
-            : checkDelivery,
+        checkDelivery,
         dataset: recipe.evidenceDataset,
         evidenceTime,
         context: root,
@@ -1505,38 +1423,6 @@ export class Manager {
       });
       activeCoordinator = evolution;
       await evolution.start(events, continuing);
-      if (continuing) {
-        const incident = (await readWatchdog(this.facts, id)).at(-1);
-        if (
-          incident?.decision === 'request-repair' &&
-          incident.outcome === 'resuming'
-        ) {
-          const callId = string(incident.repairCallId);
-          const failed = await facts.read('calls', callId);
-          if (failed.status !== 'succeeded') {
-            const outcome = await evolution.repair(
-              incident,
-              failed,
-              recipe.trust?.digest ?? '',
-              recipe.watchdog && recipe.watchdog.mode,
-            );
-            if (outcome.status === 'blocked')
-              throw new Error(
-                'Plugin repair blocked. ' + string(outcome.reason),
-              );
-            repairs.set(callId, outcome);
-          }
-        }
-        if (limits)
-          for (const row of await facts.list('plugin-repairs'))
-            if (
-              row.experimentId === id &&
-              row.trust === recipe.trust?.digest &&
-              row.revision === activation.reflectionRevisionRef &&
-              typeof row.callId === 'string'
-            )
-              repairs.set(row.callId, row);
-      }
       const experimentInfo = {
         experimentId: id,
         recipeId: recipe.id,
@@ -1568,7 +1454,6 @@ export class Manager {
       await saveRunning();
       if (official) {
         await official.submit(string(initial.initialCandidateRef));
-        await businessWait(official.settle());
       }
       try {
         services.event.emit('rsi/experiment-started', experimentInfo);
@@ -1578,6 +1463,51 @@ export class Manager {
       const result = await businessWait(
         executeControlledPolicy(policy, {
           sessions: policySessions,
+          strategy: strategyHead
+            ? {
+                head: strategyHead,
+                execution: strategyExecution,
+                revision: string(origin!.revision),
+                sourceRef: string(origin!.manifestRef),
+                view: createStrategyView(
+                  root,
+                  strategyExecution.delivered,
+                  recipe.evidenceDataset
+                    ? object(recipe.evidenceDataset)
+                    : undefined,
+                  records,
+                ),
+                invoke: (name, value, path, opts) =>
+                  admit(() => invokeNative(name, value, root, path, opts)),
+                progress(value) {
+                  const entry = {
+                    ...structuredClone(value),
+                    experimentId: id,
+                    revision: strategyHead.active!.revision,
+                  };
+                  progress = progress
+                    .then(async () => {
+                      await facts.write('strategy-progress', id, entry);
+                    })
+                    .catch((error) => diagnose('strategy.progress', error));
+                },
+                drain: async () => {
+                  do {
+                    await Promise.all([
+                      progress,
+                      calls.idle(),
+                      CleanupLifecycle.bounded(events.idle(), cleanupMs),
+                    ]);
+                  } while (calls.pending || events.pending);
+                },
+                record: async (key, value) => {
+                  await facts.write('strategy-attempts', key, {
+                    ...value,
+                    experimentId: id,
+                  });
+                },
+              }
+            : undefined,
           policyExecution: recipe.policyExecution,
           continuation: evolution.strategy?.progress,
           traceSources: sources
@@ -1626,13 +1556,12 @@ export class Manager {
           incrementalCheckpoint: checkpoints,
         }).then(
           async (output) => {
-            if (official) output = await official.finish(output, requirement);
+            await official?.assess(output, requirement);
             await checkDelivery?.(output);
             return { status: 'succeeded' as const, output };
           },
           (error: unknown) => {
-            if (official || !(error instanceof PolicyOutputUnavailableError))
-              throw error;
+            if (!(error instanceof PolicyOutputUnavailableError)) throw error;
             return {
               status: 'degraded' as const,
               outputUnavailableReason: error.message,
@@ -1657,6 +1586,14 @@ export class Manager {
             }
           : {}),
         evolution: evolutionSummary(recipe, activation),
+        ...(strategyHead
+          ? {
+              strategy: {
+                ...strategyHead.status,
+                completed: strategyHead.active?.completed ?? 0,
+              },
+            }
+          : {}),
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
         finishedAt: new Date().toISOString(),
@@ -1739,11 +1676,14 @@ export class Manager {
             ? 'cancelled'
             : 'failed';
       const partialOutput =
-        budgetMetric !== undefined || recipe.policy.partialOutput
+        budgetMetric !== undefined ||
+        recipe.policy.partialOutput ||
+        recipe.policy.strategy
           ? await readPartialOutput()
           : undefined;
       // A retry may have stopped before it could confirm the prior attempt's projection.
-      if (recipe.policy.partialOutput) delete previous.partialOutput;
+      if (recipe.policy.partialOutput || recipe.policy.strategy)
+        delete previous.partialOutput;
       delete previous.failedCall;
       await cleanup.markPending();
       terminalSaveAttempted = true;

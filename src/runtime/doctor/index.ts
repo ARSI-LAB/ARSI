@@ -12,11 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { object } from '../../shared/json.js';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import type {
   DoctorBinding,
   DoctorContext,
@@ -34,10 +32,6 @@ import {
   type Runtime,
   type RuntimeOptions,
 } from '../context.js';
-import {
-  pathContains,
-  selectedResourceFields,
-} from '../evolution/resources.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { Recipe } from '../loaders/recipe.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
@@ -187,6 +181,7 @@ export async function doctorRecipe(
     native,
     experimentId ? sourceRuntime.manager.artifactsFor(experimentId) : undefined,
   );
+  let ownedRegistry: Registry|undefined;
   try {
     let recipe: Recipe;
     try {
@@ -194,13 +189,9 @@ export async function doctorRecipe(
         rootDirectory: sourceRuntime.context.rootDirectory,
         runtimeDirectory: sourceRuntime.manager.directory,
         nativeInputs,
+        signal,
       });
-      if (recipe.security.pluginRuntime)
-        await verifyBackend(
-          recipe.security.pluginRuntime.execution,
-          signal,
-          recipe.trust?.isolation,
-        );
+      ownedRegistry=recipe.localRegistry;
       await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
     } catch (error) {
       signal.throwIfAborted();
@@ -270,41 +261,8 @@ export async function doctorRecipe(
         report.checks.push({ id, status: 'failed', reason: errorText(error) });
       }
     }
-    if (recipe.reflection) {
-      const builtins = ['policies', 'plugins'].map((kind) =>
-        fileURLToPath(new URL(`../../${kind}/`, import.meta.url)),
-      );
-      const protectedTarget = Object.entries(recipe.reflection.targets).some(
-        ([name, target]) => {
-          const binding = recipe.bindings[name]!;
-          return selectedResourceFields(
-            binding.definition.configSchema,
-            binding.config,
-            target.resources,
-          ).some(({ reference }) =>
-            builtins.some((root) => pathContains(root, reference)),
-          );
-        },
-      );
-      const editable =
-        Object.keys(recipe.reflection.targets).length > 0 ||
-        !!recipe.reflection.strategy ||
-        !!recipe.reflection.plugins;
-      report.checks.push({
-        id: 'reflection.targets',
-        status: editable ? 'passed' : 'unchecked',
-        ...(!editable && {
-          reason:
-            'Reflection will skip generation: no editable configuration. Review the resolved tunable fields and authorized reflection.targets.',
-        }),
-        ...(protectedTarget
-          ? {
-              details: {
-                note: 'Revisions activate in this experiment. Export built-in resources with arsi reflection apply <id> --to <directory>.',
-              },
-            }
-          : {}),
-      });
+    if(recipe.reflection){
+       report.checks.push({id:'reflection.strategy',status:'passed',details:{trust:recipe.policyExecution!.trust,dependencies:recipe.permissions?.dependencies??'locked'}});
     }
     await checkBindings(
       sourceRuntime,
@@ -317,7 +275,7 @@ export async function doctorRecipe(
     signal.throwIfAborted();
     return redactDoctorReport(report, redact);
   } finally {
-    await nativeInputs.dispose();
+    try{await ownedRegistry?.dispose();}finally{await nativeInputs.dispose();}
   }
 }
 
@@ -329,7 +287,8 @@ async function checkBindings(
   cleanupFailures: Error[],
   experimentId?: string,
 ): Promise<void> {
-  const bindings = getDoctorBindings(recipe, sourceRuntime.registry);
+  const registry=recipe.localRegistry??sourceRuntime.registry;
+  const bindings = getDoctorBindings(recipe, registry);
   const probeRuntime = await openProbeRuntime(
     sourceRuntime,
     signal,
@@ -346,7 +305,7 @@ async function checkBindings(
         {
           binding,
           recipe,
-          registry: sourceRuntime.registry,
+          registry,
           runtime: bindingContext,
           directory: bindingContext.directory,
           signal,

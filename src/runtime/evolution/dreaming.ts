@@ -115,15 +115,41 @@ export class Dreaming implements MemoryRuntime {
     const { config, lib } = reader.history;
     if (config.policy?.id !== policyRef)
       throw new Error('Memory Policy does not match the locked definition.');
-    const policy = new Policy(config.policy, {
-      contracts: {
-        contract(id) {
-          if (id !== memoryStageContract.id)
-            throw new Error('Unexpected Memory stage contract');
-          return memoryStageContract;
+    let policy: Policy;
+    if (config.policy.source) {
+      const { Registry } = await import('../registry/index.js');
+      const { restoreStrategyDirectory } = await import(
+        '../loaders/strategy-directory.js'
+      );
+      const registry = new Registry();
+      registry.registerContract(memoryStageContract);
+      const source = object(config.policy.source);
+      try {
+        const loaded = await restoreStrategyDirectory(
+          {
+            request: string(source.request),
+            manifest: object(source.manifest),
+          },
+          registry,
+          context.dataDirectory,
+        );
+        policy = loaded.policy;
+        await loaded.registry.dispose();
+        if (policy.id !== policyRef)
+          throw new Error('Memory Policy identity changed');
+      } finally {
+        await registry.dispose();
+      }
+    } else
+      policy = new Policy(config.policy, {
+        contracts: {
+          contract(id) {
+            if (id !== memoryStageContract.id)
+              throw new Error('Unexpected Memory stage contract');
+            return memoryStageContract;
+          },
         },
-      },
-    });
+      });
     const global = await GlobalReader.open(reader.history.context, config);
     const current = await GlobalReader.open(
       reader.history.context,
@@ -236,6 +262,8 @@ export class Dreaming implements MemoryRuntime {
       context,
       async checkpoint() {},
       invoke: async (_binding, payload) => {
+        if (policy.requirements[_binding]?.id !== memoryStageContract.id)
+          throw new Error('Unexpected Memory binding');
         const input = object(payload);
         if (input.role === 'lead') {
           if (tasks) throw new Error('Duplicate Lead');

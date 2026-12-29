@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { PolicyContext } from '../../contracts/typescript-policy.js';
 import { readFile } from 'node:fs/promises';
 import {
   compileTypescript,
@@ -51,7 +52,13 @@ import {
 export interface ContractResolver {
   contract(id: string): PluginContract;
 }
+interface StrategyProgram {
+  readonly kind: 'strategy';
+  run(ctx: PolicyContext): Promise<unknown>;
+  migrateState?(previous: JsonObject): JsonObject;
+}
 export interface CompilePolicyOptions {
+  strategy?: StrategyProgram;
   directory?: string;
   contracts?: ContractResolver;
   sourcePath?: string;
@@ -79,7 +86,8 @@ export class Policy {
   private readonly legacyMemoryOptOut: boolean = false;
   readonly implementation:
     | (StepBlock & { readonly kind: 'yaml' })
-    | CompiledProgram;
+    | CompiledProgram
+    | StrategyProgram;
 
   /** Existing YAML SDK accessors. Internal dispatch uses the discriminated implementation. */
   get steps(): readonly Step[] {
@@ -92,8 +100,11 @@ export class Policy {
       throw new Error('Only YAML Policies have an output template');
     return this.implementation.output;
   }
+  get strategy(): boolean {
+    return this.implementation.kind === 'strategy';
+  }
   get isTypescript(): boolean {
-    return this.implementation.kind === 'typescript';
+    return this.strategy || this.implementation.kind === 'typescript';
   }
   get checkpoints(): readonly string[] | undefined {
     return this.implementation.kind === 'typescript'
@@ -144,6 +155,7 @@ export class Policy {
       [
         'schemaVersion',
         'typescript',
+        'strategy',
         'id',
         'description',
         'input_schema',
@@ -265,7 +277,8 @@ export class Policy {
       if (binding.config !== undefined)
         object(binding.config, `defaults.bindings.${name}.config`);
     }
-    if (program) this.implementation = program;
+    if (options.strategy) this.implementation = options.strategy;
+    else if (program) this.implementation = program;
     else {
       const steps = parseSteps(policy.steps, 'policy');
       if (policy.output === undefined)
@@ -287,14 +300,123 @@ export class Policy {
         schema: schema(projection.schema, 'partial_output.schema'),
       });
     }
-    this.flowIndex = program
-      ? freezeSnapshot({ locations: [], checkpoints: program.checkpoints })
-      : compileFlow(this);
+    this.flowIndex = options.strategy
+      ? { locations: [] }
+      : program
+        ? freezeSnapshot({ locations: [], checkpoints: program.checkpoints })
+        : compileFlow(this);
     this.digest = digest({ policy: this.toJSON(), contracts: requirements });
     Object.freeze(this);
   }
 
-  static async load(path: string, registry: ContractResolver): Promise<Policy> {
+  static fromStrategy(
+    value: unknown,
+    sourcePath: string,
+    contracts: ContractResolver,
+    resourceDirectories?: ReadonlyMap<string, string>,
+  ): Policy {
+    if (
+      !value ||
+      typeof value !== 'object' ||
+      !('run' in value) ||
+      typeof value.run !== 'function'
+    )
+      throw new Error('policy.ts must export a Policy with run(ctx)');
+    const run = value.run;
+    const migrate = 'migrateState' in value ? value.migrateState : undefined;
+    if (migrate !== undefined && typeof migrate !== 'function')
+      throw new Error('Invalid Policy migrateState');
+    const metadata = object(
+      Object.fromEntries(
+        Object.entries(value).filter(
+          ([key]) => key !== 'run' && key !== 'migrateState',
+        ),
+      ),
+    );
+    const req = object(metadata.require ?? {});
+    const configSchema = metadata.configSchema ??
+      metadata.config_schema ?? {
+        type: 'object',
+        properties: Object.fromEntries(
+          Object.entries(object(metadata.config ?? {})).map(([k, v]) => [
+            k,
+            { type: typeof v, default: v },
+          ]),
+        ),
+      };
+    const declaration = {
+      schemaVersion: 'rsi.policy/v1',
+      strategy: true,
+      id: metadata.id ?? 'policy.local',
+      ...(metadata.description !== undefined
+        ? { description: metadata.description }
+        : {}),
+      input_schema: metadata.inputSchema ??
+        metadata.input_schema ?? { type: 'object' },
+      input: metadata.input ?? {},
+      config_schema: configSchema,
+      state: metadata.state ?? {},
+      state_schema: metadata.stateSchema ??
+        metadata.state_schema ?? { type: 'object' },
+      output_schema: metadata.outputSchema ?? metadata.output_schema ?? true,
+      require: Object.fromEntries(
+        Object.entries(req).map(([k, v]) => [
+          k,
+          typeof v === 'string' ? { contract: v } : v,
+        ]),
+      ),
+      defaults: metadata.defaults ?? {},
+    };
+    return new Policy(declaration, {
+      contracts,
+      sourcePath,
+      resourceDirectories,
+      strategy: {
+        kind: 'strategy',
+        run: async (ctx) => run(ctx),
+        ...(typeof migrate === 'function'
+          ? {
+              migrateState: (previous: JsonObject) =>
+                object(migrate(previous), 'migrateState output'),
+            }
+          : {}),
+      },
+    });
+  }
+
+  static async load(
+    path: string,
+    registry: ContractResolver,
+    options?: { trust: 'strategy' },
+  ): Promise<Policy> {
+    if (
+      !path.endsWith('.yaml') &&
+      !path.endsWith('.yml') &&
+      (!path.endsWith('.ts') || (path.endsWith('/policy.ts') && options))
+    ) {
+      const { Registry: RuntimeRegistry } = await import(
+        '../registry/index.js'
+      );
+      if (!(registry instanceof RuntimeRegistry))
+        throw new Error('Strategy requires Runtime registry');
+      if (
+        !options &&
+        !registry
+          .catalog()
+          .policies.some((id) => resolve(registry.policy(id)) === resolve(path))
+      )
+        throw new Error(
+          'Explicit Strategy trust required before module loading',
+        );
+      const { loadStrategyDirectory } = await import(
+        '../loaders/strategy-directory.js'
+      );
+      const loaded = await loadStrategyDirectory(path, registry, {
+        trust: 'strategy',
+      });
+      await loaded.registry.dispose();
+      return loaded.policy;
+    }
     if (path.endsWith('.ts'))
       return new Policy(
         { typescript: await readFile(path, 'utf8') },
@@ -420,12 +542,14 @@ export class Policy {
         ]),
       ),
       defaults: this.defaults,
-      ...(this.implementation.kind === 'typescript'
-        ? { typescript: this.implementation.source }
-        : {
-            steps: this.steps.map((step) => step.toJSON()),
-            output: this.output,
-          }),
+      ...(this.strategy
+        ? { strategy: true }
+        : this.implementation.kind === 'typescript'
+          ? { typescript: this.implementation.source }
+          : {
+              steps: this.steps.map((step) => step.toJSON()),
+              output: this.output,
+            }),
       ...(this.partialOutput ? { partial_output: this.partialOutput } : {}),
     });
   }

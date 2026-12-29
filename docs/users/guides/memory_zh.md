@@ -8,7 +8,7 @@ Agent 获得 Memory 工具后，ARSI 会在每次新建 Agent 会话时简短介
 
 ## 第一次使用
 
-新实验使用支持工具的 Agent 时，YAML Policy、TypeScript Policy 和 Greedy 简写 Recipe 都默认开启 Memory。省略 `memory` 即可沿用 Policy 设置，无需新建 `memory.yaml`。没有 Agent 或只用纯文本 Pi 的策略默认关闭。已有实验恢复时沿用锁定的设置。
+新实验使用支持工具的 Agent 时，TypeScript Policy 和 Greedy 简写 Recipe 都默认开启 Memory。省略 `memory` 即可沿用 Policy 设置，无需新建 `memory.yaml`。没有 Agent 或只用纯文本 Pi 的策略默认关闭。已有实验恢复时沿用锁定的设置。
 
 混用多个 Agent 时，纯文本 Pi 也不会收到 Memory 工具或能力说明。如果只有纯文本 Pi，又希望记录 Session，请在 Policy 的 `defaults.memory` 中设置 `dreaming: false`。Dreaming 需要支持工具的 Agent。
 
@@ -52,10 +52,10 @@ defaults:
 
 ## 经验如何产生和使用
 
-| 范围 | 保存什么 | 费用 |
-| --- | --- | --- |
-| Session Memory | 每次调用尝试、候选和测量引用、可选笔记、Reflection 已生效的修改决策、Watchdog 恢复结果 | 框架从现有记录生成目录和预览，默认写入和维护目录额外模型调用数和模型 Token 均为 0。 |
-| Global Memory | 跨实验复用的主题、发现、适用条件和不可变证据 | Dreaming 需要调用模型。普通读者不启动推荐模型，简短的能力说明、工具定义、查询和回包会占用上下文。 |
+| 范围           | 保存什么                                                                               | 费用                                                                                              |
+| -------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Session Memory | 每次调用尝试、候选和测量引用、可选笔记、Reflection 已生效的修改决策、Watchdog 恢复结果 | 框架从现有记录生成目录和预览，默认写入和维护目录额外模型调用数和模型 Token 均为 0。               |
+| Global Memory  | 跨实验复用的主题、发现、适用条件和不可变证据                                           | Dreaming 需要调用模型。普通读者不启动推荐模型，简短的能力说明、工具定义、查询和回包会占用上下文。 |
 
 ### 沿引用查回原件
 
@@ -67,17 +67,17 @@ defaults:
 
 ### 只查询任务需要的内容
 
-| 工具 | 参数示例 | 返回内容 |
-| --- | --- | --- |
-| `session_index` | `{}` 或 `{"list":true}` | 当前目录或可见 Session 列表。传 `sessionId` 可以查看其他轮次。 |
-| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}` | 匹配的记录。支持 `binding`、`keyword`、`status`、`source` 和 `outcome`。 |
-| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}` | 相对父本的实际差异。省略 `view` 读取详情，使用 `view: "materials"` 列出材料，再传 `material` 读取一份。 |
-| `global_index` | `{"category":"Evaluation & Debugging"}` | 本实验绑定版本的目录。可用 `keyword` 搜索，用 `page` 翻页。 |
-| `global_query` | `{"model":"HSTU","hardware":"910B4"}` | 跨主题查发现。可叠加 `topic`、`keyword`、`framework`、`dtype`、`shape` 或 `environment`。传 `findingId` 展开完整发现。 |
-| `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | 已保存的证据快照和完整来源引用。 |
-| `global_query` | `{"topicId":"I09","candidateId":"C13"}` | 关联的证据编号、快照模式、跳过的文件数和一页文件路径。 |
-| `global_query` | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}` | 单个源码文件的一页内容。加 `file: true` 可在预算内获取临时副本。 |
-| `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | 授权实验的原始记录。查详情时同时传 `experimentId`、`sessionId` 和 `id`。 |
+| 工具            | 参数示例                                                         | 返回内容                                                                                                               |
+| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `session_index` | `{}` 或 `{"list":true}`                                          | 当前目录或可见 Session 列表。传 `sessionId` 可以查看其他轮次。                                                         |
+| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}`                   | 匹配的记录。支持 `binding`、`keyword`、`status`、`source` 和 `outcome`。                                               |
+| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}`                | 相对父本的实际差异。省略 `view` 读取详情，使用 `view: "materials"` 列出材料，再传 `material` 读取一份。                |
+| `global_index`  | `{"category":"Evaluation & Debugging"}`                          | 本实验绑定版本的目录。可用 `keyword` 搜索，用 `page` 翻页。                                                            |
+| `global_query`  | `{"model":"HSTU","hardware":"910B4"}`                            | 跨主题查发现。可叠加 `topic`、`keyword`、`framework`、`dtype`、`shape` 或 `environment`。传 `findingId` 展开完整发现。 |
+| `global_query`  | `{"topicId":"I09","evidenceId":"E01"}`                           | 已保存的证据快照和完整来源引用。                                                                                       |
+| `global_query`  | `{"topicId":"I09","candidateId":"C13"}`                          | 关联的证据编号、快照模式、跳过的文件数和一页文件路径。                                                                 |
+| `global_query`  | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}`   | 单个源码文件的一页内容。加 `file: true` 可在预算内获取临时副本。                                                       |
+| `global_query`  | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | 授权实验的原始记录。查详情时同时传 `experimentId`、`sessionId` 和 `id`。                                               |
 
 有后续内容时，沿 `nextPage` 或 `nextOffset` 继续读取。查询 Session 详情或 Global 证据时，可以传 `file: true` 获取证据上限内的临时副本。框架在 Agent 回合结束时清理副本。原生文件系统权限仍由后端决定，详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
@@ -131,7 +131,7 @@ async function proposeRound(
 }
 ```
 
-等并行调用结束后再开始或结束 Session、写 Policy 笔记。Session 名称不可重复，不可嵌套。`ctx.memory.write` 追加 `PolicyMemory`，接收本实验的候选和测量完整引用。相同编号和内容重复提交不重复落盘。编号相同但内容冲突时拒绝写入。未处于显式 Session 的调用进入 `default`。
+等并行调用结束后再开始或结束 Session、写 Policy 笔记。Session 名称可以重复，每次开始时分配新 ID，不可嵌套。若存在待续接的 Session 且希望继续，可用 `await ctx.session.resume(ctx.session.resumable.id)` 创建新的执行尝试。`ctx.memory.write` 追加 `PolicyMemory`，接收本实验的候选和测量完整引用。相同编号和内容重复提交不重复落盘。编号相同但内容冲突时拒绝写入。未处于显式 Session 的调用进入 `default`。
 
 ## 配置 Memory
 
@@ -149,17 +149,16 @@ defaults:
 Policy 也支持 `memory: { configFile: ./memory.yaml }`。内联设置和 `configFile` 只能选一种，资源路径相对于声明它的文件解析。Recipe 只接受布尔值或 `configFile`。Recipe 指定的文件会整体替换 Policy 的 Memory 设置，请保留需要的证据过滤和权限限制。
 
 - Organizer 可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。
-- `targets.include` 和 `targets.exclude` 控制获得工具的业务绑定，`include: []` 表示不向业务绑定开放。另用 `evidence.includeBindings`、`excludeBindings`、`includeSteps` 和 `excludeSteps` 限制材料范围。步骤过滤只支持 YAML。`training-summary` 限制候选与反馈范围，`execution` 限制训练反馈。
+- `targets.include` 和 `targets.exclude` 控制获得工具的业务绑定，`include: []` 表示不向业务绑定开放。另用 `evidence.includeBindings`、`excludeBindings`、`includeSteps` 和 `excludeSteps` 限制材料范围。步骤过滤匹配 `ctx.step` 的名称，嵌套时用斜杠分隔。`training-summary` 限制候选与反馈范围，`execution` 限制训练反馈。
 - 所有写权限默认关闭。仅获授权的调用者收到 `write_session_note` 和一句可选写入说明。业务 Agent 追加 `AgentMemory`。Reflection 和 Watchdog 授权后可以另加笔记。框架只将生效的修改记为 Reflection 决策，按事故记录和重放回执补全 Watchdog 恢复结果，不需要 Agent 写总结。笔记中的推测无法覆盖框架事实。
 - 内置插件 `memory.experience` 使用 `policy.memory.dreaming`。通过 `implementation.config.agentRef` 指定已声明的 Agent。未指定时优先复用唯一的 Agent 绑定，否则使用默认 Pi Agent。替换插件需实现 [Memory 契约](../../../src/contracts/plugin-types/memory.ts)。
 
 ### 整理时机和频率
 
-| Memory 触发配置 | 执行时机 |
-| --- | --- |
+| Memory 触发配置                                           | 执行时机                                                                 |
+| --------------------------------------------------------- | ------------------------------------------------------------------------ |
 | 省略 `trigger` 或设置 `trigger: { on: policy-completed }` | 默认正常结束后一次，包含提前成功退出。省略 `every`。取消时不做收尾整理。 |
-| `trigger: { on: loop, every: 3 }` | 每完成三次顶层迭代或到达三个 TypeScript checkpoint 边界执行一次。 |
-| `trigger: { on: after-step, step: select, every: 2 }` | 每完成两次指定的串行 YAML 步骤或 TypeScript checkpoint 执行一次。 |
+| `trigger: { on: session-completed, every: 3 }`            | 每正常完成三个 Session 执行一次。                                        |
 
 配置定期触发后，实验结束时还会检查剩余变更。上次成功整理后材料快照不变就跳过，包括上次正常判断没有新发现的情况。早先 Session 后来补入测量时可以再次进入概览。显式补录允许重新查看相同材料。
 

@@ -150,30 +150,30 @@ export async function managerFixture(
         contract: registry.get(binding.plugin).contract.id,
       };
     }
+    const { body, ...metadata } = options.policy ?? {};
+    const declaration = {
+      id: 'test.policy',
+      inputSchema: { type: 'object' },
+      outputSchema: { type: 'object' },
+      require: requirements,
+      ...metadata,
+      defaults: {
+        memory: false,
+        reflection: false,
+        ...object(options.policy?.defaults ?? {}),
+      },
+    };
     await writeFile(
-      join(root, 'policy.yaml'),
-      stringify({
-        schemaVersion: 'rsi.policy/v1',
-        id: 'test.policy',
-        input_schema: { type: 'object' },
-        output_schema: { type: 'object' },
-        require: requirements,
-        steps: [{ id: 'drive', type: 'invoke', use: 'driver', with: {} }],
-        output: '${{ steps.drive.output }}',
-        ...options.policy,
-        defaults: {
-          memory: false,
-          reflection: false,
-          ...object(options.policy?.defaults ?? {}),
-        },
-      }),
+      join(root, 'policy.ts'),
+      `export default {...${JSON.stringify(declaration)},async run(ctx){${body ?? 'return ctx.step("drive",()=>ctx.invoke("driver",{}))'}}}`,
     );
-    registry.registerPolicy('test.policy', join(root, 'policy.yaml'));
+    registry.registerPolicy('test.policy', root);
     await writeFile(
       join(root, 'recipe.yaml'),
       stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
+        policyExecution: { trust: 'strategy' },
         ...(options.reflection !== undefined
           ? { reflection: options.reflection }
           : {}),

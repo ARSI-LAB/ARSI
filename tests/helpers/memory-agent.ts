@@ -31,9 +31,7 @@ export function registerMemory(registry: Registry): () => void {
   registry.registerContract(memoryStageContract);
   registry.registerPolicy(
     'policy.memory.dreaming',
-    fileURLToPath(
-      new URL('../../src/policies/memory/dreaming.yaml', import.meta.url),
-    ),
+    fileURLToPath(new URL('../../src/policies/memory/', import.meta.url)),
   );
   return unregister;
 }

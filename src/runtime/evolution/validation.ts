@@ -297,6 +297,14 @@ export async function validateRuntimeEvolution(
     declaration.trigger.every !== undefined
   )
     throw new Error('trigger.every does not apply to policy-completed');
+  if (
+    policy.strategy &&
+    declaration.trigger?.on &&
+    !['session-completed', 'policy-completed'].includes(declaration.trigger.on)
+  )
+    throw new Error(
+      kind + '.trigger.on: use session-completed for periodic execution',
+    );
   const trigger = compileTrigger(
     kind,
     historical
@@ -305,7 +313,10 @@ export async function validateRuntimeEvolution(
           historical,
           'strategy.trigger',
         )
-      : (declaration.trigger ?? {}),
+      : policy.strategy &&
+          (kind === 'reflection' || declaration.trigger?.every !== undefined)
+        ? { on: 'session-completed', ...declaration.trigger }
+        : (declaration.trigger ?? {}),
     policy.flowIndex,
   );
   if (
@@ -324,7 +335,11 @@ export async function validateRuntimeEvolution(
     includeBindings,
     excludeBindings,
   } = declaration.evidence ?? {};
-  if (policy.isTypescript && (includeSteps?.length || excludeSteps?.length)) {
+  if (
+    !policy.strategy &&
+    policy.isTypescript &&
+    (includeSteps?.length || excludeSteps?.length)
+  ) {
     const prefix = includeSteps?.length ? 'include' : 'exclude';
     throw new Error(
       `${kind}.evidence.${prefix}Steps is unsupported for TypeScript Policies. Use evidence.${prefix}Bindings to filter calls. Checkpoint names belong in trigger.step with trigger.on set to after-step.`,
@@ -344,13 +359,15 @@ export async function validateRuntimeEvolution(
     kind + '.evidence.excludeBindings',
   );
   const paths = (ids: string[]) =>
-    Array.from(
-      new Set(
-        ids.flatMap((id) =>
-          stepLocations(policy.flowIndex, id).map((x) => x.location),
-        ),
-      ),
-    );
+    policy.strategy
+      ? ids
+      : Array.from(
+          new Set(
+            ids.flatMap((id) =>
+              stepLocations(policy.flowIndex, id).map((x) => x.location),
+            ),
+          ),
+        );
   const observe: RuntimeEvolutionObserve = {
     bindings: includeBindings ?? availableNames,
     ...(excludeBindings ? { excludeBindings } : {}),
@@ -439,6 +456,7 @@ export async function validateRuntimeEvolution(
     if (memory.history?.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)))
       throw new Error('Invalid memory.history experiment ID');
     let internal: Policy | undefined;
+    let memorySource: JsonObject | undefined;
     if (plugin === 'memory.experience') {
       if (
         (source.backfill || memory.dreaming !== false) &&
@@ -451,7 +469,19 @@ export async function validateRuntimeEvolution(
         config.policyRef,
         'memory.implementation.config.policyRef',
       );
-      internal = await Policy.load(registry.policy(policyRef), registry);
+      const location = registry.policy(policyRef);
+      {
+        const { loadStrategyDirectory } = await import(
+          '../loaders/strategy-directory.js'
+        );
+        const loaded = await loadStrategyDirectory(location, registry, {
+          trust: 'strategy',
+          runtimeDirectory: source.runtimeDirectory,
+        });
+        internal = loaded.policy;
+        memorySource = { ...loaded.source };
+        await loaded.registry.dispose();
+      }
       if (
         internal.id !== policyRef ||
         !Object.keys(internal.requirements).length ||
@@ -474,7 +504,14 @@ export async function validateRuntimeEvolution(
         : {}),
       maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
       ...(snapshots ? { candidateSnapshots: snapshots } : {}),
-      ...(internal ? { policy: internal.toJSON() } : {}),
+      ...(internal
+        ? {
+            policy: {
+              ...internal.toJSON(),
+              ...(memorySource ? { source: memorySource } : {}),
+            },
+          }
+        : {}),
       ...(agentBinding ? { agentBinding } : {}),
       ...(writers ? { writers } : {}),
       ...(memory.history ? { history: memory.history } : {}),
@@ -515,7 +552,7 @@ export async function validateRuntimeEvolution(
         ? ('recipe' as const)
         : ('default' as const),
     ...(plugins ? { plugins } : {}),
-    ...(flow || state || triggers
+    ...(!policy.strategy && (flow || state || triggers)
       ? {
           strategy: {
             ...(flow ? { policy: flow } : {}),
@@ -527,11 +564,13 @@ export async function validateRuntimeEvolution(
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),
-    targets: await editableTargets(
-      parsed.declaration,
-      bindings,
-      typeof override === 'object',
-    ),
+    targets: policy.strategy
+      ? {}
+      : await editableTargets(
+          parsed.declaration,
+          bindings,
+          typeof override === 'object',
+        ),
   };
   return { ...result, digest: digest(result) };
 }

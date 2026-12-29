@@ -985,6 +985,62 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     // goals and Policy catalog, then runs a complete experiment.
     timeout: process.platform === 'win32' ? 120000 : 30000,
   });
+  // Run the installed grid in separate processes. The second process receives
+  // only the JSON checkpoint and must reuse the baseline and saved cursor.
+  const gridConsumer = join(consumer, 'grid-recovery.mjs');
+  await writeFile(
+    gridConsumer,
+    `
+import assert from 'node:assert/strict';
+import {readFile,writeFile} from 'node:fs/promises';
+import {createRuntime,Policy,RuntimeContext} from 'arsi';
+const runtime=await createRuntime({rootDirectory:process.cwd()});
+try {
+  const path=runtime.registry.policy('policy.parameter-grid');
+  const policy=await Policy.load(path,runtime.registry);
+  const resume=process.argv[2]==='resume';
+  const evaluated=[];
+  const proposed=[];
+  const restore=resume?JSON.parse(await readFile('grid.json','utf8')):undefined;
+  const run=()=>policy.execute({
+    context:new RuntimeContext().extend({signal:new AbortController().signal}),
+    application:{initialCandidate:'c0'},
+    config:{maxCandidates:2},
+    restore,
+    checkpoint:async value=>writeFile('grid.json',JSON.stringify(value)),
+    async invoke(name,input) {
+      if (name==='proposer') {
+        if (!resume && input.cursor===1) throw new Error('Stop after a saved trial');
+        proposed.push(input.cursor);
+        return {status:'candidate',candidateRef:'c'+input.cursor,nextCursor:input.cursor+1,totalCandidates:2,parameters:{x:input.cursor}};
+      }
+      if (name==='evaluator') {
+        evaluated.push(input.candidateRef);
+        return {measurementRef:'m'+input.candidateRef.slice(1)};
+      }
+      assert.equal(name,'selector');
+      return {candidateFeasible:true,accepted:input.candidateMeasurementRef==='m1'};
+    }
+  });
+  if (resume) {
+    const result=await run();
+    assert.equal(result.candidateRef,'c1');
+    assert.deepEqual(result.measurementRefs,['m0','m1']);
+  } else await assert.rejects(run(),/Stop after a saved trial/);
+  assert.deepEqual(evaluated,resume?['c1']:['c0']);
+  assert.deepEqual(proposed,resume?[1]:[0]);
+} finally {await runtime.dispose();}
+`,
+  );
+  for (const phase of ['start', 'resume']) {
+    execFileSync(process.execPath, [gridConsumer, phase], {
+      cwd: outside,
+      env: consumerEnv,
+      stdio: 'inherit',
+      timeout: 30000,
+    });
+  }
+  console.log('Installed parameter grid recovered in a separate process.');
   const installedCleanup = (...args) =>
     JSON.parse(
       execFileSync(

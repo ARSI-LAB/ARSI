@@ -220,7 +220,7 @@ async function setup(
   return { ...fixture, ...runtime, requests };
 }
 
-test('operator search shares its benchmark task and limits opt-in Reflection to two tunable fields', async (t) => {
+test('operator search shares its benchmark task and schedules opt-in Reflection after each Session', async (t) => {
   const f = await setup(t);
   const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
   delete declaration.memory;
@@ -234,6 +234,7 @@ test('operator search shares its benchmark task and limits opt-in Reflection to 
     undefined,
   );
   declaration.reflection = true;
+  declaration.policyExecution = { trust: 'strategy' };
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });
@@ -242,17 +243,9 @@ test('operator search shares its benchmark task and limits opt-in Reflection to 
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.equal(recipe.reflection?.config.agentRef, 'agent');
-  assert.equal(recipe.reflection?.trigger.on, 'after-step');
+  assert.equal(recipe.reflection?.trigger.on, 'session-completed');
   assert.equal(recipe.reflection?.evidenceWindow, 'cumulative');
-  assert.deepEqual(recipe.reflection?.targets, {
-    proposer: {
-      resources: [],
-      parameters: {
-        '/historyWindow': { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
-        '/embedding/similarityThreshold': { minimum: 0, maximum: 1 },
-      },
-    },
-  });
+  assert.equal(recipe.reflection?.trigger.every, 1);
   assert.equal(
     object(recipe.bindings.evaluator!.config.task).directory,
     object(recipe.bindings.proposer!.config.task).directory,
@@ -271,23 +264,11 @@ test('operator search shares its benchmark task and limits opt-in Reflection to 
 test('operator search inherits policy prompt paths while resolving recipe overrides from the recipe', async (t) => {
   const f = await setup(t);
   const recipe = await Recipe.load(f.recipePath, f.registry);
-  assert.equal(
-    recipe.bindings.proposer!.config.promptsDirectory,
-    fileURLToPath(
-      new URL(
-        '../../src/policies/operator-search/prompts-triton',
-        import.meta.url,
-      ),
-    ),
-  );
+  const directory = string(recipe.bindings.proposer!.config.promptsDirectory);
+  assert.ok(directory.endsWith(join('operator-search', 'prompts-triton')));
   assert.equal(
     recipe.bindings.summarizer!.config.promptFile,
-    fileURLToPath(
-      new URL(
-        '../../src/policies/operator-search/prompts-triton/summarize.md',
-        import.meta.url,
-      ),
-    ),
+    join(directory, 'summarize.md'),
   );
   assert.equal(
     object(recipe.bindings.proposer!.config.task).directory,
@@ -338,10 +319,11 @@ for (const [format, directory, generationGuidance] of [
         import.meta.url,
       ),
     );
-    assert.equal(recipe.bindings.proposer!.config.promptsDirectory, prompts);
+    const frozen = string(recipe.bindings.proposer!.config.promptsDirectory);
+    assert.ok(frozen.endsWith(join('operator-search', directory)));
     assert.equal(
       recipe.bindings.summarizer!.config.promptFile,
-      join(prompts, 'summarize.md'),
+      join(frozen, 'summarize.md'),
     );
     const experiment = await f.manager.run(f.recipePath, {
       id: format + '-prompts',
@@ -716,7 +698,11 @@ test('summary failure prevents adoption and retry repeats the unfinished summary
       await f.manager.facts.read('calls', string(call.callId)),
       call,
     );
-  assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
+  const retries = (await f.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'summarizer',
+  );
+  assert.equal(retries.length, 2);
+  assert.notEqual(retries[0]!.callId, retries[1]!.callId);
 });
 
 for (const phase of ['static', 'metrics'] as const)
@@ -785,7 +771,12 @@ for (const phase of ['static', 'metrics'] as const)
       }),
       /Agent delivery incomplete.*Write the attempt summary/,
     );
-    assert.equal(f.requests.length, requestCount);
+    assert.equal(f.requests.length, requestCount + 4);
+    assert.ok(
+      f.requests
+        .slice(requestCount)
+        .every(({ input }) => input.stage === 'summarize'),
+    );
   });
 
 test('initial static diagnosis exhaustion records one failed attempt and retains the baseline', async (t) => {
@@ -974,7 +965,12 @@ test('Watchdog diagnoses a failed baseline full-call without repeating the repla
   const { mockAgentEnvironment } = await import(
     '../fixtures/agent-execution.js'
   );
-  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(f.root, 'codex-home') });
+  mockAgentEnvironment(t, {
+    ARSI_CODEX_HOME: join(f.root, 'codex-home'),
+    MODEL_NAME: 'fixture',
+    MODEL_ENDPOINT: 'http://localhost',
+    MODEL_API_KEY: 'fixture',
+  });
   const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
   delete recipe.watchdog;
   object(recipe.bindings).agent = {
@@ -1060,7 +1056,6 @@ test('Manager stops operator search at the shared evaluation budget and releases
       call,
     );
   assert.equal(f.requests.length, requests);
-  assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
   const retried = await f.manager.get(id);
   assert.equal(retried.status, 'failed');
   assert.equal(object(retried.usage).evaluationRuns, 1);
@@ -1151,7 +1146,7 @@ test('budget failure delivers a materializable incumbent before its final assess
     operatorFixtureSource('fixture:latency=10'),
   );
 
-  // A killed worker leaves the running experiment fact and the committed journal.
+  // A killed worker leaves the running experiment fact and the committed Strategy state.
   const running = { ...record, status: 'running' };
   for (const field of [
     'partialOutput',
@@ -1162,10 +1157,10 @@ test('budget failure delivers a materializable incumbent before its final assess
   ])
     Reflect.deleteProperty(running, field);
   await f.manager.facts.write('experiments', id, running);
-  assert.deepEqual(show('--checkpoint'), {
-    ...running,
-    partialOutput: partial,
-  });
+  const restored = show('--checkpoint');
+  assert.equal(object(restored.strategy).completed, 1);
+  assert.deepEqual(restored.partialOutput, partial);
+  assert.equal(restored.status, 'running');
   assert.deepEqual(await f.manager.get(id), running);
 });
 
@@ -1338,20 +1333,14 @@ test('resuming a Triton search as Ascend C rejects reuse when the evaluator omit
   await writeFile(f.recipePath, stringify(recipe));
   await assert.rejects(
     f.manager.run(f.recipePath, { id, resume: true }),
-    /format/i,
+    /format|change bindings/i,
   );
   assert.equal(
     (await f.manager.facts.read('definitions', id)).digest,
     lock.digest,
   );
 
-  const interrupted = await f.manager.get(id);
-  const baseline = await f.manager.facts.read(
-    'candidates',
-    string(object(interrupted.application).initialCandidateRef),
-  );
   application.format = 'triton-ascend';
-  application.baseline = { artifactRef: baseline.artifactRef };
   await writeFile(f.recipePath, stringify(recipe));
   const resumed = await f.manager.run(f.recipePath, { id, resume: true });
   assert.equal(resumed.status, 'succeeded');
@@ -1406,7 +1395,7 @@ test('an unavailable Ascend C delivery replay preserves the independently measur
 });
 
 for (const unknown of [false, true]) {
-  test(`Operator summary resume ${unknown ? 'blocks an unconfirmed Agent' : 'reuses a completed Agent'}`, async (t) => {
+  test(`Operator summary resume ${unknown ? 'blocks an unconfirmed Agent' : 'restarts the unpublished summary'}`, async (t) => {
     let summaries = 0;
     const f = await setup(t, {
       markers: ['fixture:latency=8'],
@@ -1448,7 +1437,7 @@ for (const unknown of [false, true]) {
     assert.equal(summaries, 1);
 
     const resume = f.manager.run(f.recipePath, { id, resume: true });
-    if (unknown) await assert.rejects(resume, /outcome remains unconfirmed/);
+    if (unknown) await assert.rejects(resume, /unconfirmed outcome/);
     else {
       const result = await resume;
       assert.equal(result.status, 'succeeded');
@@ -1460,7 +1449,7 @@ for (const unknown of [false, true]) {
       assert.ok(Array.isArray(history.summaryRefs));
       assert.equal(history.summaryRefs.length, 1);
     }
-    assert.equal(summaries, 1);
+    assert.equal(summaries, unknown ? 1 : 2);
   });
 }
 

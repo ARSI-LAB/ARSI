@@ -163,8 +163,6 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 
 **Memory 与留出集隔离**
 
-指标选择可以引用单条测量，也可以引用一组重复测量。任一侧包含被排除的样本时，Reflection 会隐藏分数、分组和逐项统计、解释文本及子 Agent 工作区。选择的决定仍可能可见。`execution` 视图也会隐藏训练样本的选择器分数、统计和解释文本。
-
 `excludeBindings: [memory]` 从证据窗口中排除整理回执。启用 Memory 时，Reflection 可以主动查询两层记录。框架自动记录生效的修改。在 Memory 配置中设置 `session.writers.reflection: true` 可授权补充笔记。需要隔离的工作负载使用不同经验库。Reflection 证据窗口为空时跳过生成。
 
 算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
@@ -196,8 +194,6 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效，见[限制与预算](configuration_zh.md#限制与预算)。
 
 Reflection 逐个处理已授权的执行文件。默认的 `training` 视图保留预算内的文件，并在证据索引中记录省略项。`training-summary` 视图的预览、反馈和索引共享投影预算，可用 `budget.evidenceBytes` 调低 64 MiB 上限。续跑同一次调用时直接复用已保存的快照。后续调用根据历史快照确定已经观察过的调用记录。
-
-Runtime 逐条读取子 Agent 轨迹。若单独存储的正文超过剩余预算，轨迹会在空间允许时保留正文引用。可在证据索引中查看 `agent-trace-truncated` 标记。原始轨迹保持完整。
 
 ## 自定义插件如何接入 Reflection
 

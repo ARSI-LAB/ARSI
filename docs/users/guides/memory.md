@@ -61,8 +61,6 @@ The Runtime reuses the saved mapping on replay and index rebuild. A missing or c
 
 Follow `nextPage` or `nextOffset` when present. Set `file: true` on a Session detail or Global evidence request for a temporary copy within the evidence limit. The Runtime removes it when the Agent round ends. Native filesystem permissions remain those of the backend. See [Agent permissions](configuration.md#agent-permissions).
 
-Within a call’s material list, training feedback, candidate diffs, execution files and Agent traces share the available projection budget. Check `metricsOmitted`, `itemsTruncated` and the `trace availability` material for omissions. An execution-only trace uses recorded activity without loading deferred payloads.
-
 The Runtime applies the branch, visibility boundary and evidence view before filtering results. Parallel siblings cannot see each other's new work. The next call can read delivered work. An execution-only view hides scores, selection outcomes and free-form notes. A shared topic summary is withheld if it could reveal a hidden finding. The experiment pins its Global version and the authorized history snapshots at startup. A newer reader with history access can see `pendingReview` and `newMeasurements` for a previously cited candidate. Follow those references through `source: "history"` before changing a conclusion.
 
 ### Share candidate source on demand

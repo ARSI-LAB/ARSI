@@ -136,34 +136,3 @@ for (const mode of [
     },
   );
 }
-
-test('a successful retry cannot certify a measurement from the failed attempt', async (t) => {
-  let stale: string | undefined;
-  const f = await managerFixture(async (ctx): Promise<JsonObject> => {
-    const candidateRef = (await ctx.applicationMetadata()).initialCandidateRef;
-    const measurementRef = await ctx.recordMeasurement({
-      ...(await measurementFixture(ctx)),
-      candidateRef,
-      comparisonKey: 'reserved',
-    });
-    if (!stale) {
-      stale = measurementRef;
-      throw new Error('interrupted after recording');
-    }
-    return { candidateRef, measurementRef, baseline: stale };
-  });
-  t.after(f.dispose);
-  const file = join(f.manager.rootDirectory, 'recipe.yaml');
-  const recipe = parse(await readFile(file, 'utf8'));
-  recipe.delivery = {
-    candidateRef: '/candidateRef',
-    measurementRef: '/measurementRef',
-    baselineMeasurementRef: '/baseline',
-  };
-  await writeFile(file, stringify(recipe));
-  await assert.rejects(f.run(), /interrupted after recording/);
-  await assert.rejects(
-    f.manager.run(file, { id: 'test', resume: true }),
-    /Required baseline measurement/,
-  );
-});

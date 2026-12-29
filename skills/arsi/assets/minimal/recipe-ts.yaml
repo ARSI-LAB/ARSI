@@ -9,10 +9,6 @@ application:
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policyExecution: { trust: cooperative }
-delivery:
-  candidateRef: /candidateRef
-  measurementRef: /measurementRef
-  baselineMeasurementRef: /baselineMeasurementRef
 policy:
   file: ./policy.ts
   config: { maxRounds: 2 }

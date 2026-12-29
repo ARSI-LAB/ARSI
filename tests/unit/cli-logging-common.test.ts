@@ -724,8 +724,6 @@ async function checkOperatorSearchReport(
       ref,
       experimentId,
       candidateRef,
-      status: 'succeeded',
-      coverage: 'complete',
       metrics: {
         latencyMs: { status: 'available', value: { kind: 'scalar', value } },
       },
@@ -1267,7 +1265,6 @@ test('interactive run groups concurrent training, reports means and omits the JS
       measurement.candidateRef = string(
         (await context.facts.list('candidates'))[0]?.ref,
       );
-      measurement.comparisonKey = 'training-task';
       const metrics = object(measurement.metrics);
       metrics.meanReward = {
         ...object(metrics.score),
@@ -1298,10 +1295,7 @@ test('interactive run groups concurrent training, reports means and omits the JS
                 id: 'train',
                 type: 'invoke',
                 use: 'driver',
-                with: {
-                  candidateRef: '${{ application.initialCandidate }}',
-                  taskIds: ['task'],
-                },
+                with: { candidateRef: 'same', taskIds: ['task'] },
               },
             ],
             output: '${{ steps.train.output.measurementRef }}',
@@ -1404,123 +1398,4 @@ test('training summaries omit partial or mismatched rollout means', async (t) =>
     { command: 'run' },
   );
   assert.doesNotMatch(terminal.join(''), /train meanReward/);
-});
-
-test('terminal summaries honor nested delivery and refuse failed or incomparable training scores', async (t) => {
-  const f = await managerFixture(async () => ({}));
-  t.after(f.dispose);
-  const experimentId = 'delivery-summary';
-  const { manager } = f;
-  const terminal: string[] = [];
-  const logging = configureCliLogging(true, (text) => terminal.push(text));
-  t.after(() => logging.dispose());
-  for (const [i, coverage, status, key, def] of [
-    [0, 'partial', 'succeeded', 'train', 'score'],
-    [1, 'none', 'failed', 'train', 'score'],
-    [2, 'complete', 'succeeded', 'other', 'score'],
-    [3, 'complete', 'succeeded', 'train', 'other'],
-  ] as const) {
-    for (const k of [0, 1]) {
-      const ref = 'sample-' + i + '-' + k;
-      const callId = 'c-' + i + '-' + k;
-      await manager.facts.write('calls', callId, {
-        experimentId,
-        callId,
-        parentCallId: 'root',
-        path: 'steps/search/iteration-' + i + '/batch/key-' + k + '/train',
-        input: { candidateRef: 'original', taskIds: ['task'] },
-        status: 'succeeded',
-        output: { measurementRef: ref },
-      });
-      await manager.facts.write('measurements', ref, {
-        ref,
-        callId,
-        experimentId,
-        candidateRef: 'original',
-        status: k ? status : 'succeeded',
-        coverage: k ? coverage : 'complete',
-        comparisonKey: k ? key : 'train',
-        metrics: {
-          meanReward: {
-            status: 'available',
-            definitionRef: k ? def : 'score',
-            value: { kind: 'scalar', value: 7 },
-          },
-        },
-      });
-    }
-  }
-  await logging.run(
-    { noLogFile: true },
-    () =>
-      reportRunSummary(manager, experimentId, {
-        status: 'succeeded',
-        finalMeasurement: 'verified',
-        recipe: {
-          delivery: {
-            candidateRef: '/win/ref',
-            measurementRef: '/win/score',
-            baselineMeasurementRef: '/win/base',
-          },
-        },
-        output: {
-          bestCandidateRef: 'search',
-          bestMeasurementRef: 'sample-1-1',
-          testMeasurementRef: 'sample-0-1',
-          win: { ref: 'original', score: 'sample-0-0', base: 'sample-0-0' },
-        },
-      }),
-    { command: 'run', experimentId },
-  );
-  const text = terminal.join('');
-  assert.doesNotMatch(text, /train meanReward|Selected · search/);
-  assert.match(text, /Test · original · succeeded .*partial/);
-  assert.match(text, /Selected · original · meanReward 7.0000/);
-  assert.match(text, /Baseline · original · meanReward 7.0000/);
-});
-
-test('an unchecked baseline field cannot replace a recorded baseline in the terminal', async (t) => {
-  const f = await managerFixture(async () => ({}));
-  t.after(f.dispose);
-  const experimentId = 'recorded-base';
-  const { manager } = f;
-  await manager.facts.write('calls', 'initial-call', {
-    experimentId,
-    callId: 'initial-call',
-    parentCallId: 'root',
-    path: 'steps/baseline',
-    status: 'succeeded',
-    output: { measurementRef: 'initial' },
-  });
-  for (const ref of ['initial', 'challenger'])
-    await manager.facts.write('measurements', ref, {
-      ref,
-      experimentId,
-      candidateRef: ref,
-      status: 'succeeded',
-      coverage: 'complete',
-      metrics: {},
-    });
-  const terminal: string[] = [];
-  const logging = configureCliLogging(true, (text) => terminal.push(text));
-  t.after(() => logging.dispose());
-  await logging.run(
-    { noLogFile: true },
-    () =>
-      reportRunSummary(manager, experimentId, {
-        status: 'succeeded',
-        finalMeasurement: 'verified',
-        recipe: {
-          delivery: { candidateRef: '/chosen', measurementRef: '/sample' },
-        },
-        output: {
-          chosen: 'challenger',
-          sample: 'challenger',
-          baselineMeasurementRef: 'challenger',
-        },
-      }),
-    { command: 'run', experimentId },
-  );
-  assert.match(terminal.join(''), /Baseline · initial/);
-  assert.doesNotMatch(terminal.join(''), /Baseline · challenger/);
 });

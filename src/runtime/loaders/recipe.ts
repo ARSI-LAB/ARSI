@@ -28,7 +28,6 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   policyExecutionSchema,
   recipeDeclarationSchema,
-  recipeDelivery,
   type WatchdogConfig,
   type RecipeDeclaration,
 } from '../../contracts/recipe.js';
@@ -234,7 +233,7 @@ export class Recipe {
     if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
-    const delivery = recipeDelivery(data);
+    const delivery = data.delivery && object(data.delivery, 'recipe.delivery');
     const runtime =
       options.runtimeDirectory ??
       resolve(options.rootDirectory ?? directory, '.rsi');
@@ -530,7 +529,17 @@ export class Recipe {
       policyInput,
       bindings,
       budget,
-      ...(delivery && { delivery }),
+      ...(delivery
+        ? {
+            delivery: {
+              candidateRef: string(delivery.candidateRef),
+              measurementRef: string(delivery.measurementRef),
+              ...(delivery.baselineMeasurementRef !== undefined && {
+                baselineMeasurementRef: string(delivery.baselineMeasurementRef),
+              }),
+            },
+          }
+        : {}),
       disabledEvolution,
       watchdog,
       ...(memory === undefined ? {} : { memory }),

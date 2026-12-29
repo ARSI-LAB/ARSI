@@ -86,7 +86,6 @@ export function inferenceMetric(
 ): number | null {
   const metric = measurement.metrics.find((item) => item.name === name);
   return measurement.status === 'succeeded' &&
-    measurement.coverage === 'complete' &&
     metric?.status === 'available' &&
     typeof metric.values.value === 'number'
     ? metric.values.value
@@ -100,7 +99,6 @@ export function compareThroughput(
   if (
     !baseline?.comparisonKey ||
     baseline.comparisonKey !== confirmation?.comparisonKey ||
-    baseline.candidateRef === confirmation.candidateRef ||
     baseline.coverage !== 'complete' ||
     confirmation.coverage !== 'complete'
   )

@@ -27,7 +27,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import type { Manager } from '../../src/runtime/manager/index.js';
-import { selectedCandidate } from '../../src/runtime/manager/export-harness.js';
 import { applyHarness } from '../../src/runtime/manager/apply-harness.js';
 import {
   rollbackCodexHome,
@@ -38,7 +37,7 @@ test(
   'a tie previews the baseline, a named candidate can be applied partially and rolled back',
   { skip: process.platform === 'win32' },
   async (t) => {
-    const home = await realpath(await mkdtemp(join(tmpdir(), 'delivery-')));
+    const home = await mkdtemp(join(tmpdir(), 'delivery-'));
     t.after(() => rm(home, { recursive: true, force: true }));
     const executable = join(home, 'fixture');
     await writeFile(executable, '#!/bin/sh\necho codex-cli 0.177.3\n');
@@ -252,23 +251,4 @@ test('rollback uses only the Application without opening a runtime', async (t) =
     runCommand(['rollback-harness', '0'.repeat(36), ...args], context),
     /Missing native receipt/,
   );
-});
-
-test('verified nested delivery controls default export and installation while explicit selection remains possible', () => {
-  const record = {
-    recipe: {
-      delivery: {
-        candidateRef: '/confirmed/ref',
-        measurementRef: '/confirmed/score',
-      },
-    },
-    finalMeasurement: 'verified',
-    output: {
-      candidateRef: 'trial',
-      bestCandidateRef: 'trial',
-      confirmed: { ref: 'baseline', score: 'reserved' },
-    },
-  };
-  assert.equal(selectedCandidate(record), 'baseline');
-  assert.equal(selectedCandidate(record, 'trial'), 'trial');
 });

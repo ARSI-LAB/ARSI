@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import type { JsonSchema, JsonObject } from '../../../contracts/index.js';
-import { parseConfig } from '../../../shared/schema.js';
 import { recordSchema } from '../../../contracts/models/measurement.js';
 
 export type MetricStatistic = 'mean' | 'p50' | 'p95' | 'p99';
@@ -80,40 +79,3 @@ export const configSchema: JsonSchema = recordSchema(
   },
   [],
 );
-
-/** The same metric can have separate lower and upper constraints. */
-export function resolveMetricConfig(
-  rawConfig: unknown,
-): ResolvedMetricSelectorConfig {
-  const config = parseConfig<ResolvedMetricSelectorConfig>(
-    configSchema,
-    rawConfig,
-    'metric selector config',
-  );
-  const bounds = new Map<
-    string,
-    { min: number; max: number; exclusive: boolean }
-  >();
-  for (const c of config.constraints) {
-    if (c.exclusiveMax && c.max === undefined)
-      throw new Error(`Constraint ${c.metric} exclusiveMax requires max`);
-    if (c.min !== undefined && c.max !== undefined && c.min > c.max)
-      throw new Error(`Constraint ${c.metric} min exceeds max`);
-    const key = JSON.stringify([c.metric, c.statistic]);
-    const range = bounds.get(key) ?? {
-      min: -Infinity,
-      max: Infinity,
-      exclusive: false,
-    };
-    if (c.min !== undefined) range.min = Math.max(range.min, c.min);
-    if (c.max !== undefined && c.max <= range.max) {
-      range.exclusive =
-        !!c.exclusiveMax || (c.max === range.max && range.exclusive);
-      range.max = c.max;
-    }
-    if (range.min > range.max || (range.min === range.max && range.exclusive))
-      throw new Error(`Constraint ${c.metric} has an empty interval`);
-    bounds.set(key, range);
-  }
-  return config;
-}

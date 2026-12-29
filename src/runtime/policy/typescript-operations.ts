@@ -72,6 +72,7 @@ function checkOutcome(outcome: JsonObject, key: string, slot: string): void {
 export interface SegmentOperations {
   readonly size: number;
   readonly count: number;
+  readonly exhaustedGridOnly: boolean;
   drain(): Promise<void>;
   next(calls: Invocation[]): Promise<() => void>;
   restore(count: number, legacy: boolean): Promise<void>;
@@ -94,6 +95,7 @@ export function segmentOperations(
   let wake: (() => void) | undefined;
   let issued = 0;
   let delivered = 0;
+  let exhaustedGrid = false;
   let replaying = true;
 
   async function execute(item: Pending): Promise<JsonObject> {
@@ -229,6 +231,9 @@ export function segmentOperations(
     get count() {
       return issued;
     },
+    get exhaustedGridOnly() {
+      return issued === 1 && exhaustedGrid;
+    },
     async drain() {
       await Promise.all(active);
     },
@@ -260,6 +265,13 @@ export function segmentOperations(
       }
       const { item, outcome } = result;
       pending.delete(item.slot);
+      if (
+        issued === 1 &&
+        policy.requirements[item.call.request.binding]?.id ===
+          'contract.proposer-grid' &&
+        outcome.value !== undefined
+      )
+        exhaustedGrid = object(outcome.value).status === 'exhausted';
       if (item.control) {
         if (item.prior) await sessions.apply(item.control, item.slot, true);
       } else sources?.added.push(item.slot);

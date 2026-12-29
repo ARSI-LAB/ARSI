@@ -21,7 +21,6 @@ import {
 import { exportCandidate } from '../builtins.js';
 import { join, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
-import { verifiedDelivery } from './delivery.js';
 import type { Manager } from './index.js';
 import { object, string, strings } from '../../shared/json.js';
 import { parseFileTree } from '../../contracts/index.js';
@@ -40,9 +39,7 @@ export function selectedCandidate(
   if (explicit !== undefined) return explicit;
   const output = object(record.output);
   return string(
-    verifiedDelivery(record)?.candidateRef ??
-      output.candidateRef ??
-      output.bestCandidateRef,
+    output.candidateRef ?? output.bestCandidateRef,
     'selected candidate',
   );
 }
@@ -57,18 +54,9 @@ async function selectionTasks(
 ): Promise<string[]> {
   if (!record.output) return [];
   const output = object(record.output);
-  const pair = verifiedDelivery(record);
-  if (
-    candidate !==
-    (pair?.candidateRef ?? output.candidateRef ?? output.bestCandidateRef)
-  )
-    return [];
-  const sample =
-    pair?.measurementRef ??
-    output.measurementRef ??
-    (output.candidateRef == null ? output.bestMeasurementRef : undefined);
-  if (!sample) return strings(output.selectionTaskIds ?? []);
-  const ref = string(sample);
+  if (candidate !== (output.candidateRef ?? output.bestCandidateRef)) return [];
+  if (!output.measurementRef) return strings(output.selectionTaskIds ?? []);
+  const ref = string(output.measurementRef);
   const measurement = await manager.records(id).read('measurements', ref);
   if (
     measurement.experimentId !== id ||
@@ -175,11 +163,7 @@ export async function saveHarnessResult(
       sourceChanges: receipt.source?.patch.paths ?? [],
     };
   };
-  if (
-    verifiedDelivery(record) ||
-    output.candidateRef ||
-    output.bestCandidateRef
-  )
+  if (output.candidateRef || output.bestCandidateRef)
     return deliver(directory, selectedCandidate(record));
   if (!Array.isArray(output.deliveries) || !output.deliveries.length) return;
   const selected = [

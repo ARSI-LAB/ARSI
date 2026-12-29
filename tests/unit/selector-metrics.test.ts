@@ -197,23 +197,6 @@ const correctness = {
   constraints: [{ metric: 'candidateValid', prerequisite: true, min: 1 }],
 };
 
-test('metric selector rejects an impossible exclusive interval before evaluation', async () => {
-  const f = await selectionFixture();
-  const impossible: JsonObject[][] = [
-    [{ metric: 'candidateValid', min: 1, max: 1, exclusiveMax: true }],
-    [
-      { metric: 'candidateValid', min: 1 },
-      { metric: 'candidateValid', max: 1, exclusiveMax: true },
-    ],
-  ];
-  for (const constraints of impossible)
-    await assert.rejects(f.select({ constraints }), /empty interval/);
-  const result = await f.select({
-    constraints: [{ metric: 'candidateValid', min: 1, max: 1 }],
-  });
-  assert.equal(result.candidateFeasible, true);
-});
-
 test('metric prerequisites reject assessed invalid candidates before requiring performance data', async () => {
   const fixture = await selectionFixture();
   for (const value of [null, undefined]) {

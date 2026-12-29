@@ -60,9 +60,6 @@ export interface ExperimentOverview extends ExperimentSummary {
     cancelled: number;
     unknown: number;
   };
-  outputPreview?: JsonPreview | null;
-  partialOutputPreview?: JsonPreview;
-  finalMeasurement?: 'verified' | 'unmet';
   failedCall?: { callId: string; attemptId: string };
   official?: {
     score: number;

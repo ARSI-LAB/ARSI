@@ -17,13 +17,8 @@ import type {
   JsonValue,
   RuntimeContext,
 } from '../../contracts/index.js';
-import {
-  recipeDelivery,
-  type RecipeDeclaration,
-} from '../../contracts/recipe.js';
+import type { RecipeDeclaration } from '../../contracts/recipe.js';
 import { object, string } from '../../shared/json.js';
-import { attemptKey } from '../storage/history.js';
-import { measurementReference } from './facts.js';
 import { pointerValue } from '../evolution/resources.js';
 
 async function verifiedMeasurement(
@@ -44,8 +39,7 @@ async function verifiedMeasurement(
       measurement.coverage === 'complete' &&
       call.experimentId === context.experimentId &&
       call.status === 'succeeded' &&
-      call.callId === measurement.callId &&
-      measurementReference(attemptKey(call), measurement) === measurementRef
+      call.callId === measurement.callId
     )
       return measurement;
   } catch (error) {
@@ -55,17 +49,11 @@ async function verifiedMeasurement(
   throw new Error(label);
 }
 
-type Delivery = NonNullable<RecipeDeclaration['delivery']>;
-
-/** Resolve the declared JSON pointers in either a scripted case or a completed run. */
-export function deliveryReferences(
-  delivery: Delivery,
+export async function verifyFinalMeasurement(
+  delivery: NonNullable<RecipeDeclaration['delivery']>,
   output: JsonValue,
-): {
-  candidateRef: string;
-  measurementRef: string;
-  baselineMeasurementRef?: string;
-} {
+  context: RuntimeContext,
+): Promise<void> {
   let candidateRef: string, measurementRef: string;
   try {
     const value = object(output);
@@ -76,7 +64,13 @@ export function deliveryReferences(
       'Required final measurement is missing from the Policy output',
     );
   }
-  if (!delivery.baselineMeasurementRef) return { candidateRef, measurementRef };
+  const winner = await verifiedMeasurement(
+    context,
+    candidateRef,
+    measurementRef,
+    'Required final measurement must be complete, successful and belong to the delivered candidate',
+  );
+  if (!delivery.baselineMeasurementRef) return;
   let baselineRef: string;
   try {
     baselineRef = string(
@@ -87,36 +81,6 @@ export function deliveryReferences(
       'Required baseline measurement is missing from the Policy output',
     );
   }
-  return { candidateRef, measurementRef, baselineMeasurementRef: baselineRef };
-}
-
-// A verified declaration takes precedence over conventional search and preview fields.
-export function verifiedDelivery(
-  record: JsonObject,
-): ReturnType<typeof deliveryReferences> | undefined {
-  if (record.finalMeasurement !== 'verified') return;
-  const delivery = recipeDelivery(record.recipe);
-  if (delivery) return deliveryReferences(delivery, record.output);
-}
-
-/** Check committed facts independently of the Policy's decision. */
-export async function verifyFinalMeasurement(
-  delivery: Delivery,
-  output: JsonValue,
-  context: RuntimeContext,
-): Promise<void> {
-  const {
-    candidateRef,
-    measurementRef,
-    baselineMeasurementRef: baselineRef,
-  } = deliveryReferences(delivery, output);
-  const winner = await verifiedMeasurement(
-    context,
-    candidateRef,
-    measurementRef,
-    'Required final measurement must be complete, successful and belong to the delivered candidate',
-  );
-  if (baselineRef === undefined) return;
   const initial = string(
     (await context.applicationMetadata()).initialCandidateRef,
   );

@@ -7,7 +7,7 @@ Use Node 24.22.1 or later in the 24.x line and the supplied `arsi` CLI. Start fr
 ```sh
 mkdir -p .rsi
 arsi recipe export recipe.skill-search --to .rsi/skill-demo
-arsi policy check .rsi/skill-demo/policy.ts --recipe .rsi/skill-demo/recipe-ts.yaml --cases .rsi/skill-demo/policy-cases.yaml --plugin-dir .rsi/skill-demo/extension
+arsi policy check .rsi/skill-demo/policy.ts --recipe .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
 arsi recipe inspect .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
 arsi doctor .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension --json
 arsi run .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension --id skill-demo-01

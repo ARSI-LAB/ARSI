@@ -30,7 +30,6 @@ import {
   TableRow,
 } from '../../components/ui/table';
 import { ResultReferences } from './result-references';
-import { rootCandidate } from './experiment-summary';
 import { useExperimentView } from './experiment-view';
 import {
   compareThroughput,
@@ -78,16 +77,11 @@ export function InferenceReport({
     delivery;
   const selected =
     delivery.candidates.length === 1 ? delivery.candidates[0] : undefined;
-  const final = measurements.find((item) => item.ref === confirmation);
   const confirmed =
-    !!selected &&
-    final?.candidateRef === selected &&
-    delivery.measurementRefs.includes(final.ref);
-  const original = selected && rootCandidate(selected, candidates);
-  const baseline = measurements.find(
-    (item) => item.ref === baselineRef && item.candidateRef === original,
-  );
-  const confirmedRate = confirmed ? compareThroughput(baseline, final) : null;
+    !!confirmation && delivery.measurementRefs.includes(confirmation);
+  const baseline = measurements.find((item) => item.ref === baselineRef);
+  const final = measurements.find((item) => item.ref === confirmation);
+  const confirmedRate = compareThroughput(baseline, final);
   const ordered = [...measurements].sort(
     (a, b) =>
       (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
@@ -139,13 +133,13 @@ export function InferenceReport({
               Search winner {labels.candidate(searchBest)}
             </a>
           ) : null}
-          {confirmed && baseline?.candidateRef === selected ? (
-            <span>Baseline retained</span>
-          ) : confirmedRate !== null ? (
+          {selected && confirmed && confirmedRate !== null ? (
             <span>
-              Selected configuration · {number(confirmedRate.value)}{' '}
-              {confirmedRate.unit} in final measurement (
-              {confirmedRate.change >= 0 ? '+' : ''}
+              {baseline?.candidateRef === selected
+                ? 'Baseline retained'
+                : 'Selected configuration'}{' '}
+              · {number(confirmedRate.value)} {confirmedRate.unit} in final
+              measurement ({confirmedRate.change >= 0 ? '+' : ''}
               {number(confirmedRate.change)}% vs. initial baseline)
             </span>
           ) : null}

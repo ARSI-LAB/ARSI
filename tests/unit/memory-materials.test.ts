@@ -22,7 +22,6 @@ import type { MemorySelection } from '../../src/runtime/evolution/memory-history
 import { MemoryMaterials } from '../../src/runtime/evolution/memory-materials.js';
 import type { MemoryConfig } from '../../src/runtime/evolution/schema.js';
 import { projectEvidenceFiles } from '../../src/runtime/services/facts/evidence-files.js';
-import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { digest } from '../../src/shared/json.js';
 
@@ -182,120 +181,6 @@ test('summary reviews do not open receipt bodies or execution evidence', async (
     materials.map((item) => item.material.name),
     ['measurement ' + measurement.ref],
   );
-});
-
-test('Memory reads only trace metadata for execution and reports training payloads omitted by budget', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'arsi-material-trace-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const recorder = new FileAgentRecorder(root);
-  recorder.record({
-    runId: 'main',
-    event: {
-      type: 'tool.started',
-      name: 'inspect',
-      toolCallId: 'tool',
-      input: { text: 'oversized'.repeat(2048) },
-    },
-  });
-  await recorder.close();
-  await rm(join(root, 'agent', 'payloads'), { recursive: true });
-  const context = new RuntimeContext().extend({
-    experimentId: origin,
-    signal: t.signal,
-  });
-  const selection: MemorySelection = new Map([
-    [
-      callId,
-      {
-        ...selected.get(callId)!,
-        attempts: [
-          {
-            key: 'attempt',
-            retryOf: null,
-            receipt: { callId, bindingId: 'agent', status: 'succeeded' },
-            objects: [],
-            trace: root,
-          },
-        ],
-        callMeasurements: new Map(),
-      },
-    ],
-  ]);
-  for (const evidenceView of ['execution', 'training'] as const) {
-    const { materials } = await new MemoryMaterials(
-      context,
-      {
-        ...config,
-        evidenceView,
-        budget: evidenceView === 'training' ? { evidenceBytes: 1024 } : {},
-      },
-      selection,
-    ).list(origin, callId);
-    const trace = materials.find((item) => item.material.name === 'Agent trace')
-      ?.material.text;
-    assert.ok(trace);
-    assert.match(trace, /inspect/);
-    if (evidenceView === 'execution') {
-      assert.doesNotMatch(trace, /payload|input/);
-      assert.ok(
-        !materials.some((item) => item.material.name === 'trace availability'),
-      );
-    } else {
-      assert.match(trace, /payload/);
-      assert.ok(
-        materials.some(
-          (item) =>
-            item.material.name === 'trace availability' &&
-            item.material.text.includes('truncated'),
-        ),
-      );
-    }
-  }
-});
-
-test('Memory shares the training feedback budget across measurements and preserves omission flags', async (t) => {
-  const context = new RuntimeContext().extend({
-    experimentId: origin,
-    signal: t.signal,
-    async readMeasurement(ref) {
-      return {
-        ...measurement,
-        ref,
-        metrics: {
-          sample: { details: ref.repeat(ref === 'large' ? 2048 : 70) },
-        },
-      };
-    },
-  });
-  const selection: MemorySelection = new Map([
-    [
-      callId,
-      {
-        ...selected.get(callId)!,
-        callMeasurements: new Map(
-          ['first', 'other', 'large'].map((ref) => [ref, callId]),
-        ),
-      },
-    ],
-  ]);
-  const batch = new MemoryMaterials(
-    context,
-    {
-      ...config,
-      evidenceView: 'training-summary',
-      budget: { evidenceBytes: 768 },
-    },
-    selection,
-  );
-  const { materials } = await batch.list(origin, callId);
-  assert.match(materials[0].material.text, /firstfirst/);
-  for (const [i, ref] of ['other', 'large'].entries()) {
-    const text = materials[i + 1].material.text;
-    const feedback = JSON.parse(text);
-    assert.equal(feedback.metricsOmitted, true);
-    assert.equal(feedback.measurementRef, ref);
-    assert.ok(!text.includes(ref.repeat(2)));
-  }
 });
 
 test('incremental execution files keep order, material identities, redaction and scope', async (t) => {

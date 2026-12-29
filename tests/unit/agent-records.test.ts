@@ -90,50 +90,6 @@ test('an interrupted trailing append exposes only complete records', async (t) =
   assert.equal(page.recording, 'interrupted');
 });
 
-test('bounded traces retain deferred payload references and later records without opening an oversized body', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'arsi-trace-budget-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const recorder = new FileAgentRecorder(root);
-  recorder.record({
-    runId: 'main',
-    event: {
-      type: 'message.completed',
-      messageId: 'big',
-      role: 'assistant',
-      text: 'oversized'.repeat(2048),
-    },
-  });
-  recorder.record({
-    runId: 'main',
-    event: { type: 'run.finished', status: 'completed' },
-  });
-  await recorder.close();
-  const [big] = (await readAgentRecords(root, 0, 2, true)).items;
-  await rm(join(root, 'agent', 'payloads', big.payload!.ref));
-  await assert.rejects(readAgentTrace(root), { code: 'ENOENT' });
-  const budget = { remaining: 1024, truncated: false };
-  const trace = await readAgentTrace(root, budget, t.signal);
-  const lines = trace
-    .trim()
-    .split('\n')
-    .map((line) => JSON.parse(line));
-  assert.equal(lines[0].payload.ref, big.payload!.ref);
-  assert.equal(lines[1].type, 'run.finished');
-  assert.equal(budget.remaining, 1024 - Buffer.byteLength(trace));
-  assert.equal(budget.truncated, true);
-  const small = { remaining: 8, truncated: false };
-  assert.equal(await readAgentTrace(root, small, t.signal), '');
-  assert.equal(small.truncated, true);
-  await assert.rejects(
-    readAgentTrace(
-      root,
-      budget,
-      AbortSignal.abort(new Error('trace cancelled')),
-    ),
-    /trace cancelled/,
-  );
-});
-
 test('agent records require a positive integral backend round', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-agent-round-'));
   t.after(() => rm(root, { recursive: true, force: true }));

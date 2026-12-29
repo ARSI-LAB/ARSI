@@ -1213,9 +1213,6 @@ export class Manager {
         if (official && caller.callId === 'root') await official.settle();
         return result;
       };
-      // One parent attempt may use the same target repeatedly or concurrently.
-      // Keep the first lease ID stable for existing receipts.
-      const instanceUses = new Map<string, number>();
       const baseServices = environment.services;
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
@@ -1342,17 +1339,13 @@ export class Manager {
           const ctx = this;
           requireService(ctx, 'withInstance');
           return admit(async () => {
-            const key = digest({
-              callId: ctx.idempotencyKey,
-              candidateRef,
-              capability,
-            });
-            const ordinal = instanceUses.get(key) ?? 0;
-            instanceUses.set(key, ordinal + 1);
             const instanceId =
               'instance-' +
-              (ordinal === 0 ? key : digest({ key, ordinal })).slice(0, 32);
-            let releaseRequired = false;
+              digest({
+                callId: ctx.idempotencyKey,
+                candidateRef,
+                capability,
+              }).slice(0, 32);
             let error: unknown;
             try {
               const acquire = object(
@@ -1361,42 +1354,32 @@ export class Manager {
                   { action: 'acquire', candidateRef, capability, instanceId },
                   ctx,
                   'acquire',
-                  {
-                    onDispatch: () => {
-                      releaseRequired = true;
-                    },
-                  },
                 ),
               );
-              ctx.signal.throwIfAborted();
               return await use(object(acquire.execution));
             } catch (caught) {
               error = caught;
               throw caught;
             } finally {
-              if (!releaseRequired) {
-                budget.cancelRelease(instanceId);
-              } else {
-                const cleanupContext = ctx.extend({ signal: ctx.cleanup });
-                try {
-                  await calls.invoke(
-                    '_application',
-                    { action: 'release', instanceId },
-                    cleanupContext,
-                    'release',
-                  );
-                } catch (cleanupError) {
-                  await cleanup.externalFailure(cleanupError, instanceId);
-                  throw error === undefined
-                    ? cleanupError
-                    : Object.assign(
-                        new AggregateError(
-                          [error, cleanupError],
-                          'Instance cleanup was not confirmed',
-                        ),
-                        { status: 'unknown' },
-                      );
-                }
+              const cleanupContext = ctx.extend({ signal: ctx.cleanup });
+              try {
+                await calls.invoke(
+                  '_application',
+                  { action: 'release', instanceId },
+                  cleanupContext,
+                  'release',
+                );
+              } catch (cleanupError) {
+                await cleanup.externalFailure(cleanupError, instanceId);
+                throw error === undefined
+                  ? cleanupError
+                  : Object.assign(
+                      new AggregateError(
+                        [error, cleanupError],
+                        'Instance cleanup was not confirmed',
+                      ),
+                      { status: 'unknown' },
+                    );
               }
             }
           });

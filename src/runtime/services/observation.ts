@@ -1045,9 +1045,9 @@ export class ObservationQueries {
   }
   async overview(
     id: string,
-    options: { includeResults?: boolean } = {},
+    options: { includeMeasurementCounts?: boolean } = {},
   ): Promise<ExperimentOverview> {
-    const record = await this.experiment(id, options.includeResults),
+    const record = await this.experiment(id),
       secrets = await this.secrets(id);
     const incidents = await readWatchdog(this.facts, id);
     const declaration = record.recipe
@@ -1063,16 +1063,8 @@ export class ObservationQueries {
     }
     return {
       ...(await this.summary(record, secrets)),
-      ...(options.includeResults && {
+      ...(options.includeMeasurementCounts && {
         measurementCounts: await this.measurementCounts(id),
-        outputPreview: this.preview(record.output, secrets),
-        ...(record.partialOutput !== undefined && {
-          partialOutputPreview: this.preview(record.partialOutput, secrets)!,
-        }),
-        ...((record.finalMeasurement === 'verified' ||
-          record.finalMeasurement === 'unmet') && {
-          finalMeasurement: record.finalMeasurement,
-        }),
       }),
       ...(record.failedCall && {
         failedCall: {

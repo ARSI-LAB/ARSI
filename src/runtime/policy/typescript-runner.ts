@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isDeepStrictEqual } from 'node:util';
 import { createContext, Script } from 'node:vm';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import { definePolicy } from '../../contracts/typescript-policy.js';
@@ -281,6 +282,16 @@ export async function runSegments(
       );
       if (unconsumed.size)
         throw new Error('TS Policy replay omitted a recorded operation');
+      // An exhausted grid keeps its cursor. Returning the same checkpoint
+      // here would spend the remaining budget requesting that cursor again.
+      if (
+        operations.exhaustedGridOnly &&
+        resume &&
+        isDeepStrictEqual(result.checkpoint, resume)
+      )
+        throw new Error(
+          'TS Policy returned an exhausted grid to an unchanged checkpoint',
+        );
       entry = { version, protocol: 2, count: operations.count, ...result };
     } else {
       if (

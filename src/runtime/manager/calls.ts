@@ -58,7 +58,6 @@ import {
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
 import { matchesRepair } from '../evolution/plugin-repair.js';
-import type { InstanceAdmission } from './budget.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   currentAnalysis,
@@ -107,7 +106,6 @@ export interface CallExecutorOptions {
   admit(
     context: RuntimeContext,
     publish: (operation?: OperationCharge) => Promise<void>,
-    instance?: InstanceAdmission,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
   onFailure(
@@ -122,7 +120,7 @@ export interface CallExecutor {
     input: JsonValue,
     context: RuntimeContext,
     path?: string,
-    options?: CallOptions,
+    options?: AgentCallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
   close(): void;
@@ -130,9 +128,7 @@ export interface CallExecutor {
   unconfirmed(): Promise<string[]>;
 }
 
-interface CallOptions {
-  /** An existing receipt or a new dispatch may require instance cleanup. */
-  onDispatch?: () => void;
+interface AgentCallOptions {
   metadata?: JsonObject;
   deadlineSignal?: AbortSignal;
 }
@@ -255,7 +251,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    { metadata, deadlineSignal, onDispatch }: CallOptions = {},
+    { metadata, deadlineSignal }: AgentCallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -334,12 +330,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               : undefined,
           );
     const existing = active.get(callId);
-    if (existing) {
-      // The owner handles a partial allocation. A shared rejection can predate dispatch.
-      const output = await existing;
-      onDispatch?.();
-      return output;
-    }
+    if (existing) return existing;
     const checkedOutput = (value: unknown): JsonValue => {
       json(value);
       const output = structuredClone(value);
@@ -348,14 +339,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         output,
         `${bindingId} output`,
       );
-      if (bindingId === '_application') {
-        const request = object(input);
-        const response = object(output);
-        if (request.action !== response.action)
-          throw new Error('Application returned wrong action');
-        if (request.instanceId !== response.instanceId)
-          throw new Error('Application returned wrong instanceId');
-      }
+      if (
+        bindingId === '_application' &&
+        object(input).action !== object(output).action
+      )
+        throw new Error('Application returned wrong action');
       return output;
     };
     const sessionId = options.sessionId?.();
@@ -390,7 +378,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       }
 
       const prior = await records.call(callId);
-      if (prior) onDispatch?.();
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -745,19 +732,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           }
         };
         if (traceAttemptId) await startAttempt();
-        else
-          await admit(
-            ctx,
-            startAttempt,
-            (applicationAction === 'acquire' ||
-              applicationAction === 'release') &&
-              path === applicationAction
-              ? {
-                  action: applicationAction,
-                  instanceId: string(object(input).instanceId),
-                }
-              : undefined,
-          );
+        else await admit(ctx, startAttempt);
         if (agentInput) activeTools(ctx)?.bindAttempt?.(receipt);
         logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
@@ -807,7 +782,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               object(input),
             );
           }
-          if (!prior) onDispatch?.();
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();

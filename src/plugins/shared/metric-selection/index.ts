@@ -21,15 +21,18 @@ import type {
 } from '../../../contracts/index.js';
 import { validateMeasurement } from '../../../contracts/models/measurement.js';
 import { json, object, string } from '../../../shared/json.js';
-import { validate } from '../../../shared/schema.js';
-import { resolveMetricConfig, type MetricSelectorConfig } from './schema.js';
+import { parseConfig, validate } from '../../../shared/schema.js';
+import {
+  configSchema,
+  type MetricSelectorConfig,
+  type ResolvedMetricSelectorConfig,
+} from './schema.js';
 import { metricSelectorContract } from '../../../contracts/plugin-types/index.js';
 import {
   assertComparable,
   scope,
   comparableValues,
   metricChecks,
-  metricPreference,
   type MetricCheck,
 } from './measurements.js';
 import { selectRepeated } from './repeated.js';
@@ -56,13 +59,23 @@ export async function createMetricSelection(
   decide: (comparison: MetricComparison) => MetricAcceptance,
   rejectFailedCandidates = false,
 ): Promise<Operation<MetricSelectorInput, MetricSelectorOutput>> {
-  const config = resolveMetricConfig(rawConfig);
+  const config = parseConfig<ResolvedMetricSelectorConfig>(
+    configSchema,
+    rawConfig,
+    'metric selector config',
+  );
   const prerequisites = config.constraints.filter(
     (constraint) => constraint.prerequisite,
   );
   const ordinaryConstraints = config.constraints.filter(
     (constraint) => !constraint.prerequisite,
   );
+  for (const c of config.constraints) {
+    if (c.exclusiveMax && c.max === undefined)
+      throw new Error(`Constraint ${c.metric} exclusiveMax requires max`);
+    if (c.min !== undefined && c.max !== undefined && c.min > c.max)
+      throw new Error(`Constraint ${c.metric} min exceeds max`);
+  }
   return {
     async execute(input, context: RuntimeContext) {
       validate(
@@ -213,26 +226,38 @@ export async function createMetricSelection(
         );
         objective = { ...incumbent, after: null };
       }
-      const preference = metricPreference(
-        config,
-        objective.before,
-        objective.after,
-      );
+      if (config.minRelativeImprovement > 0 && objective.before <= 0)
+        throw new Error(
+          'Relative improvement requires a positive incumbent value',
+        );
       const ordinaryChecks = eligible
         ? await metricChecks(services, a, b, ordinaryConstraints)
         : [];
       const feasible =
         eligible && ordinaryChecks.every((check) => check.passed);
+      const requiredImprovement =
+        objective.before * config.minRelativeImprovement;
+      // Compare the cutoff directly to avoid subtraction noise at equal thresholds.
+      const improved =
+        objective.after !== null &&
+        (config.direction === 'minimize'
+          ? objective.after < objective.before - requiredImprovement
+          : objective.after > objective.before + requiredImprovement);
       const selection = decide({
         eligible,
         feasible,
-        improved: preference.improved,
+        improved,
         incumbentValue: objective.before,
         candidateValue: objective.after,
         constraints: [...prerequisiteChecks, ...ordinaryChecks],
         minRelativeImprovement: config.minRelativeImprovement,
       });
-      const preferTie = !selection.accepted && feasible && preference.preferTie;
+      const preferTie =
+        !selection.accepted &&
+        feasible &&
+        config.tieBreak === 'prefer-candidate' &&
+        config.minRelativeImprovement === 0 &&
+        objective.after === objective.before;
       const accepted = selection.accepted || preferTie;
       const reason = preferTie
         ? 'Equal metrics satisfy the delivery threshold'

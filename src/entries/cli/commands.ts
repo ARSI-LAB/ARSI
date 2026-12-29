@@ -160,35 +160,22 @@ export async function runCommand(
       '--recipe <file>',
       'Check the selected Policy, bindings and configuration',
     )
-    .option(
-      '--cases <file>',
-      'Exercise trusted TS Policy branches with scripted calls (requires --recipe)',
-    )
-    .action(
-      (
-        file: string,
-        options: { recipe?: string; cases?: string },
-        command: Command,
-      ) =>
-        runJson(command, async (runtime) => {
-          if (options.cases !== undefined && !options.recipe)
-            throw new Error('--cases requires --recipe');
-          const { Policy } = await import('../../runtime/policy/policy.js');
-          const policy = await Policy.load(resolve(file), runtime.registry);
-          const checked = options.recipe
-            ? await inspectRecipe(options.recipe, runtime, {
-                digest: policy.digest,
-                cases: options.cases,
-              })
-            : undefined;
-          return {
-            valid: true,
-            id: policy.id,
-            digest: policy.digest,
-            checkpoints: policy.checkpoints,
-            ...(checked?.cases && { cases: checked.cases }),
-          };
-        }),
+    .action((file: string, options: { recipe?: string }, command: Command) =>
+      runJson(command, async (runtime) => {
+        const { Policy } = await import('../../runtime/policy/policy.js');
+        const policy = await Policy.load(resolve(file), runtime.registry);
+        if (options.recipe) {
+          const recipe = await inspectRecipe(options.recipe, runtime);
+          if (recipe.policyDigest !== policy.digest)
+            throw new Error('The Recipe selects a different Policy');
+        }
+        return {
+          valid: true,
+          id: policy.id,
+          digest: policy.digest,
+          checkpoints: policy.checkpoints,
+        };
+      }),
     );
 
   installationOptions(program.command('run <recipe.yaml>'))
@@ -268,7 +255,7 @@ export async function runCommand(
     .addOption(
       new Option(
         '--summary',
-        'Show observed status, usage, limits, measurement outcomes and a result preview',
+        'Show observed status, usage, limits and measurement outcomes',
       ).conflicts('checkpoint'),
     )
     .option(
@@ -674,29 +661,15 @@ export async function runCommand(
     });
   }
 
-  async function inspectRecipe(
-    file: string,
-    { registry, manager }: Runtime,
-    check?: { digest: string; cases: string | undefined },
-  ) {
+  async function inspectRecipe(file: string, { registry, manager }: Runtime) {
     const { Recipe } = await import('../../runtime/loaders/recipe.js');
     const recipe = await Recipe.load(resolve(file), registry, {
       rootDirectory: manager.rootDirectory,
       runtimeDirectory: manager.directory,
     });
     try {
-      if (check && check.digest !== recipe.policy.digest)
-        throw new Error('The Recipe selects a different Policy');
-      const cases =
-        check?.cases !== undefined
-          ? await (
-              await import('./policy-cases.js')
-            ).checkPolicyCases(recipe, resolve(check.cases), context.signal)
-          : undefined;
       // Plugin settings and Policy inputs can contain private data.
       return {
-        ...(cases && { cases }),
-        ...(recipe.delivery && { delivery: recipe.delivery }),
         id: recipe.id,
         application: recipe.application.pluginId,
         policy: recipe.policy.id,
@@ -753,7 +726,7 @@ export async function runCommand(
           !(await optionalFact(manager.facts, 'experiments', id)))
       ) {
         return manager.observations.overview(id, {
-          includeResults: options.summary,
+          includeMeasurementCounts: options.summary,
         });
       }
       return manager.get(id, options);

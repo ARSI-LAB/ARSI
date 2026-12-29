@@ -243,14 +243,7 @@ export async function diagnose(
   });
   const environment = await loadEnvironment(settings, request);
   const mode = incident.trigger === 'task-failed' ? 'inspect' : config.mode;
-  // A reported task may belong to a committed call. Include its evidence
-  // without marking that call as interrupted or eligible for retry.
-  const ids = [
-    ...strings(incident.interruptedCalls ?? []),
-    ...(Array.isArray(incident.taskFailures)
-      ? incident.taskFailures.map((task) => string(object(task).callId))
-      : []),
-  ];
+  const ids = strings(incident.interruptedCalls ?? []);
   const index = ids.length ? await manager.records(id).index?.() : undefined;
   const files = {
     'settings/recipe.yaml': source,

@@ -12,9 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { metricSelectorContract } from '../../src/contracts/plugin-types/selector-metrics.js';
-import { statistics } from '../../src/plugins/shared/metric-selection/statistics.js';
-import { validate } from '../../src/shared/schema.js';
 import { candidatePatch } from '../../src/runtime/evolution/candidate-evidence.js';
 import { evidenceReadLimit } from '../../src/runtime/services/facts/evidence.js';
 
@@ -828,92 +825,6 @@ test('held-out measurements cannot expose selector values or nested Agent receip
   }
 });
 
-test('Reflection withholds grouped selector feedback for hidden samples and execution-only views', async (t) => {
-  const f = await fixture(t);
-  await f.call('validate', 'evaluator', 1, {
-    path: 'steps/validate',
-    output: { measurementRef: 'held-out' },
-  });
-  for (const group of ['incumbent', 'candidate', 'training']) {
-    const input = {
-      incumbentMeasurementRefs: [group === 'incumbent' ? 'held-out' : 'before'],
-      candidateMeasurementRefs: [group === 'candidate' ? 'held-out' : 'after'],
-      itemMetric: 'accuracy',
-    };
-    const values = statistics(
-      [{ ref: input.incumbentMeasurementRefs[0]!, value: 3 }],
-      [{ ref: input.candidateMeasurementRefs[0]!, value: 5 }],
-      1,
-    );
-    const selectedMeasurementRefs =
-      group === 'candidate'
-        ? input.incumbentMeasurementRefs
-        : input.candidateMeasurementRefs;
-    const output = {
-      accepted: group !== 'candidate',
-      candidateFeasible: group !== 'candidate',
-      selectedCandidateRef: 'chosen',
-      reason: 'Repeat means were 3 and 5',
-      decisionRef: 'decision',
-      measurementRef: selectedMeasurementRefs[0]!,
-      metric: 'accuracy',
-      incumbentValue: 3,
-      candidateValue: 5,
-      selectedValue: group === 'candidate' ? 3 : 5,
-      selectedMeasurementRefs,
-      statistics: values,
-      items: [
-        {
-          ...values,
-          itemId: 'one',
-          varianceShare: null,
-          leaveOneOutDifference: null,
-        },
-      ],
-    };
-    validate(metricSelectorContract.input_schema, input, 'metric input');
-    validate(metricSelectorContract.output_schema, output, 'metric output');
-    await f.call(group, 'selector', 2, {
-      contractId: metricSelectorContract.id,
-      input,
-      output,
-    });
-    if (group !== 'training')
-      await f.call(group + '-child', 'agent', 2, {
-        parentCallId: group,
-        output: { text: 'EXCLUDED_DETAIL' },
-      });
-  }
-  for (const view of ['execution', 'training', 'training-summary'] as const) {
-    const { snapshot } = await f.collect(view, 3, {
-      view,
-      configDigest: view,
-      observe: { excludeSteps: ['steps/validate'] },
-    });
-    const files = object(snapshot.files);
-    assert.doesNotMatch(JSON.stringify(files), /EXCLUDED_DETAIL/);
-    for (const group of ['incumbent', 'candidate', 'training']) {
-      const receipt = JSON.parse(
-        string(files['context/evolution/calls/' + group + '.json']),
-      );
-      assert.equal(receipt.output.accepted, group !== 'candidate');
-      assert.equal(receipt.output.decisionRef, 'decision');
-      if (group !== 'training' || view === 'execution') {
-        assert.doesNotMatch(
-          JSON.stringify(receipt),
-          /selectedValue|incumbentValue|candidateValue|Repeat means|statistics|items/,
-        );
-      } else {
-        assert.equal(receipt.output.selectedValue, 5);
-        if (view === 'training') {
-          assert.equal(receipt.output.statistics.paired.meanDifference, 2);
-          assert.equal(receipt.output.items[0].candidate.mean, 5);
-        }
-      }
-    }
-  }
-});
-
 test('recovery finds a durably prepared snapshot before its controller link was saved', async (t) => {
   const f = await fixture(t);
   await f.call('first', 'proposer', 1);
@@ -1552,7 +1463,7 @@ test('Reflection reads the current retry conversation and its payloads', async (
       text: 'retry payload '.repeat(1000) + 'CURRENT_RETRY_TAIL',
     },
   });
-  await recorder.close();
+  recorder.close();
   const { snapshot } = await f.collect('retried', 3);
   assert.match(
     string(
@@ -1561,21 +1472,6 @@ test('Reflection reads the current retry conversation and its payloads', async (
       ],
     ),
     /CURRENT_RETRY_TAIL/,
-  );
-  const bounded = await f.collect('retried-bounded', 3, {
-    maxBytes: 4096,
-    configDigest: 'bounded-retry',
-  });
-  const trace = string(
-    object(bounded.snapshot.files)[
-      'context/evolution/calls/proposal-trace-agent.jsonl'
-    ],
-  );
-  assert.doesNotMatch(trace, /CURRENT_RETRY_TAIL/);
-  assert.match(JSON.parse(trace).payload.ref, /^[a-f0-9]{64}$/);
-  assert.match(
-    JSON.stringify(object(bounded.snapshot.index).diagnostics),
-    /agent-trace-truncated/,
   );
 });
 

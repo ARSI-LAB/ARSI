@@ -346,71 +346,31 @@ export async function streamAgentPayload(
   }
 }
 
-/**
- * Read complete trace rows, resolving lazy payloads only within the caller's
- * projection budget. A compact row still identifies an omitted payload.
- */
-export async function readAgentTrace(
-  callDirectory: string,
-  budget: {
-    remaining: number;
-    truncated: boolean;
-    resolvePayloads?: boolean;
-  } = {
-    remaining: Infinity,
-    truncated: false,
-  },
-  signal?: AbortSignal,
-): Promise<string> {
-  signal?.throwIfAborted();
+/** Reflection receives the same new records, with lazy payloads resolved for its evidence packet. */
+export async function readAgentTrace(callDirectory: string): Promise<string> {
   const file = await open(
     join(callDirectory, 'agent', 'events.jsonl'),
     constants.O_RDONLY | constants.O_NOFOLLOW,
   );
-  const stream = file.createReadStream({ autoClose: false, encoding: 'utf8' });
   try {
+    const source = await file.readFile('utf8');
+    const lines = source
+      .slice(0, source.lastIndexOf('\n') + 1)
+      .split('\n')
+      .filter(Boolean);
     const output: string[] = [];
-    let tail = '';
-    for await (const chunk of stream) {
-      signal?.throwIfAborted();
-      tail += chunk;
-      let end: number;
-      while ((end = tail.indexOf('\n')) !== -1) {
-        signal?.throwIfAborted();
-        const line = tail.slice(0, end);
-        tail = tail.slice(end + 1);
-        if (!line) continue;
-        let bytes = Buffer.byteLength(line) + 1;
-        if (bytes > budget.remaining) {
-          budget.truncated = true;
-          return output.join('');
-        }
-        const record = parseRecord(line);
-        let text = line;
-        if (record.payload && budget.resolvePayloads !== false) {
-          if (record.payload.bytes <= budget.remaining) {
-            const event = await restoreAgentEvent(callDirectory, record);
-            signal?.throwIfAborted();
-            const expanded = JSON.stringify({ ...record, event });
-            const size = Buffer.byteLength(expanded) + 1;
-            if (size <= budget.remaining) {
-              text = expanded;
-              bytes = size;
-            }
-          }
-          if (text === line) budget.truncated = true;
-        }
-        output.push(text + '\n');
-        budget.remaining -= bytes;
-      }
-      if (Buffer.byteLength(tail) > budget.remaining) {
-        budget.truncated = true;
-        break;
-      }
+    for (const line of lines) {
+      const record = parseRecord(line);
+      if (record.payload)
+        record.event = JSON.parse(
+          (await readAgentPayload(callDirectory, record.payload.ref)).toString(
+            'utf8',
+          ),
+        );
+      output.push(JSON.stringify(record));
     }
-    return output.join('');
+    return output.length ? output.join('\n') + '\n' : '';
   } finally {
-    stream.destroy();
     await file.close();
   }
 }

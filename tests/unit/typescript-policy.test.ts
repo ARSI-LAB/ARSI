@@ -423,6 +423,52 @@ export default definePolicy({
   );
 });
 
+test('an exhausted grid cannot repeat the same checkpoint without progress', async () => {
+  const typescript = `import { definePolicy } from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.grid', require: { grid: 'contract.proposer-grid' },
+  async run(ctx, state?: {cursor: number, done: boolean}) {
+    if (!state) return ctx.checkpoint({cursor: 4, done: false});
+    if (state.done) return {reached: false};
+    const point = await ctx.invoke('grid', {
+      parent: ctx.application.initialCandidate, cursor: state.cursor,
+    });
+    if (point.status === 'exhausted') return ctx.checkpoint(state);
+    return {reached: true};
+  },
+});`;
+  let calls = 0;
+  function run(source: string) {
+    const policy = new Policy(
+      { typescript: source },
+      { contracts: { contract: () => gridProposerContract } },
+    );
+    return policy.execute({
+      policyExecution: trust,
+      application: { initialCandidate: 'base' },
+      context: new RuntimeContext().extend({
+        signal: new AbortController().signal,
+      }),
+      async invoke() {
+        assert.equal(++calls, 1, 'the exhausted cursor was requested again');
+        return { status: 'exhausted', nextCursor: 4, totalCandidates: 4 };
+      },
+      async checkpoint() {},
+    });
+  }
+  await assert.rejects(run(typescript), /exhausted grid.*unchanged checkpoint/);
+  calls = 0;
+  assert.deepEqual(
+    await run(
+      typescript.replace(
+        'ctx.checkpoint(state)',
+        'ctx.checkpoint({...state, done: true})',
+      ),
+    ),
+    { reached: false },
+  );
+});
+
 test('static checks reject type errors, undeclared calls and incompatible revisions', async (t) => {
   const f = await managerFixture(async () => ({}), {
     plugins: [editor(async () => {})],
@@ -656,83 +702,6 @@ test('policy check validates the selected file without running it and missing se
     command('policy', 'check', other, '--recipe', path),
     /different Policy/,
   );
-  const cases = join(root, 'cases.yaml');
-  const args = ['policy', 'check', output, '--recipe', path, '--cases', cases];
-  const example = {
-    name: 'select trial',
-    initialCandidate: 'base',
-    checkpoints: 1,
-    calls: [
-      {
-        binding: 'driver',
-        input: { action: 'propose' },
-        output: { candidateRef: 'trial' },
-      },
-      {
-        binding: 'driver',
-        input: { action: 'evaluate', candidate: { candidateRef: 'trial' } },
-        output: {
-          candidateRef: 'trial',
-          measurementRef: 'winner',
-          baselineMeasurementRef: 'original',
-        },
-      },
-    ],
-    expect: {
-      candidateRef: 'trial',
-      measurementRef: 'winner',
-      baselineMeasurementRef: 'original',
-    },
-  };
-  await writeFile(cases, JSON.stringify({ cases: [example] }));
-  assert.deepEqual(JSON.parse((await command(...args)).stdout ?? '').cases, [
-    { name: example.name, calls: 2, checkpoints: 1 },
-  ]);
-  await assert.rejects(
-    command('policy', 'check', output, '--cases', cases),
-    /requires --recipe/,
-  );
-  for (const [patch, message] of [
-    [
-      { expect: { ...example.expect, baselineMeasurementRef: 'development' } },
-      /baselineMeasurementRef/,
-    ],
-    [{ calls: example.calls.slice(0, 1) }, /Unexpected call 2/],
-    [{ calls: [...example.calls, example.calls[0]] }, /Missing call 3/],
-    [
-      { calls: [{ ...example.calls[0], input: { action: 'wrong' } }] },
-      /unexpected input/,
-    ],
-    [{ checkpoints: 0 }, /Unexpected checkpoint/],
-    [{ checkpoints: 2 }, /Expected 2 checkpoints/],
-  ] as const) {
-    await writeFile(
-      cases,
-      JSON.stringify({ cases: [{ ...example, ...patch }] }),
-    );
-    await assert.rejects(
-      command(...args),
-      (error: unknown) =>
-        error instanceof Error &&
-        /select trial/.test(error.message) &&
-        error.cause instanceof Error &&
-        message.test(error.cause.message),
-    );
-  }
-  await writeFile(
-    path,
-    JSON.stringify({ ...recipe, budget: { operations: 2 } }),
-  );
-  await writeFile(cases, JSON.stringify({ cases: [example] }));
-  await assert.rejects(
-    command(...args),
-    (error: unknown) =>
-      error instanceof Error &&
-      error.cause instanceof Error &&
-      /at least 3 operations.*budget.operations=2/.test(error.cause.message),
-  );
-  await writeFile(cases, JSON.stringify({ cases: [] }));
-  await assert.rejects(command(...args), /policy cases/);
   await writeFile(path, JSON.stringify({ ...recipe, policy: undefined }));
   await assert.rejects(f.run(), /policy/);
   assert.equal(called, 0);

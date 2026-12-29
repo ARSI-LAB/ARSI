@@ -106,23 +106,7 @@ arsi policy check policy.ts --recipe recipe.yaml
 
 第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
 
-要在正式调用前检查决策分支，可以给可信的 TypeScript Policy 提供预设回包。
-
-```sh
-arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
-```
-
-参考[三个可运行用例](../../../skills/arsi/assets/minimal/policy-cases.yaml)。每个用例填写 `name`、`initialCandidate`、按顺序排列的 `calls` 和 `expect`。每次调用要写出准确的 `binding`、`input` 和 `output`。在 `expect` 中只列需要比对的顶层结果字段。`checkpoints` 是返回检查点的次数，默认零次。独立给出平局、正好达到阈值、复核失败、无可行候选等分支的预期。不同的正确算法也可能采用不同的调用顺序，用例应匹配预定流程。
-
-检查会执行 Policy 代码并校验插件契约，跳过业务插件调用和实验启动。
-
-- 对于 `proposer.grid`，预设回包必须与配置的网格点、参数、下一游标和总数一致。只有走到网格末尾才能返回耗尽。若紧接着重复同一个已耗尽的请求，用例检查失败。要提前覆盖耗尽分支，可给测试专用的 Recipe 配置较小的网格。
-- 对于 `selector.metric`，检查会核对分数、方向、阈值、平局规则和选中引用。重复测量的引用不能重复，每组只能有一个候选，选中组的引用必须保持原顺序。选择器会拒绝同一指标和统计量上相互冲突的限制，包括排他上限等于下限的情况。分组统计和未出现在回包中的指标仍需实际证据。
-- 新运行至少需要一次初始化、每个预设调用各一次操作，以及每个网格候选的提交操作。若仅这些操作就超出 `budget.operations`，用例会失败。真实插件可能消耗更多操作和评测预算。
-
-预设测量可以发现任务列表或并发度不一致。实际运行时才会核验已提交的测量、产生测量的调用尝试和比较键。
-
-要求交付同条件对照时，在 Recipe 中添加 `delivery: { candidateRef: /candidateRef, measurementRef: /measurementRef, baselineMeasurementRef: /baselineMeasurementRef }`。返回与最终结果使用同一负载的初始版测量。保留初始版时两者可以引用同一条测量。若允许无推荐且返回空引用，应省略强制交付要求，单独测试该分支。核验通过本身不能证明有收益。
+调用 `contract.proposer-grid` 时只传 `parent` 和 `cursor`，将 `path` 和 `searchSpace` 配置在 Recipe 中。网格返回 `exhausted` 后，请直接返回结果或推进状态。如果 TypeScript 分段仅查询一次已耗尽的网格，随后返回与上次完全相同的检查点，运行时会报错停止，避免在同一游标上继续消耗操作预算。
 
 ## YAML Policy 文件包含什么
 

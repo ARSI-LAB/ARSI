@@ -163,8 +163,6 @@ The Runtime checks `taskId` and `taskIds` against the configured dataset splits.
 
 **Memory and held-out data**
 
-A metric selection can cite a single measurement or a group of repeated measurements. If either side includes an excluded sample, Reflection withholds the scores, group and item statistics, explanation and nested Agent workspaces. The decision can still be visible. The `execution` view also omits selector scores, statistics and explanations for training samples.
-
 `excludeBindings: [memory]` removes consolidation receipts from the evidence window. With Memory enabled, Reflection can query both layers. The Runtime records activated changes automatically. Set `session.writers.reflection: true` in the Memory configuration for optional notes. Use separate libraries for isolated workloads. Empty Reflection windows skip generation.
 
 For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
@@ -196,8 +194,6 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
 
 Reflection processes authorized execution files one at a time. The default `training` view includes files that fit and records omissions in the evidence index. In `training-summary`, previews share the projection budget with feedback and the index. Use `budget.evidenceBytes` to lower the 64 MiB ceiling. On resume, Reflection reuses the saved snapshot for the same invocation. Later invocations use earlier snapshots to identify calls already observed.
-
-The Runtime reads child Agent traces one record at a time. If a deferred payload exceeds the remaining budget, the trace keeps its reference when space allows. Check the evidence index for `agent-trace-truncated`. The original trace stays intact.
 
 ## Integrate a custom plugin with Reflection
 

@@ -112,11 +112,11 @@ export interface EvolutionCycle {
   ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
-  includes(record: JsonObject): Promise<boolean>;
+  submission?(identity: string): JsonObject | undefined;
   parentsMatch(record: JsonObject): boolean;
   execute(cycle: EvolutionCycle): Promise<RuntimeEvolutionResult>;
 }
-/** Own the durable invocation boundary. Only a validated proposal may publish an activation. */
+/** Generation and publication have independent receipts. A generation cannot activate a Strategy. */
 export async function runEvolutionCycle(
   options: CycleOptions,
   kind: 'memory' | 'reflection',
@@ -146,10 +146,6 @@ export async function runEvolutionCycle(
   }
   let replay: JsonObject | undefined;
   for (const record of attempts) {
-    if (record.status === 'validated' && (await handler.includes(record))) {
-      replay = record;
-      break;
-    }
     if (record.configDigest !== config.digest) continue;
     if (
       (record.status === 'prepared' || record.status === 'validated') &&
@@ -173,8 +169,7 @@ export async function runEvolutionCycle(
       record.kind !== kind ||
       record.experimentId !== experimentId ||
       record.stepPath !== invocation.stepPath ||
-      (record.configDigest !== config.digest &&
-        !(record.status === 'validated' && (await handler.includes(record))))
+      record.configDigest !== config.digest
     )
       throw new Error(
         'Runtime evolution configuration or checkpoint is incompatible with this invocation',
@@ -236,7 +231,7 @@ export async function runEvolutionCycle(
             status === 'rejected' &&
             (typeof data.error === 'string' || kind === 'memory'),
         },
-        status === 'rejected' ? failures : undefined,
+        status === 'rejected' || status === 'submitted' ? failures : undefined,
       );
     return result;
   };
@@ -335,22 +330,21 @@ export async function runEvolutionCycle(
   };
   try {
     if (!prior) await save('started');
+    const priorSubmission = handler.submission?.(identity);
+    if (priorSubmission) return finish('submitted', priorSubmission);
     return await handler.execute(cycle);
   } catch (error) {
-    if (
-      persisted.status === 'validated' &&
-      (await handler.includes(persisted))
-    ) {
-      const result = await finish('activated', persisted);
-      context.signal.throwIfAborted();
-      return result;
-    }
+    if (error instanceof PersistenceError) throw error;
+    const submission = handler.submission?.(identity);
+    const submitted = submission
+      ? await finish('submitted', {
+          ...submission,
+          reason: 'Strategy submitted before the Reflection call ended',
+        })
+      : undefined;
     context.signal.throwIfAborted();
-    if (
-      error instanceof PersistenceError ||
-      (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
-    )
+    if (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
       throw error;
-    return finish('rejected', { error: errorText(error) });
+    return submitted ?? finish('rejected', { error: errorText(error) });
   }
 }

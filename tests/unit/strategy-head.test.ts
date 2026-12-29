@@ -82,6 +82,44 @@ test('one durable publication pairs a revision with migrated state and consumes 
     completed: 1,
   });
 });
+test('a lost submit confirmation is reconciled by proposal identity and exact contents', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'arsi-submit-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const facts = new FileFacts(dir);
+  const head = await StrategyHead.open(facts, 'exp');
+  await head.save({
+    revision: 'r0',
+    state: {},
+    bindings: {},
+    delivered: [],
+    completed: 0,
+  });
+  const write = facts.write.bind(facts);
+  let writes = 0;
+  facts.write = async (...args) => {
+    writes++;
+    await write(...args);
+    throw new Error('lost acknowledgement');
+  };
+  const proposal = {
+    id: 'p1',
+    revision: 'r1',
+    parent: 'r0',
+    sourceRef: 'artifact:1',
+  };
+  await head.submit(proposal);
+  const restored = await StrategyHead.open(facts, 'exp');
+  await restored.submit(proposal);
+  assert.equal(writes, 1);
+  assert.deepEqual(restored.submission('p1'), proposal);
+  await assert.rejects(
+    restored.submit({ ...proposal, sourceRef: 'artifact:2' }),
+    /pending/,
+  );
+  await restored.reject('p1', 'rejected');
+  assert.equal((await StrategyHead.open(facts, 'exp')).pending, undefined);
+});
+
 test('working snapshots reject non-JSON state, stale submissions and unrelated checkpoints', async () => {
   const store = new StrategyHead(undefined, async () => {});
   const active = {

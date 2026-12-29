@@ -60,9 +60,7 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
                 await ctx.artifacts.readJson(string(object(raw).resourceRef)),
               );
               const files = original.files.filter(
-                (f) =>
-                  f.path !== 'bindings.ts' &&
-                  f.path !== 'strategy.bindings.json',
+                (f) => f.path !== 'bindings.ts' && f.path !== 'config.json',
               );
               if (version < 4)
                 files.push({
@@ -72,6 +70,24 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
                   ).toString('base64'),
                   mode: 420,
                 });
+              files.push({
+                path: 'config.json',
+                mode: 420,
+                base64: Buffer.from(
+                  JSON.stringify({
+                    policy: {},
+                    bindings:
+                      version < 4
+                        ? {
+                            evaluator: {
+                              plugin: version < 3 ? 'local.one' : 'local.two',
+                              config: {},
+                            },
+                          }
+                        : {},
+                  }),
+                ).toString('base64'),
+              });
               const draft = { ...original, files };
               for (const name of ['checkStrategy', 'submitStrategy']) {
                 const { result } =
@@ -84,6 +100,8 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
                 if (result.ok !== true)
                   diagnostics.push(JSON.stringify(result));
               }
+              if (version === 1)
+                throw new Error('Agent failed after submission');
               return {
                 status: 'no-change',
                 proposal: null,
@@ -125,6 +143,24 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
     (c) => c.bindingId === 'evaluator',
   );
   assert.equal(new Set(calls.map((c) => c.policyRevisionRef)).size, 3);
+  const runs = await facts.list('evolution-runs');
+  assert.deepEqual(
+    runs.map((r) => r.status),
+    Array(4).fill('submitted'),
+  );
+  const failed = (await facts.list('calls')).find(
+    (c) => c.bindingId === '_reflection' && c.status === 'failed',
+  );
+  assert.match(String(failed?.error), /Agent failed after submission/);
+  const reviews = await f.manager.observations.evolution('test', 'revisions');
+  assert.deepEqual(
+    reviews.map((r) => r.status),
+    Array(4).fill('activated'),
+  );
+  assert.equal(
+    reviews.find((r) => r.callId === failed?.callId)?.strategyVersion,
+    calls[0]!.policyRevisionRef,
+  );
   const active = object((await facts.read('checkpoints', 'test')).active);
   assert.deepEqual(active.bindings, {});
   const target = join(dir, 'exported');

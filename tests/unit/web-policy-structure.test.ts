@@ -23,7 +23,11 @@ import {
 } from '../../src/entries/web/server.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
-import { parseEvolution } from '../../web/api/evolution-client.js';
+import { StrategyHead } from '../../src/runtime/policy/strategy-head.js';
+import {
+  completedEvolution,
+  parseEvolution,
+} from '../../web/api/evolution-client.js';
 import { parsePolicyStructure } from '../../web/api/observation-client.js';
 
 const privateValue = 'snapshot-private-token';
@@ -176,6 +180,95 @@ test('Strategy trace joins recorded Sessions and versions without loading source
       }),
     /Invalid text/,
   );
+});
+
+test('a submission keeps its own decision through repeated contents, replacement and rollback', async (t) => {
+  const { server, facts } = await fixture(t);
+  const base = {
+    revision: 'r0',
+    state: {},
+    bindings: {},
+    delivered: [],
+    completed: 0,
+  };
+  const head = await StrategyHead.open(facts, experimentId);
+  await head.save(base);
+  async function submit(id: string, revision: string) {
+    const parent = head.active!.revision;
+    await facts.write('evolution-runs', id, {
+      experimentId,
+      evolutionId: id,
+      kind: 'reflection',
+      parentRef: parent,
+      // The agent final receipt may not have committed after submitStrategy.
+      status: 'prepared',
+    });
+    await head.submit({
+      id,
+      revision,
+      parent,
+      sourceRef: privateValue,
+      changes: ['policy.ts'],
+    });
+  }
+  await submit('invalid', 'r1');
+  await head.reject('invalid', 'Migration failed');
+  for (let i = 1; i <= 3; i++) {
+    await submit('p' + i, 'r' + i);
+    await head.activate('p' + i, { ...base, revision: 'r' + i });
+  }
+  await submit('replaced', 'r4');
+  await head.replace('r3', { ...base, revision: 'r4' });
+  await head.rollback();
+  const reopened = await StrategyHead.open(facts, experimentId);
+  await assert.rejects(
+    reopened.submit({
+      id: 'replaced',
+      parent: 'r3',
+      revision: 'r4',
+      sourceRef: privateValue,
+    }),
+    /settled/,
+  );
+  const expected = {
+    invalid: 'rejected',
+    p1: 'activated',
+    p2: 'activated',
+    p3: 'activated',
+    replaced: 'superseded',
+  };
+  const response = await server.inject(endpoint);
+  assert.equal(response.statusCode, 200, response.body);
+  assert.ok(!response.body.includes(privateValue));
+  const model = parsePolicyStructure(response.json());
+  assert.equal(model.active, 'r3');
+  assert.deepEqual(
+    Object.fromEntries(model.reviews.map((r) => [r.id, r.status])),
+    expected,
+  );
+  assert.equal(
+    model.reviews.find((r) => r.id === 'invalid')?.reason,
+    'Migration failed',
+  );
+  const filtered = parsePolicyStructure(
+    (await server.inject(endpoint + '?revision=r1')).json(),
+  );
+  assert.deepEqual(filtered.reviews.map((r) => r.id).sort(), [
+    'invalid',
+    'p1',
+    'p2',
+  ]);
+  const response2 = await server.inject(
+    '/api/observation/experiments/' + experimentId + '/revisions',
+  );
+  assert.ok(!response2.body.includes(privateValue));
+  const records = parseEvolution(response2.json());
+  assert.deepEqual(
+    Object.fromEntries(records.map((r) => [r.id, r.status])),
+    expected,
+  );
+  assert.equal(records.filter(completedEvolution).length, 5);
+  assert.equal(records.find((r) => r.id === 'p1')?.strategyVersion, 'r1');
 });
 
 test('historical calls are readable without inferring Sessions from the retired Policy syntax', async (t) => {

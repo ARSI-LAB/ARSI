@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { randomUUID } from 'node:crypto';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import {
   canonical,
@@ -65,6 +66,27 @@ function proposal(value: unknown): PendingRevision {
     revision: string(v.revision),
     sourceRef: string(v.sourceRef),
   };
+}
+
+/** Resolve submission receipts by operation ID. Revision contents can recur after rollback. */
+export function strategySubmission(
+  head: JsonObject | null,
+  id: string,
+): JsonObject | undefined {
+  if (!head || head.schemaVersion !== version) return;
+  const pending = head.pending && object(head.pending);
+  if (pending && pending.id === id) return { ...pending, status: 'pending' };
+  const decisions = head.decisions;
+  if (
+    decisions &&
+    typeof decisions === 'object' &&
+    !Array.isArray(decisions) &&
+    Object.hasOwn(decisions, id)
+  )
+    return object(decisions[id]);
+  // Older checkpoints may only retain the most recent decision.
+  const last = head.decision && object(head.decision);
+  if (last && last.id === id) return last;
 }
 
 /** A single writer under the experiment execution lock. Each decision is one journal event. */
@@ -133,19 +155,69 @@ export class StrategyHead {
       throw new Error('Checkpoint belongs to another Revision');
     await this.commit({ active: snapshot(current) });
   }
+  submission(id: string): PendingRevision | undefined {
+    const receipt = strategySubmission(this.record, id);
+    if (!receipt?.sourceRef) return;
+    const { status: _status, at: _at, reason: _reason, ...submitted } = receipt;
+    return proposal(submitted);
+  }
   async submit(next: PendingRevision): Promise<void> {
     if (this.pending && canonical(this.pending) === canonical(next)) return;
     if (this.pending) throw new Error('A pending revision already exists');
+    if (strategySubmission(this.record, next.id))
+      throw new Error('Submission already settled: ' + next.id);
     if (next.parent !== this.active?.revision || next.parent === next.revision)
       throw new Error('Stale submission parent or unchanged revision');
     await this.commit({ pending: proposal(next) });
   }
+  /** The decision, consumed proposal and matching checkpoint share one publication. */
+  private async decide(
+    decision: JsonObject,
+    next?: StrategySnapshot,
+  ): Promise<void> {
+    const at = new Date().toISOString();
+    const decisions = { ...object(this.record.decisions ?? {}) };
+    const pending = this.pending;
+    if (pending) {
+      decisions[pending.id] = {
+        ...pending,
+        at,
+        ...(decision.id === pending.id
+          ? decision
+          : {
+              status: 'superseded',
+              reason:
+                decision.status === 'replaced'
+                  ? 'Superseded by manual replacement'
+                  : 'Superseded by rollback',
+            }),
+      };
+    }
+    if (!decision.id && next) {
+      const id = 'manual-' + randomUUID();
+      decisions[id] = {
+        id,
+        at,
+        ...decision,
+        parent: this.active!.revision,
+        sourceRef: next.sourceRef ?? null,
+      };
+    }
+    await this.commit({
+      ...(next
+        ? {
+            active: snapshot(next),
+            previous: decision.status === 'rolled-back' ? null : this.active!,
+          }
+        : {}),
+      pending: null,
+      decision,
+      decisions,
+    });
+  }
   async reject(id: string, reason: string): Promise<void> {
     if (this.pending?.id !== id) throw new Error('Unknown pending revision');
-    await this.commit({
-      pending: null,
-      decision: { id, status: 'rejected', reason },
-    });
+    await this.decide({ id, status: 'rejected', reason });
   }
   async activate(id: string, next: StrategySnapshot): Promise<void> {
     if (
@@ -154,12 +226,10 @@ export class StrategyHead {
       this.pending.revision !== next.revision
     )
       throw new Error('Unknown pending revision');
-    await this.commit({
-      active: snapshot(next),
-      previous: this.active,
-      pending: null,
-      decision: { id, status: 'activated', revision: next.revision },
-    });
+    await this.decide(
+      { id, status: 'activated', revision: next.revision },
+      next,
+    );
   }
   /** Manual recovery supersedes any pending proposal only once preparation succeeds. */
   async replace(parent: string, next: StrategySnapshot): Promise<void> {
@@ -169,20 +239,13 @@ export class StrategyHead {
       next.revision === parent
     )
       throw new Error('Invalid manual replacement parent');
-    await this.commit({
-      active: snapshot(next),
-      previous: this.active,
-      pending: null,
-      decision: { status: 'replaced', revision: next.revision },
-    });
+    await this.decide({ status: 'replaced', revision: next.revision }, next);
   }
   async rollback(): Promise<void> {
     if (!this.previous) throw new Error('No previous Strategy checkpoint');
-    await this.commit({
-      active: this.previous,
-      previous: null,
-      pending: null,
-      decision: { status: 'rolled-back', revision: this.previous.revision },
-    });
+    await this.decide(
+      { status: 'rolled-back', revision: this.previous.revision },
+      this.previous,
+    );
   }
 }

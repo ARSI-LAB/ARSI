@@ -16,6 +16,7 @@ import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
 import { redactText, payloadSecrets } from '../../shared/secrets.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { strategySubmission } from '../policy/strategy-head.js';
 import type { ExperimentReader } from '../storage/experiment-reader.js';
 
 function fields(value: JsonValue | undefined): JsonObject {
@@ -35,25 +36,23 @@ export async function strategyCheckpoint(
 export function strategyReview(
   row: JsonObject,
   head: JsonObject | null,
-): { status: string; reason: string | null } {
-  const decision = fields(head?.decision);
-  const status = typeof row.status === 'string' ? row.status : 'unknown';
-  const reason = typeof row.reason === 'string' ? row.reason : null;
-  if (status !== 'submitted' || typeof row.revision !== 'string')
-    return { status, reason };
-  if (fields(head?.pending).id === row.evolutionId)
-    return { status: 'pending', reason };
-  if (decision.id === row.evolutionId && decision.status === 'rejected')
-    return {
-      status: 'rejected',
-      reason: typeof decision.reason === 'string' ? decision.reason : reason,
-    };
-  if (
-    fields(head?.active).revision === row.revision ||
-    fields(head?.previous).revision === row.revision
-  )
-    return { status: 'activated', reason };
-  return { status, reason };
+): Omit<PolicyStructure['reviews'][number], 'id'> {
+  const receipt =
+    typeof row.evolutionId === 'string'
+      ? strategySubmission(head, row.evolutionId)
+      : undefined;
+  const text = (value: JsonValue | undefined) =>
+    typeof value === 'string' ? value : null;
+  const changes = receipt?.changes ?? row.changes;
+  return {
+    status: text(receipt?.status ?? row.status) ?? 'unknown',
+    reason: text(receipt?.reason ?? row.reason),
+    revision: text(receipt?.revision ?? row.revision),
+    parent: text(receipt?.parent ?? row.parentRef),
+    changes: Array.isArray(changes)
+      ? changes.filter((v): v is string => typeof v === 'string')
+      : [],
+  };
 }
 
 /** Project execution facts only. State, call payloads and Strategy files stay private. */
@@ -145,16 +144,16 @@ export async function queryPolicyStructure(
   for await (const row of reader.compact('evolution-runs')) {
     if (row.kind !== 'reflection' || typeof row.evolutionId !== 'string')
       continue;
-    if (selected && row.revision !== selected && row.parentRef !== selected)
-      continue;
     const review = strategyReview(row, current);
+    if (selected && review.revision !== selected && review.parent !== selected)
+      continue;
     model.reviews.push({
       id: redact(row.evolutionId),
       status: redact(review.status),
-      parent: text(row.parentRef),
-      revision: text(row.revision),
+      parent: text(review.parent),
+      revision: text(review.revision),
       reason: text(review.reason),
-      changes: labels(row.changes),
+      changes: review.changes.map(redact),
     });
   }
   if (!current)

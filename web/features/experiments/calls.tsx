@@ -330,11 +330,11 @@ function CallPayload({
               {current.policyRevisionRef &&
               current.policyRevisionRef !== current.revisionRef ? (
                 <>
-                  <dt>Policy revision</dt>
+                  <dt>Strategy revision</dt>
                   <dd>
                     <a
                       className="text-link"
-                      href={route(id, 'evolution', undefined, undefined, {
+                      href={route(id, 'policy', undefined, undefined, {
                         revision: current.policyRevisionRef,
                       })}
                     >

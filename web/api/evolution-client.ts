@@ -18,7 +18,9 @@ export function completedEvolution(
   return (
     record.kind !== 'initial' &&
     !record.inProgress &&
-    ['activated', 'updated', 'no-change', 'rejected'].includes(record.status)
+    ['activated', 'updated', 'no-change', 'rejected', 'superseded'].includes(
+      record.status,
+    )
   );
 }
 

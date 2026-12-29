@@ -222,6 +222,8 @@ Run from an experiment workspace that already contains `.rsi/`. Browsing saved r
 
 Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. In **Evolution**, select a Strategy proposal to see its activation status and follow the link to calls recorded under that version. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
 
+The Runtime tracks each submitted proposal by its operation ID. A failure in the Agent's final response after submission leaves the proposal pending. A later decision records `activated`, `rejected`, or `superseded` when replacement or rollback cancels a pending proposal. The dashboard counts only confirmed activations as applied, even when several proposals contain the same files.
+
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
 Measurement details show each recorded item's full identifier, subject kind, status, coverage, and metrics. Failed, cancelled, and unknown items show no valid score rather than a numeric result. Missing item evidence is reported explicitly; a successful zero score remains zero.

@@ -75,15 +75,21 @@ test('Reflection submits after four trials, hands off after five and consumes th
                 const tree = {
                   ...original,
                   files: original.files.filter(
-                    (file) =>
-                      !['policy.ts', 'strategy.bindings.json'].includes(
-                        file.path,
-                      ),
+                    (file) => !['policy.ts', 'config.json'].includes(file.path),
                   ),
                 };
                 for (const [path, text] of [
                   ['policy.ts', replacement],
                   ['bindings.ts', plugin],
+                  [
+                    'config.json',
+                    JSON.stringify({
+                      policy: {},
+                      bindings: {
+                        trial: { plugin: 'local.trial', config: {} },
+                      },
+                    }),
+                  ],
                 ] as const)
                   tree.files.push({
                     path,

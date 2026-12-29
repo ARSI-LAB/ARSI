@@ -52,9 +52,7 @@ export function reflect(
 ): Promise<RuntimeEvolutionResult> {
   const { context, config } = options;
   return runEvolutionCycle(options, 'reflection', {
-    async includes(record) {
-      return record.revision === head.active?.revision;
-    },
+    submission: (id) => head.submission(id),
     parentsMatch(record) {
       return record.parentRef === snapshot.revision;
     },
@@ -151,7 +149,7 @@ export function reflect(
         parentRef: snapshot.revision,
       });
       const result = object(await cycle.invoke(input, validate));
-      const pending = readPending(head);
+      const pending = head.submission(cycle.identity);
       if (!pending)
         return cycle.finish('no-change', {
           reason:
@@ -165,8 +163,4 @@ export function reflect(
       });
     },
   });
-}
-
-function readPending(head: StrategyHead): StrategyHead['pending'] {
-  return head.pending;
 }

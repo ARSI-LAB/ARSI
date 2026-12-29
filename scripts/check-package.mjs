@@ -186,7 +186,11 @@ try {
     } else {
       assert.match(
         detail,
-        args[0] === 'memory' ? /<versionID>/ : /<revisionID>/,
+        args[0] === 'memory'
+          ? /<versionID>/
+          : args[1] === 'export'
+            ? /<experiment-id>/
+            : /<revisionID>/,
       );
       assert.match(detail, /--to <directory>/);
     }
@@ -212,20 +216,67 @@ try {
   });
   assert.match(binHelp, /list \[kind\]/);
 
+  const strategyCLI = (...args) =>
+    JSON.parse(
+      execFileSync(process.execPath, [command, ...args], {
+        env: consumerEnv,
+        cwd: consumer,
+        encoding: 'utf8',
+        timeout: 60000,
+        stdio: ['ignore', 'pipe', 'inherit'],
+      }),
+    );
+  const templates = strategyCLI('list', 'recipes');
+  assert.equal(templates.length, 6);
+  const template = strategyCLI(
+    'recipe',
+    'export',
+    'recipe.skill-search',
+    '--to',
+    'template',
+  );
+  const pluginDirs = template.pluginDirs.flatMap((path) => [
+    '--plugin-dir',
+    path,
+  ]);
+  assert.equal(
+    strategyCLI(
+      'policy',
+      'check',
+      'template/policy',
+      '--recipe',
+      template.recipe,
+      ...pluginDirs,
+    ).valid,
+    true,
+  );
+  strategyCLI('run', template.recipe, '--id', 'directory-demo', ...pluginDirs);
+  const exported = strategyCLI(
+    'reflection',
+    'export',
+    'directory-demo',
+    '--to',
+    'copy',
+    ...pluginDirs,
+  );
+  assert.equal(
+    strategyCLI(
+      'policy',
+      'check',
+      exported.directory,
+      '--trust-strategy',
+      ...pluginDirs,
+    ).id,
+    'policy.skill-search',
+  );
+
   const doctorExtension = join(consumer, 'doctor-extension');
   await mkdir(doctorExtension);
   await writeFile(join(doctorExtension, 'input.txt'), 'doctor-ready');
+
   await writeFile(
-    join(doctorExtension, 'policy.json'),
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'consumer.doctor',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { custom: { contract: 'contract.proposer' } },
-      steps: [],
-      output: {},
-    }),
+    join(doctorExtension, 'policy.ts'),
+    "export default {id:'consumer.doctor',require:{custom:'contract.proposer'},async run(){return {}}};",
   );
   const doctorRecipePath = join(doctorExtension, 'recipe.json');
   await writeFile(
@@ -279,7 +330,7 @@ export function register(registry){
   id:'consumer.doctor-application',contract:applicationContract,configSchema:{type:'object'},
   async create(){return {execute:unexpected,async dispose(){}};},
  });
- registry.registerPolicy('consumer.doctor',fileURLToPath(new URL('./policy.json',import.meta.url)));
+ registry.registerPolicy('consumer.doctor',fileURLToPath(new URL('./',import.meta.url)));
 }
 `,
   );
@@ -492,13 +543,13 @@ export function register(registry) {
     configSchema: { type: 'object' },
     async create() { return { async execute(input) { return input; }, async dispose() {} }; },
   });
-  registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
+  registry.registerPolicy('external.policy', fileURLToPath(new URL('./', import.meta.url)));
 }
 `,
   );
   await writeFile(
-    join(extension, 'policy.yaml'),
-    'schemaVersion: rsi.policy/v1\nid: external.policy\ninput_schema: { type: object }\noutput_schema: { type: object }\nsteps: []\noutput: {}\n',
+    join(extension, 'policy.ts'),
+    "export default {id:'external.policy',async run(){return {}}};",
   );
   const externalCatalog = JSON.parse(
     execFileSync(
@@ -731,7 +782,6 @@ export function register(registry){
     join(consumer, 'consume.mjs'),
     `
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import {readFile,realpath,stat,writeFile,mkdir} from 'node:fs/promises';
 import {dirname,isAbsolute,relative,resolve,sep} from 'node:path';
 import {createRequire} from 'node:module';
@@ -784,10 +834,12 @@ for(const [id,template] of [
 assert.equal(runtime.context.traceId,'consumer');
 const authoring = await import('arsi/policy');
 assert.equal(typeof authoring.definePolicy,'function');
-const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;await ctx.session.start('first');await ctx.memory.write({id:'plan',text:'Test the public SDK.'});await ctx.session.end();return ctx.checkpoint({value:ctx.config.value});}});"});
-assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
-const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
-assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
+const standalone=resolve('installed-policy');
+await mkdir(standalone);
+await writeFile(resolve(standalone,'helper.ts'),'export const answer=9;');
+await writeFile(resolve(standalone,'policy.ts'),"import {definePolicy} from 'arsi/policy'; import {answer} from './helper.js'; export default definePolicy({id:'installed.ts',config:{value:answer},async run(ctx){await ctx.session.run('trial',async()=>{ctx.state.n=ctx.config.value;});return {value:ctx.state.n}}});");
+const tsPolicy=await Policy.load(standalone,runtime.registry,{trust:'strategy'});
+assert.deepEqual(await tsPolicy.execute({application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, source imports and Runtime run outside the checkout');
 try {
  let harnessRecipe;
  for(const name of ['dsh-harness2','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
@@ -809,68 +861,6 @@ try {
  }
  const installed=new URL('./node_modules/arsi/dist/src/',import.meta.url);
  const {validate}=await import(new URL('shared/schema.js',installed));
- const {buildPlugin}=await import(new URL('runtime/services/plugin-execution/build.js',installed));
- const generated=await buildPlugin({files:{'index.ts':\`import {defineContract,type OperationDefinition} from 'arsi/contracts';
- export default {id:'consumer.probe',configSchema:true,capabilities:{services:[]},
- contract:defineContract({id:'probe',input_schema:true,output_schema:{type:'number'}}),
- async create(){return {async execute(){return process.pid},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:process.pid}]},AbortSignal.timeout(20000));
- assert.equal(generated.metadata.id,'consumer.probe');
- assert.equal(generated.isolation.backend,'in-process');
- const {resolvePluginSource,privateSource}=await import(new URL('runtime/loaders/plugin-sources.js',installed));
- const originalProposer=runtime.registry.get('proposer.agent');
- const originalIdentity=runtime.registry.identity(originalProposer.id);
- const snapshot=await resolvePluginSource(originalProposer.id,originalIdentity);
- {
- const copy=privateSource(snapshot,['src/shared/excerpt.ts']);
- copy.files['internal/src/shared/excerpt.ts']="export function excerpt(text:string,limit:number){return 'private consumer excerpt'}";
- copy.files['index.ts']=copy.files['index.ts'].replace('services:[],bindings:{}',"services:['readEvidence','readCandidate','applicationMetadata','proposeCandidate','invokeAgent'],bindings:{agentRef:'contract.agent'}");
- copy.files['task.md']='consumer task';
- const config={prompt:'task.md',agentRef:'agent',evidenceView:'training-summary'};
- const signal=AbortSignal.timeout(30000);
- const built=await buildPlugin({files:copy.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},resources:['task.md'],config},signal);
- const {pluginExecutor}=await import(new URL('runtime/services/plugin-execution/executor.js',installed));
- const worker=await pluginExecutor.prepare(built,{config,binding:'proposer',experimentId:'consumer',timeoutMs:10000},signal);
- try{
- const result=await worker.execute({id:'probe',input:{parent:'parent',goal:'test',evidenceRefs:[]},signal,service:async(method,args)=>{
- switch(method){
- case 'readCandidate':return {ref:'parent',parentRef:null,experimentId:'consumer',artifactRef:'artifact:parent'};
- case 'readArtifact':return {kind:'file-tree',files:[]};
- case 'applicationMetadata':return {target:{}};
- case 'invokeAgent':assert.match(args[1].message,/private consumer excerpt/);return {text:JSON.stringify({rationale:'edited',edits:[]})};
- default:throw new Error('Unexpected Worker call '+method);
- }
- }});
- assert.equal(result.rationale,'edited');
- }finally{await worker.dispose();}
- }
- const copied=privateSource(snapshot,['src/shared/excerpt.ts']);
- copied.files['internal/src/shared/excerpt.ts']="export function excerpt(){return 'private consumer'}";
- copied.files['src/plugins/proposer-agent/service.ts']="import {excerpt} from '../../../internal/src/shared/excerpt.js';export const createProposerAgent=async()=>({dispose:async()=>{},execute:async()=>({status:'no-change' as const,candidateRef:'parent',diffRef:null,rationale:excerpt()})})";
- const samples=[{input:{parent:'parent',goal:'test',evidenceRefs:[]},output:{status:'no-change',candidateRef:'parent',diffRef:null,rationale:'private consumer'}}];
- const modified=await buildPlugin({files:copied.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},config:{prompt:'prompt.md'},samples},AbortSignal.timeout(30000));
- assert.deepEqual(modified.metadata.contract,originalProposer.contract);
- assert.equal(modified.metadata.id,originalProposer.id);
- const replacement=await buildPlugin({files:{'index.ts':"import {proposerContract} from 'arsi/contracts';export default {id:'new.proposer',contract:proposerContract,configSchema:true,capabilities:{services:[]},async create(){return {async dispose(){},async execute(){return {status:'no-change',candidateRef:'parent',diffRef:null,rationale:'new'}}}}}"},samples:[{input:samples[0].input,output:{...samples[0].output,rationale:'new'}}]},AbortSignal.timeout(30000));
- assert.notEqual(modified.metadata.id,replacement.metadata.id);
- assert.deepEqual(modified.metadata.contract,replacement.metadata.contract);
- assert.equal((await resolvePluginSource(originalProposer.id,originalIdentity)).sourceDigest,snapshot.sourceDigest);
- assert.equal(runtime.registry.identity(originalProposer.id),originalIdentity);
- const {portablePlugin,writePluginPackage,loadPluginPackage,rebuildPlugin}=await import(new URL('runtime/evolution/portable-plugin.js',installed));
- const {exportStrategy}=await import(new URL('runtime/evolution/portable.js',installed));
- const {loadStrategy}=await import(new URL('runtime/loaders/strategy.js',installed));
- const {digest:hashContent}=await import(new URL('shared/json.js',installed));
- const payload=portablePlugin(modified);
- const packageGrants={grant:{services:[],invoke:[]},runtime:{execution:{trust:'cooperative',minimumIsolation:[]},maxAddedBindings:0,workerTimeoutSeconds:20,npm:{yaml:'2.9.1',ajv:'8.20.0'}},config:{prompt:'prompt.md'}};
- const single=resolve('plugin-standalone');
- await writePluginPackage(single,payload);
- const restoredPlugin=await loadPluginPackage(single,packageGrants);
- assert.deepEqual(restoredPlugin.metadata,modified.metadata);
- const packageKey=hashContent(payload);
- const portableFolder=resolve('strategy-import');
- const portableSelection={package:portableFolder};
- await exportStrategy({schemaVersion:'rsi.strategy/v2',policyId:'policy.wikiskill',revision:'revision-'+packageKey,body:{},triggers:{},tree:{kind:'file-tree',files:[]},bindings:{},plugins:{proposer:{package:packageKey,contract:modified.metadata.contract,config:packageGrants.config}},packages:{[packageKey]:payload}},portableFolder);
- const loadedSelection=await loadStrategy(portableSelection,process.cwd(),process.cwd());
- assert.equal((await rebuildPlugin(loadedSelection.manifest.packages[packageKey],packageGrants)).digest,restoredPlugin.digest);
  assert.equal(operatorProposerContract.id,'contract.proposer-operator');
  const firstProposal={action:'propose',phase:'static',entryCandidateRef:'entry',baselineMeasurementRef:'baseline',attempt:1,goal:'Improve',analysisRef:null,historyRef:null};
  const repairProposal={action:'repair',phase:'static',failedCandidateRef:'failed',measurementRef:'measurement',analysisRef:'analysis',historyRef:null,attempt:1,repairIndex:1,goal:'Repair'};
@@ -900,7 +890,7 @@ try {
  assert.equal(await readFile(prompt,'utf8'),${JSON.stringify(reflectionPrompt)});
  const skill=new URL('../skills/arsi/',installed);
  assert.ok((await readFile(new URL('SKILL.md',skill),'utf8')).includes('references/typescript-policy.md'));
- assert.ok((await readFile(new URL('references/typescript-policy.md',skill),'utf8')).includes('candidate/policy/policy.ts'));
+ assert.ok((await readFile(new URL('references/typescript-policy.md',skill),'utf8')).includes('policy.ts'));
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));
@@ -911,18 +901,19 @@ try {
   const goalFile=fileURLToPath(new URL('plugins/reflection-agent/goals/'+goal+'/prompt.md',installed));
   const recipe={...harnessRecipe};
   const configFile=resolve(${JSON.stringify(outside)},'reflection-config-'+goal+'.json');
-  await writeFile(configFile,JSON.stringify({trigger:{on:'loop'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
+  await writeFile(configFile,JSON.stringify({trigger:{on:'session-completed'},goal:goalFile,implementation:{config:{agentRef:'agent'}}}));
   recipe.reflection={configFile};
   const path=resolve(${JSON.stringify(outside)},'reflection-'+goal+'.json');
   await writeFile(path,JSON.stringify(recipe));
   const configuration=(await Recipe.load(path,runtime.registry)).reflection;
-  assert.deepEqual(configuration.targets,{domainProposer:{resources:['/prompt']}},'the Recipe grants only its named Reflection resource');
+  assert.equal(configuration.trigger.on,'session-completed');
   assert.equal(configuration.goal,await readFile(goalFile,'utf8'),'explicit installed goal selection loads contents');
   assert.equal(await realpath(configuration.config.prompt),await realpath(prompt),'installed generic prompt is the default');
  }
  for(const id of runtime.registry.catalog().policies){
   const path=await packageResource(runtime.registry.policy(id)),policy=await Policy.load(path,runtime.registry);
-  assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
+  assert.ok((await readFile(await packageResource(resolve(path,'policy.ts')),'utf8')).includes('definePolicy'));
+  assert.equal(policy.id,id);
   if(id==='policy.memory.dreaming'){
    assert.equal(policy.requirements.stage.id,'contract.memory.stage');
    for(const name of ['lead_system','analyzer_system','organizer_system']){
@@ -939,33 +930,30 @@ try {
   }
   assert.deepEqual(runtime.registry.get('proposer.agent').contract,proposerContract);
   for (const module of [policy.defaults.memory,policy.defaults.reflection]) {
-    if(module?.configFile)assert.ok((await readFile(await packageResource(resolve(dirname(path),module.configFile)),'utf8')).length);
+    if(module?.configFile)assert.ok((await readFile(await packageResource(resolve(path,module.configFile)),'utf8')).length);
   }
   const bindings=policy.defaults.bindings??{};
   for(const binding of Object.values(bindings)){
-   if(binding.config?.prompt)assert.ok((await readFile(await packageResource(resolve(dirname(path),binding.config.prompt)),'utf8')).length);
+   if(binding.config?.prompt)assert.ok((await readFile(await packageResource(resolve(path,binding.config.prompt)),'utf8')).length);
    for(const skill of binding.config?.skills??[]){
-    const resource=await packageResource(resolve(dirname(path),skill));
+    const resource=await packageResource(resolve(path,skill));
     assert.ok((await readFile(await packageResource((await stat(resource)).isDirectory()?resolve(resource,'SKILL.md'):resource),'utf8')).length);
    }
   }
   if(id==='policy.operator-search'){
-   for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(dirname(path),resource)),'utf8')).length);
+   for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(path,resource)),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
    for(const directory of ['prompts-triton','prompts-ascendc']){
     for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
-     assert.ok((await readFile(await packageResource(resolve(dirname(path),directory,stage+'.md')),'utf8')).trim().length);
+     assert.ok((await readFile(await packageResource(resolve(path,directory,stage+'.md')),'utf8')).trim().length);
     }
    }
   }
  }
  register(runtime.registry);
- const policyPath=resolve(${JSON.stringify(outside)},'consumer-policy.yaml');
- await writeFile(policyPath,JSON.stringify({
-  schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},
-  require:{worker:{contract:contract.id},unused:{contract:contract.id}},
-  steps:[{id:'first',type:'invoke',use:'worker',with:{}},{id:'second',type:'invoke',use:'worker',with:{}}],output:{}
- }));
+ const policyPath=resolve(${JSON.stringify(outside)},'consumer-policy');
+ await mkdir(policyPath);
+ await writeFile(resolve(policyPath,'policy.ts'),"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'consumer.policy',require:{worker:'"+contract.id+"',unused:'"+contract.id+"'},async run(ctx){await ctx.invoke('worker',{});await ctx.invoke('worker',{});return {}}});");
  runtime.registry.registerPolicy('consumer.policy',policyPath);
  const recipePath=resolve(${JSON.stringify(outside)},'consumer-recipe.yaml');
  await writeFile(recipePath,JSON.stringify({
@@ -976,6 +964,11 @@ try {
  }));
  const experiment=await runtime.manager.run(recipePath,{id:'consumer.experiment'});
  assert.equal(experiment.status,'succeeded');assert.equal(experiment.recipeId,'consumer.recipe');
+ const exported=await runtime.manager.exportStrategy('consumer.experiment',resolve('exported-strategy'));
+ const copied=await Recipe.fromJSON({schemaVersion:'rsi.recipe/v1',id:'copy',policy:{path:exported.directory},policyExecution:{trust:'strategy'},application:{plugin:'consumer.application'},memory:false,reflection:false},runtime.registry);
+ assert.equal(copied.bindings.worker.pluginId,'consumer.worker');
+ assert.equal(copied.policy.id,'consumer.policy');
+ await copied.localRegistry?.dispose();
  assert.equal(creations,1);assert.equal(disposals,1);
  assert.deepEqual(applicationDisposals,[2]);
  assert.deepEqual(deliveries,[1,1]);assert.deepEqual(admissions,['worker','worker']);
@@ -1112,17 +1105,15 @@ import type { IterativeProposerInput as ContractIterativeProposerInput, Iterativ
 import { runtimeEvolutionFileSchema, type RuntimeEvolutionTrigger, type RuntimeEvolutionDeclaration } from 'arsi';
 import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema } from 'arsi/contracts';
 export const evolutionSchemas = [runtimeEvolutionFileSchema('reflection'), runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema];
-import type { PluginRuntime, EvaluationProtocol, EvolutionScope } from 'arsi/contracts';
-export type ConsumerTrust = [PluginRuntime,EvaluationProtocol,EvolutionScope];
+import type { EvaluationProtocol } from 'arsi/contracts';
+export type ConsumerTrust = [RecipeDeclaration['permissions'],EvaluationProtocol];
 import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryConsolidatedEvent, MemoryOutput } from 'arsi/contracts';
-export const reflectionFile:ReflectionConfiguration={targets:{include:{proposer:['prompt']}}};
-export const strategyFile:ReflectionConfiguration={trigger:{on:'before-step',step:'propose'},targets:{policy:true,state:true,triggers:['reflection'],config:'*'}};
-export const parameterFile:ReflectionConfiguration={targets:{parameters:{sampler:{'/enabled':{},'/mode':{enum:['fast','precise']}}}}};
+export const reflectionFile:ReflectionConfiguration={trigger:{on:'session-completed',every:1}};
 export function readTrainingFiles(context:RuntimeContext,refs:string[]) {
  const view:RuntimeEvolutionEvidenceView='training';
  return context.readEvidence(refs,{view,format:'files'});
 }
-export const trigger: RuntimeEvolutionTrigger = { on:'loop',every:1 };
+export const trigger: RuntimeEvolutionTrigger = { on:'session-completed',every:1 };
 export const memory:RuntimeEvolutionDeclaration = { configFile:'./memory.yaml' };
 export const reflection:RuntimeEvolutionDeclaration = true;
 export const modules:Pick<RecipeDeclaration,'memory'|'reflection'>={memory,reflection};

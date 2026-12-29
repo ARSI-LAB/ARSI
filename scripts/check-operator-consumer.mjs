@@ -88,7 +88,7 @@ assert.deepEqual(request.capture,['candidate']);assert.equal(request.tools,undef
 await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
-expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-triton'));
+expectedPrompts=await readPrompts(join(runtime.registry.policy('policy.operator-search'),'prompts-triton'));
 const examplePrompts=await readPrompts(resolve(example,examplePromptsDirectory));
 assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Triton example supply distinct generation guidance');
 const result=await runtime.manager.run(path,{id:'installed-triton-defaults'});
@@ -101,7 +101,7 @@ const task=JSON.parse(await readFile(taskFile,'utf8'));
 await writeFile(taskFile,JSON.stringify({...task,replay:'replay.py'}));
 await writeFile(join(example,'task/replay.py'),'# Synthetic worker replay fixture\\n');
 recipe.application.config.format='ascendc';
-expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-ascendc'));
+expectedPrompts=await readPrompts(join(runtime.registry.policy('policy.operator-search'),'prompts-ascendc'));
 await writeFile(path,stringify(recipe));stages.length=0;
 const ascendc=await runtime.manager.run(path,{id:'installed-ascendc-defaults'});
 assert.equal(ascendc.status,'succeeded');assert.equal(ascendc.output.delivery.accepted,true);assert.deepEqual(stages,promptStages);

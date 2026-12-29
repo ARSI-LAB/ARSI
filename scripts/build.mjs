@@ -29,7 +29,18 @@ async function resources(from, to) {
   for (const entry of await readdir(from, { withFileTypes: true })) {
     const source = join(from, entry.name),
       target = join(to, entry.name);
-    if (entry.name === '__pycache__' || /\.py[co]$/.test(entry.name)) continue;
+    if (
+      [
+        '__pycache__',
+        'node_modules',
+        '.rsi',
+        '.git',
+        '.scratch',
+        'dist',
+      ].includes(entry.name) ||
+      /^\.env(?:\.|$)|\.py[co]$/.test(entry.name)
+    )
+      continue;
     if (entry.isDirectory()) await resources(source, target);
     else if (!/\.tsx?$/.test(entry.name)) {
       await mkdir(dirname(target), { recursive: true });
@@ -47,14 +58,6 @@ await cp(join(root, 'src/policies'), join(root, 'dist/src/policies'), {
 await cp(join(root, 'skills/arsi'), join(root, 'dist/skills/arsi'), {
   recursive: true,
 });
-const { packageSources } = await import(
-  '../dist/src/runtime/loaders/plugin-sources.js'
-);
-await packageSources(root);
-await cp(
-  join(root, 'pnpm-lock.yaml'),
-  join(root, 'dist/plugin-sources/dependencies.yaml'),
-);
 execFileSync(
   process.execPath,
   [

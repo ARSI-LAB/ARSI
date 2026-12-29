@@ -37,6 +37,7 @@ import {
   memberPath,
   type CoveringRoot,
 } from './resources.js';
+import { listStrategyRevisions } from './portable.js';
 import { revisionDepths } from './records.js';
 import { acquireResourceGate, blockingExperiments } from './exclusion.js';
 import {
@@ -173,7 +174,21 @@ class SnapshotApplication {
           (depths.get(String(b.ref)) ?? 0) - (depths.get(String(a.ref)) ?? 0),
       );
     }
-    return records.map((record) => this.summary(record));
+    const result = records.map((record) => this.summary(record));
+    if (this.collection === 'revisions') {
+      const ids =
+        experimentId === undefined
+          ? (await facts.list('experiments')).map((row) => string(row.id))
+          : [experimentId];
+      for (const id of ids)
+        result.push(
+          ...(await listStrategyRevisions(
+            id,
+            scopeFacts(this.options.facts, id),
+          )),
+        );
+    }
+    return result;
   }
   private async read(
     revisionID: string,

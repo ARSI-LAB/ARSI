@@ -352,6 +352,27 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
   assert.deepEqual(await run('reflection', 'list'), [{ id: 'all' }]);
   assert.deepEqual(await run('reflection', 'list', ''), [{ id: 'all' }]);
   assert.deepEqual(await run('reflection', 'list', 'exp'), [{ id: 'exp' }]);
+  t.mock.method(
+    manager,
+    'exportStrategy',
+    async (id: string, to: string, revision?: string) => ({ id, to, revision }),
+  );
+  assert.deepEqual(
+    await run('reflection', 'export', 'exp', '--to', 'current'),
+    { id: 'exp', to: 'current' },
+  );
+  assert.deepEqual(
+    await run(
+      'reflection',
+      'export',
+      'exp',
+      '--revision',
+      'r1',
+      '--to',
+      'historical',
+    ),
+    { id: 'exp', revision: 'r1', to: 'historical' },
+  );
   assert.deepEqual(await run('reflection', 'show', 'rev'), { shown: 'rev' });
   assert.deepEqual(await run('reflection', 'apply', 'rev'), { applied: 'rev' });
   assert.deepEqual(await run('reflection', 'show', 'rev', '--to', 'export'), {

@@ -168,6 +168,47 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
   await assert.rejects(readFile(join(target, 'bindings.ts')), {
     code: 'ENOENT',
   });
+  const revisions = await f.manager.snapshots('reflection').list('test');
+  assert.equal(revisions.length, 5);
+  assert.equal(revisions.filter((r) => r.active).length, 1);
+  assert.equal(revisions.find((r) => r.active)?.revisionID, active.revision);
+  assert.equal(
+    revisions.some((r) => r.pending),
+    false,
+  );
+  const historical = join(dir, 'historical');
+  await f.manager.exportStrategy(
+    'test',
+    historical,
+    string(calls[0]!.policyRevisionRef),
+  );
+  assert.equal(
+    await readFile(join(historical, 'bindings.ts'), 'utf8'),
+    bindings('one', 1),
+  );
+  assert.deepEqual(
+    JSON.parse(await readFile(join(historical, 'config.json'), 'utf8'))
+      .bindings,
+    {
+      evaluator: { plugin: 'local.one', config: {} },
+    },
+  );
+  const initial = join(dir, 'initial');
+  await f.manager.exportStrategy(
+    'test',
+    initial,
+    string(revisions.find((r) => r.initial)?.revisionID),
+  );
+  assert.equal(
+    await readFile(join(initial, 'bindings.ts'), 'utf8'),
+    "export default {driver:'test.driver'};",
+  );
+  const missing = join(dir, 'missing');
+  await assert.rejects(
+    f.manager.exportStrategy('test', missing, 'unknown'),
+    /Unknown Strategy revision/,
+  );
+  await assert.rejects(readFile(missing), { code: 'ENOENT' });
 });
 
 test('missing injected handles reject a Strategy before any business call', async (t) => {

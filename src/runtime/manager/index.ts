@@ -367,14 +367,19 @@ export class Manager {
     }
     return record;
   }
-  /** Export only the active Strategy content. */
-  async exportStrategy(id: string, directory: string): Promise<JsonObject> {
-    const { exportActiveStrategy } = await import('../evolution/portable.js');
-    return exportActiveStrategy(
+  /** Export a sealed Strategy to a new directory. Omitting revision selects the active one. */
+  async exportStrategy(
+    id: string,
+    directory: string,
+    revision?: string,
+  ): Promise<JsonObject> {
+    const { exportSavedStrategy } = await import('../evolution/portable.js');
+    return exportSavedStrategy(
       id,
       directory,
       this.records(id),
       this.artifactsFor(id),
+      revision,
     );
   }
   /** Saved snapshots remain inspectable independently of an experiment's lifetime. */

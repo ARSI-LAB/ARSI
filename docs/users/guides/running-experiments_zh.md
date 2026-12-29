@@ -30,16 +30,16 @@
 | `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录选定的来源记录。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
 | `arsi memory export <file> [--library <name>]` | 将单个经验库和被引用的依据导出为 JSON。 |
 | `arsi memory import <file> [--library <name>] [--replace]` | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。 |
-| `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
-| `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
-| `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md)。 |
+| `arsi reflection list [experiment-id]` | 列出已封存的 Strategy 修订和历史插件快照，可按实验筛选。                                                                |
+| `arsi reflection show <revisionID> [--to <directory>]` | 预览历史插件快照及所选目标的文件变更。 |
+| `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用历史插件快照，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md)。 |
 | `arsi reflection evidence <experiment-id>` | 查看插件调用、下游使用情况和正式评测成绩。 |
-| `arsi reflection export <experiment-id> --to <directory>` | 将该实验当前生效的 Strategy 导出到新目录。 |
+| `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | 将已封存的 Strategy 修订导出到新目录。 |
 | `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
 
 `arsi list policies` 只读取静态元数据。没有 `definition.yaml` 的策略仍可按注册 ID 发现。用 `arsi recipe inspect <recipe.yaml>` 查看实际绑定。加载本地目录前，先检查所有源码和依赖，再在 Recipe 中设置 `policyExecution: { trust: strategy }`。检查、诊断和运行都可能执行模块初始化代码，参见[信任与依赖配置](configuration_zh.md)。
 
-`arsi reflection export review --to ./review-strategy` 只导出生效版本，不包含待激活的修订。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
+`arsi reflection export review --to ./review-strategy` 默认导出当前生效版本。要导出初始版本、待激活提案等其他版本，用 `--revision` 指定 `arsi reflection list review` 中的 Strategy `revisionID`。导出不会改变生效版本。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
 
 共享源码的导出目录包含 `strategy.layout.json`。向 `arsi policy check` 和 `policy.path` 传入顶层目录，让相对导入和静态元数据使用同一份源码。Schema 引用须位于选中的源码范围内。Recipe 只写凭据引用，实际值通过环境变量提供。默认安装器要求锁定依赖图，本地依赖也要包含在快照内。使用工作区级包管理器配置需显式授予 `unrestricted` 权限。
 

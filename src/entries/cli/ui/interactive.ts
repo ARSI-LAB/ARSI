@@ -51,7 +51,7 @@ const choices = [
     value: 'reflection',
     label: 'Reflection',
     placeholder:
-      'list [experiment-id] or show/apply <revisionID> [--to <directory>]',
+      'list [experiment-id] or export <experiment-id> --to <directory> [--revision <revision-id>]',
   },
   {
     value: 'dashboard',

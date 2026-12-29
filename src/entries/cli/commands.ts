@@ -540,14 +540,21 @@ export async function runCommand(
     if (kind === 'reflection')
       group
         .command('export <experiment-id>')
-        .description(
-          'Export the active Strategy and editable sources to a new directory',
-        )
+        .description('Export an editable Strategy to a new directory')
         .requiredOption('--to <directory>', 'New directory for the Strategy')
-        .action((id: string, options: { to: string }, command: Command) =>
-          runJson(command, ({ manager }) =>
-            manager.exportStrategy(id, options.to),
-          ),
+        .option(
+          '--revision <revision-id>',
+          'Sealed Strategy revision (default: active)',
+        )
+        .action(
+          (
+            id: string,
+            options: { to: string; revision?: string },
+            command: Command,
+          ) =>
+            runJson(command, ({ manager }) =>
+              manager.exportStrategy(id, options.to, options.revision),
+            ),
         );
     for (const operation of ['show', 'apply'] as const) {
       group

@@ -30,16 +30,16 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate selected source records. Repeat `--call` to select several. See [Memory](memory.md). |
 | `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
 | `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
-| `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
-| `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
-| `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md). |
+| `arsi reflection list [experiment-id]` | List sealed Strategy revisions and historical plugin snapshots, optionally for one experiment.                                                                                  |
+| `arsi reflection show <revisionID> [--to <directory>]` | Preview a historical plugin snapshot and changes at the selected destination. |
+| `arsi reflection apply <revisionID> [--to <directory>]` | Apply a historical plugin snapshot at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md). |
 | `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
-| `arsi reflection export <experiment-id> --to <directory>` | Export the active Strategy for an experiment to a new directory. |
+| `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | Export a sealed Strategy revision to a new directory. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
 `arsi list policies` reads static metadata. A Strategy without `definition.yaml` is still discoverable by registered ID. Use `arsi recipe inspect <recipe.yaml>` to see effective bindings. Review local sources and dependencies before setting `policyExecution: { trust: strategy }` in the Recipe. Checking, diagnosis and execution can all run module initialization code. See [trust and dependency settings](configuration.md).
 
-`arsi reflection export review --to ./review-strategy` exports the active revision, excluding any pending proposal. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
+`arsi reflection export review --to ./review-strategy` exports the active revision. To export another version, including the initial Strategy or a pending proposal, pass `--revision` with a Strategy `revisionID` from `arsi reflection list review`. Exporting leaves the active revision unchanged. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
 
 A shared-source export includes `strategy.layout.json`. Supply the top-level directory to `arsi policy check` and `policy.path` so relative imports and static metadata resolve together. Keep schema references inside the selected sources. Store credential references in the Recipe and supply their values through the environment. The default managed installer requires a frozen lock and local dependencies included in the snapshot. Workspace-level package manager configuration requires explicit `unrestricted` permission.
 

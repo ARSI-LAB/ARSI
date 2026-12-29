@@ -1029,7 +1029,10 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
     manager.directory,
   );
   assert.deepEqual(await manager.snapshots('memory').list('test'), []);
-  assert.deepEqual(await manager.snapshots('reflection').list('test'), []);
+  const revisions = await manager.snapshots('reflection').list('test');
+  assert.equal(revisions.length, 1);
+  assert.equal(revisions[0]?.initial, true);
+  assert.equal(revisions[0]?.active, true);
   assert.equal(
     (await queries.experiments()).items.find((item) => item.id === 'sibling')
       ?.status,

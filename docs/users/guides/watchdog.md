@@ -18,7 +18,7 @@ Set `watchdog` at the top level of the Recipe.
 | `watchdog: { mode: repair }`                | The Agent can also adjust this run’s settings or environment variables before retrying. Edits go into this experiment’s own copy of the settings.                   |
 | `watchdog: false`                           | Turn off automatic recovery and handle failures yourself.                                                                                                           |
 
-A revision switch has its own deadline. After the new revision is ready, the supervisor allows the old Policy and plugins `budget.cleanupReserveMs` milliseconds to exit and release resources (10 seconds if omitted). If the handoff stalls, even in synchronous code, the supervisor terminates the worker and waits for its exit before starting recovery. This deadline applies only during the handoff.
+With Watchdog enabled, a revision switch has its own deadline. After the new revision is ready, the supervisor allows the old Policy and plugins `budget.cleanupReserveMs` milliseconds to exit and release resources (10 seconds if omitted). If the handoff stalls, even in synchronous code, the supervisor terminates the worker and waits for its exit before starting recovery. This deadline applies only during the handoff.
 
 If a call can hang indefinitely, set a timeout on **that call**. Watchdog can act on a stalled call once it reports a failure or times out.
 

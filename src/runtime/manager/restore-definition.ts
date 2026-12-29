@@ -104,14 +104,19 @@ export async function restoreDefinition(
   await restoreResources(locked, artifacts, resources);
   const sourcePath = string(locked.recipeSourcePath);
   // The SDK owns verification and restoration of its opaque program lock.
-  if (locked.runtimeLock || locked.program)
-    await lockHarnessRuntime(
+  let runtimeLock: JsonObject | undefined;
+  if (locked.runtimeLock || locked.program) {
+    runtimeLock = await lockHarnessRuntime(
       structuredClone(initial),
       join(resources, string(retry.ref)),
       locked,
       signal,
       dirname(sourcePath),
+      locked.requestedRuntime ? object(locked.requestedRuntime) : undefined,
     );
+    if (!runtimeLock)
+      throw new Error('Missing Harness binding for locked runtime');
+  }
   signal.throwIfAborted();
   const loaded = await loadStrategyDirectory('.', registry, {
     trust: 'strategy',
@@ -157,8 +162,13 @@ export async function restoreDefinition(
       throw new Error(
         'Retry cannot change the locked experiment trust boundary',
       );
-    const { digest: _digest, ...body } = locked;
-    const next = { ...body, recipe: { ...initial, budget }, retry };
+    const { digest: _digest, program: _program, ...body } = locked;
+    const next = {
+      ...body,
+      ...(runtimeLock && { runtimeLock }),
+      recipe: { ...initial, budget },
+      retry,
+    };
     return { recipe, definition: { ...next, digest: digest(next) } };
   } catch (error) {
     await loaded.registry.dispose();

@@ -275,6 +275,10 @@ export async function lockDefinition(
     bindingVersions,
     resources,
     ...(runtimeLock ? { runtimeLock } : {}),
+    // A pinned release or executable copy is distinct from the SDK selector.
+    ...(recipe.requestedRuntime && {
+      requestedRuntime: recipe.requestedRuntime,
+    }),
     ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,

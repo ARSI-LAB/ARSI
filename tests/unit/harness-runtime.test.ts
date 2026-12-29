@@ -657,6 +657,7 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   assert.equal(await readFile(saved, 'utf8'), '#!/bin/sh\nexit 1\n');
   await rm(path);
   await rm(home, { recursive: true });
+  await rm(join(root, 'evaluation.yaml'));
   const baseline = (lock: JsonObject) =>
     string(
       object(object(object(object(lock.recipe).application).config).baseline)
@@ -677,6 +678,38 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   await assert.rejects(evaluate(true), /RSI_MISSING_RECOVERY_TEST_VALUE/);
   assert.deepEqual((await readDefinition()).runtimeLock, first.runtimeLock);
   assert.equal(baseline(await readDefinition()), baseline(first));
+  await rm(recipe);
+  await assert.rejects(
+    rt.manager.run('', { id, resume: true }),
+    /RSI_MISSING_RECOVERY_TEST_VALUE/,
+  );
+  assert.deepEqual((await readDefinition()).installation, first.installation);
+
+  const { restoreDefinition } = await import(
+    '../../src/runtime/manager/restore-definition.js'
+  );
+  const { runtimeLock: _saved, ...older } = first;
+  older.program = {
+    selector: digest({ name: 'custom', path, source: null }),
+    path: saved,
+    sha256: createHash('sha256')
+      .update(await readFile(saved))
+      .digest('hex'),
+  };
+  const migrated = await restoreDefinition(
+    older,
+    undefined,
+    undefined,
+    rt.registry,
+    rt.manager.artifactsFor(id),
+    rt.manager.directory,
+    resources,
+    { ref: 'retry-archived' },
+    new AbortController().signal,
+  );
+  t.after(() => migrated.recipe.localRegistry?.dispose());
+  assert.deepEqual(migrated.definition.runtimeLock, first.runtimeLock);
+  assert.equal('program' in migrated.definition, false);
   await writeFile(saved, 'changed');
   await assert.rejects(evaluate(true), /digest mismatch/);
 });

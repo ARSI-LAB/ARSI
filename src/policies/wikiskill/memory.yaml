@@ -6,6 +6,5 @@ categories:
   - Verification & Delivery
   - Agent Collaboration
   - Troubleshooting & Recovery
-trigger: { on: policy-completed }
 evidence:
   excludeSteps: [baseline, baseline_score, validate, test]

@@ -8,7 +8,23 @@ Agent 获得 Memory 工具后，ARSI 会在每次新建 Agent 会话时简短介
 
 ## 第一次使用
 
-在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`。先把下面的 `memory.yaml` 放在 Recipe 旁边，即可记录 Session、开放查询，并关闭自动整理。
+新实验使用支持工具的 Agent 时，YAML Policy、TypeScript Policy 和 Greedy 简写 Recipe 都默认开启 Memory。省略 `memory` 即可沿用 Policy 设置，无需新建 `memory.yaml`。没有 Agent 或只用纯文本 Pi 的策略默认关闭。已有实验恢复时沿用锁定的设置。
+
+混用多个 Agent 时，纯文本 Pi 也不会收到 Memory 工具或能力说明。如果只有纯文本 Pi，又希望记录 Session，请指定含 `dreaming: false` 的配置文件。Dreaming 需要支持工具的 Agent。
+
+默认情况下，Dreaming 会在实验正常结束时检查是否有材料需要整理，可能产生模型费用。在 Recipe 中设置 `memory: false` 可完全关闭 Memory。
+
+[配置支持工具调用的 Agent](configuration_zh.md)，在项目目录执行以下命令。
+
+```sh
+arsi doctor ./recipe.yaml
+arsi run ./recipe.yaml --id batch-01
+arsi dashboard
+```
+
+### 只记录和查询，关闭自动整理（可选）
+
+例如，新建一个独立的 Infra 经验库时，可在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`，并在同一目录下创建以下文件。`dreaming: false` 保留 Session 记录和按需查询。
 
 ```yaml
 library: Infra
@@ -20,14 +36,6 @@ categories:
   - Runtime & Scheduling
   - Evaluation & Debugging
   - Troubleshooting & Recovery
-```
-
-[配置支持工具调用的 Agent](configuration_zh.md)，在项目目录执行以下命令。
-
-```sh
-arsi doctor ./recipe.yaml
-arsi run ./recipe.yaml --id batch-01
-arsi dashboard
 ```
 
 移除 `dreaming: false`，实验正常结束时就可以整理并发布长期经验。**另开一次实验**，选择同一经验库即可读取发布的版本。若还想查 `batch-01` 的原始记录，在新实验的 Memory 配置中加上 `history: [batch-01]`。只指定库名不会授予其他实验原件的访问权。
@@ -117,7 +125,9 @@ async function proposeRound(
 
 ## 配置 Memory
 
-Recipe 省略 `memory` 时继承 `defaults.memory`。两处都没指定时默认开启。`memory: false` 关闭 Memory。`memory: true` 使用内置设置，指定 `configFile` 则整体替换 Policy 的设置。内置库名为 `default`，默认证据视图为 `training`，每份新材料默认上限为 262,144 字节。
+Recipe 省略 `memory` 时继承 `defaults.memory`。`memory: true` 显式开启 Memory，沿用 Policy 指定的配置文件。没有配置文件时使用内置设置，库名为 `default`，证据视图为 `training`，每份新材料上限为 262,144 字节。
+
+Recipe 中的 `configFile` 会整体替换 Policy 的 Memory 配置。若要保留原有的证据过滤和工具权限，请把这些限制一并写入新文件。下面的示例只给 `proposer` 这个业务绑定开放查询和笔记写入。
 
 ```yaml
 library: Harness
@@ -128,16 +138,10 @@ categories:
   - Verification & Delivery
   - Agent Collaboration
   - Troubleshooting & Recovery
-trigger: { on: policy-completed }
 targets: { include: [proposer] }
-evidence:
-  view: training
-  maxMaterialBytes: 262144
 session:
   writers:
     bindings: [proposer]
-    reflection: false
-    watchdog: false
 ```
 
 - `categories` 只用于初始化空库。负责人确定首版结构，Organizer 后续可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。空分类无需创建占位主题。
@@ -149,7 +153,7 @@ session:
 
 | `memory.yaml` 触发配置 | 执行时机 |
 | --- | --- |
-| `trigger: { on: policy-completed }` | 默认正常结束后一次，包含提前成功退出。省略 `every`。取消时不做收尾整理。 |
+| 省略 `trigger` 或设置 `trigger: { on: policy-completed }` | 默认正常结束后一次，包含提前成功退出。省略 `every`。取消时不做收尾整理。 |
 | `trigger: { on: loop, every: 3 }` | 每完成三次顶层迭代或到达三个 TypeScript checkpoint 边界执行一次。 |
 | `trigger: { on: after-step, step: select, every: 2 }` | 每完成两次指定的串行 YAML 步骤或 TypeScript checkpoint 执行一次。 |
 

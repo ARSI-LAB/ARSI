@@ -8,7 +8,23 @@ The guidance adds a small amount of input text without making another model call
 
 ## First run
 
-Use `memory: { configFile: ./memory.yaml }` in the Recipe. Start with the following `memory.yaml` alongside the Recipe to record Sessions and allow queries without calling an Agent to consolidate findings.
+New experiments with a tool-capable Agent enable Memory by default for YAML Policies, TypeScript Policies and Greedy shorthand Recipes. Omit `memory` to inherit the Policy settings without creating `memory.yaml`. Policies with no Agent or only text-only Pi workers default to off. Resumed experiments keep their locked settings.
+
+Text-only Pi workers never receive Memory tools or guidance, even alongside another Agent. To record Sessions with only a text-only worker, specify a file with `dreaming: false`. Dreaming requires an Agent that accepts tools.
+
+By default, Dreaming checks for material at normal completion and may incur model costs. Set `memory: false` in the Recipe to turn off Memory entirely.
+
+[Configure an Agent](configuration.md) with tool support. Run these commands in the project directory.
+
+```sh
+arsi doctor ./recipe.yaml
+arsi run ./recipe.yaml --id batch-01
+arsi dashboard
+```
+
+### Keep recording and queries without Dreaming (optional)
+
+For a separate Infra library, set `memory: { configFile: ./memory.yaml }` in the Recipe and create the following file alongside it. `dreaming: false` keeps Session recording and on-demand queries available.
 
 ```yaml
 library: Infra
@@ -20,14 +36,6 @@ categories:
   - Runtime & Scheduling
   - Evaluation & Debugging
   - Troubleshooting & Recovery
-```
-
-[Configure an Agent](configuration.md) with tool support. Run these commands in the project directory.
-
-```sh
-arsi doctor ./recipe.yaml
-arsi run ./recipe.yaml --id batch-01
-arsi dashboard
 ```
 
 Remove `dreaming: false` to let the experiment publish reusable findings at normal completion. Start a **new** experiment with the same library to read that version. To also authorize inspection of the raw records from `batch-01`, add `history: [batch-01]` to the new experiment's Memory configuration. A library name alone grants no access to other experiments' raw records.
@@ -117,7 +125,9 @@ Await in-flight calls before starting or ending a Session or writing a Policy no
 
 ## Configure Memory
 
-A Recipe inherits `defaults.memory` when it omits `memory`. If neither specifies a value, Memory is enabled. Set `memory: false` to disable it. Set `memory: true` to use built-in settings or specify a `configFile` to replace the Policy settings. The built-in library is `default`, the default evidence view is `training` and the default limit per new material is 262,144 bytes.
+A Recipe that omits `memory` inherits `defaults.memory`. `memory: true` enables Memory and keeps the Policy’s configuration file if it has one. With no file, the library is `default`, the evidence view is `training` and the limit per new material is 262,144 bytes.
+
+A Recipe `configFile` replaces the entire Policy Memory configuration. Copy any evidence filters and access restrictions you want to keep into the new file. This example grants query and note-writing access to `proposer` alone among business bindings.
 
 ```yaml
 library: Harness
@@ -128,16 +138,10 @@ categories:
   - Verification & Delivery
   - Agent Collaboration
   - Troubleshooting & Recovery
-trigger: { on: policy-completed }
 targets: { include: [proposer] }
-evidence:
-  view: training
-  maxMaterialBytes: 262144
 session:
   writers:
     bindings: [proposer]
-    reflection: false
-    watchdog: false
 ```
 
 - `categories` seeds an empty library. Its owner chooses the initial structure. Organizer may later revise categories and summaries, move findings or merge topics. Publish findings under the problem they address and record model and hardware in their conditions. Empty categories need no placeholder topics.
@@ -149,7 +153,7 @@ session:
 
 | Trigger in `memory.yaml` | When it runs |
 | --- | --- |
-| `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
+| Omit `trigger` or set `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
 | `trigger: { on: loop, every: 3 }` | Every third top-level iteration or TypeScript checkpoint boundary. |
 | `trigger: { on: after-step, step: select, every: 2 }` | Every second completion of this serial YAML step or TypeScript checkpoint. |
 

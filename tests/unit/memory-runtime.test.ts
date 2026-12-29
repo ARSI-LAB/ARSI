@@ -24,7 +24,12 @@ import {
 import { GlobalReader } from '../../src/runtime/evolution/global-reader.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { memoryFixture } from '../helpers/memory-runtime.js';
-import { messageData, scriptedAgent, submit } from '../helpers/memory-agent.js';
+import {
+  messageData,
+  registerMemory,
+  scriptedAgent,
+  submit,
+} from '../helpers/memory-agent.js';
 import { object, string } from '../../src/shared/json.js';
 import type { AgentHandler } from '../helpers/memory-agent.js';
 import type {
@@ -262,6 +267,57 @@ test('disabled Memory leaves a business tool with the same name and the task unt
   t.after(f.dispose);
   await f.run();
   assert.equal(calls, 1);
+});
+
+test('a text-only worker receives no Memory tools or guidance alongside a regular Agent', async (t) => {
+  const seen: string[] = [];
+  const f = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'Edit', {}, [], []);
+      await ctx.invokeAgent('plain', { cwd, message });
+      await ctx.invokeAgent('backend', { cwd, message });
+      return {};
+    },
+    {
+      register: registerMemory,
+      bindings: {
+        plain: { plugin: 'agent.pi', config: { textOnly: true } },
+        backend: { plugin: 'test.backend', config: {} },
+      },
+      plugins: [
+        {
+          ...scriptedAgent(async (input) => {
+            seen.push('plain');
+            assert.equal(input.message, message);
+            assert.equal(input.tools, undefined);
+            return { text: 'done' };
+          }),
+          id: 'agent.pi',
+          configSchema: {
+            type: 'object',
+            properties: { textOnly: { type: 'boolean' } },
+          },
+        },
+        scriptedAgent(async (input) => {
+          seen.push('backend');
+          assert.deepEqual(
+            input.tools?.map((tool) => tool.name),
+            readTools,
+          );
+          assert.match(input.message, /Memory tools are available/);
+          return { text: 'done' };
+        }),
+      ],
+      policy: { defaults: { memory: { configFile: './memory.yaml' } } },
+    },
+  );
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    'dreaming: false\n',
+  );
+  await f.run();
+  assert.deepEqual(seen, ['plain', 'backend']);
 });
 
 test('an excluded caller receives neither Memory tools nor guidance', async (t) => {

@@ -17,6 +17,10 @@ import type { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { Binding } from './binding.js';
 
+export function isTextOnlyAgent(binding: Binding | undefined): boolean {
+  return binding?.pluginId === 'agent.pi' && binding.config.textOnly === true;
+}
+
 /** An omitted reference selects the sole declared Agent, if there is one. */
 export function selectAgentRef(
   policy: Policy,

@@ -14,7 +14,7 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 
 ## Memory and Reflection
 
-Omit each unrequested key in a new Recipe. Omitted Memory follows the Policy default. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+Omit each unrequested key in a new Recipe. YAML, TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
 memory: true

@@ -56,7 +56,7 @@ async function loadGymPolicy(): Promise<Policy> {
   );
 }
 
-test('WikiSkill and Gym defaults exclude held-out evidence without granting Proposer resource access', async (t) => {
+test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and limit Reflection access', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -90,6 +90,7 @@ test('WikiSkill and Gym defaults exclude held-out evidence without granting Prop
       on: 'policy-completed',
       every: 1,
     });
+    assert.notEqual(recipe.memory?.dreaming, false);
     assert.equal(recipe.memory?.library, 'Harness');
     assert.ok(
       recipe.memory?.categories?.includes('Troubleshooting & Recovery'),

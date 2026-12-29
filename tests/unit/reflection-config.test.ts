@@ -264,6 +264,13 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
   assert.equal('goalFile' in recipe.memory, false);
 });
 
+test('an Agent-free Policy does not acquire a model dependency by default', async (t) => {
+  const f = await fixture(t, []);
+  const recipe = await f.load({});
+  assert.equal(recipe.memory, undefined);
+  assert.equal(recipe.bindings._evolutionAgent, undefined);
+});
+
 for (const agents of [[], ['first', 'second']]) {
   test(`evolution synthesizes one Pi binding for ${agents.length} declared Agents`, async (t) => {
     const f = await fixture(t, agents);
@@ -271,7 +278,10 @@ for (const agents of [[], ['first', 'second']]) {
     assert.equal(disabled.reflection, undefined);
     assert.equal(disabled.bindings._evolutionAgent, undefined);
     object(f.policy.defaults).reflection = reflectionFile;
-    const recipe = await f.load({ reflection: true });
+    const recipe = await f.load({
+      reflection: true,
+      ...(agents.length === 0 ? { memory: true } : {}),
+    });
     assert.equal(recipe.memory?.config.agentRef, '_evolutionAgent');
     assert.equal(recipe.reflection?.config.agentRef, '_evolutionAgent');
     const agent = recipe.bindings._evolutionAgent;
@@ -689,14 +699,14 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   assert.equal('goal' in memory, false);
   assert.equal('goalFile' in memory, false);
   assert.equal(await readFile(reflection.goalFile, 'utf8'), reflection.goal);
-  const empty = await f.load({});
-  const emptyLock = await lockDefinition(
-    empty,
+  const enabled = await f.load({ memory: true });
+  const defaultLock = await lockDefinition(
+    enabled,
     f.registry,
     store,
     join(f.root, 'empty-lock'),
   );
-  const defaults = parseLockedConfig('memory', emptyLock.memory!);
+  const defaults = parseLockedConfig('memory', defaultLock.memory!);
   assert.equal(defaults.library, 'default');
   assert.equal(defaults.maxMaterialBytes, 262144);
   assert.equal(defaults.writers, undefined);

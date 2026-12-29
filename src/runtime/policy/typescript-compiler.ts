@@ -298,7 +298,7 @@ export function compileTypescript(source: string): {
     ...(fields.stateSchema !== undefined
       ? { state_schema: fields.stateSchema }
       : {}),
-    defaults: { memory: false, ...object(fields.defaults ?? {}) },
+    defaults: object(fields.defaults ?? {}),
     output_schema: fields.outputSchema,
     typescript: source,
   };

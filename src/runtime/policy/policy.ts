@@ -67,6 +67,7 @@ function schema(value: unknown, label: string, objectRoot = false): JsonSchema {
 }
 /** Immutable validated declaration with a fresh execution environment for each run. */
 export class Policy {
+  private readonly legacyMemoryOptOut: boolean = false;
   readonly implementation:
     | (StepBlock & { readonly kind: 'yaml' })
     | CompiledProgram;
@@ -117,9 +118,17 @@ export class Policy {
     let policy = object(structuredClone(value), 'policy');
     let program: CompiledProgram | undefined;
     if (policy.typescript !== undefined) {
+      const savedDefaults = object(policy.defaults ?? {});
       const result = compileTypescript(string(policy.typescript, 'policy.ts'));
       program = result.program;
       policy = structuredClone(result.declaration);
+      // Older TS snapshots locked an implicit opt-out. Preserve their digest
+      // across retries and revisions without changing new source compilations.
+      const defaults = object(policy.defaults);
+      if (savedDefaults.memory === false && defaults.memory === undefined) {
+        this.legacyMemoryOptOut = true;
+        defaults.memory = false;
+      }
     }
     unknownKeys(
       policy,
@@ -301,7 +310,10 @@ export class Policy {
       if (Object.keys(plugins).length)
         throw new Error('TS Policy cannot change plugin contracts');
       const revised = new Policy(
-        { typescript: string(body.source) },
+        {
+          typescript: string(body.source),
+          ...(this.legacyMemoryOptOut && { defaults: { memory: false } }),
+        },
         {
           sourcePath: this.sourcePath,
           contracts: {

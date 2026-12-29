@@ -54,9 +54,14 @@ async function setup(
   body: string,
   execute: (ctx: RuntimeContext) => Promise<JsonObject> = async () => ({}),
   agent: AgentHandler = async () => ({ text: 'done' }),
-  config: JsonObject = { dreaming: false },
+  config: JsonObject | 'inherit' = { dreaming: false },
 ) {
-  const f = await memoryFixture(t, execute, agent, config);
+  const f = await memoryFixture(
+    t,
+    execute,
+    agent,
+    config === 'inherit' ? {} : config,
+  );
   const root = f.manager.rootDirectory;
   await writeFile(join(root, 'example.ts'), source(body));
   await writeFile(
@@ -72,7 +77,9 @@ async function setup(
         driver: { plugin: 'test.driver' },
         backend: { plugin: 'test.backend', config: { model: 'original' } },
       },
-      memory: { configFile: './memory.yaml' },
+      ...(config === 'inherit'
+        ? {}
+        : { memory: { configFile: './memory.yaml' } }),
       reflection: false,
       budget: { operations: 80 },
     }),
@@ -465,7 +472,7 @@ test('Session previews redact secrets before truncation and exclude private deci
   );
 });
 
-test('A Lead delegates five of twenty Sessions in three overlapping questions and the Organizer runs once', async (t) => {
+test('TS defaults run Dreaming once without a Memory file and delegate five of twenty Sessions', async (t) => {
   const tasks = [
     {
       id: 'compare',
@@ -564,8 +571,9 @@ test('A Lead delegates five of twenty Sessions in three overlapping questions an
         ],
       });
     },
-    {},
+    'inherit',
   );
+  await unlink(join(f.manager.rootDirectory, 'memory.yaml'));
   assert.equal((await f.run()).status, 'succeeded');
   const runs = await f.records.list('evolution-runs');
   assert.equal(runs.length, 1);

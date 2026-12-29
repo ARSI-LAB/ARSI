@@ -95,6 +95,8 @@ export function register(registry: Registry): void {
 
 An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [Harness Application](../../../src/plugins/application-harness/index.ts) for a file-backed implementation.
 
+Return the requested `instanceId` from both actions. A mismatched release leaves cleanup unconfirmed. Each `withInstance` call gets a separate instance ID, including overlapping or repeated uses of the same candidate. If cancellation arrives during acquisition, the Runtime skips the callback and still requests release.
+
 ## What a plugin definition contains
 
 `OperationDefinition<I, O, C>` describes a plugin. Its three type parameters are input, output, and configuration; see the [interface definition](../../../src/contracts/operation.ts).

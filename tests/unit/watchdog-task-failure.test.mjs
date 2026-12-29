@@ -97,6 +97,15 @@ for (const scenario of ['task-only', 'task-retry']) {
     assert.equal(incident.decision, 'retry');
     assert.deepEqual(incident.evidence, ['business.log']);
     assert.equal(incident.taskFailures[0].unitId, 'unit-a');
+    assert.equal(diagnostic.receipts.length, 1);
+    assert.equal(
+      diagnostic.receipts[0].callId,
+      incident.taskFailures[0].callId,
+    );
+    assert.equal(
+      diagnostic.receipts[0].status,
+      committed ? 'succeeded' : 'failed',
+    );
     assert.deepEqual(
       incident.interruptedCalls,
       committed ? [] : [incident.taskFailures[0].callId],

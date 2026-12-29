@@ -48,7 +48,7 @@ export async function interruptedCalls(
   return interrupted;
 }
 
-/** Project only the interrupted attempts and their immediate recovery evidence.
+/** Project only the affected calls and their immediate recovery evidence.
  * Use the original parent attempt even if that call has since been retried. */
 export async function incidentReceipts(
   index: HistoryIndex,
@@ -68,6 +68,15 @@ export async function incidentReceipts(
       continue;
     const parent = index.parents.get(key);
     const instance = instanceId(call);
+    const output = call.output;
+    if (
+      output &&
+      typeof output === 'object' &&
+      !Array.isArray(output) &&
+      output.instanceId !== undefined &&
+      output.instanceId !== instance
+    )
+      continue;
     if (parent && instance)
       releases.set(JSON.stringify([parent, instance]), call);
   }
@@ -83,9 +92,9 @@ export async function incidentReceipts(
       return input.instanceId;
   }
 
-  function summary(call: JsonObject): JsonObject {
+  async function summary(call: JsonObject): Promise<JsonObject> {
     const error = call.error ?? call.errorPreview;
-    return {
+    const result: JsonObject = {
       callId: string(call.callId),
       attemptId: attemptKey(call),
       bindingId: call.bindingId ?? null,
@@ -94,6 +103,48 @@ export async function incidentReceipts(
         errorPreview: redact(error).slice(0, 1024),
       }),
     };
+    // An SDK exception can carry a partial measurement on the receipt
+    // itself even though there is no successful output.
+    const output = call.output ?? call.outputLinks;
+    const ref =
+      output && typeof output === 'object' && !Array.isArray(output)
+        ? isPrivateRecord(output)
+          ? undefined
+          : output.measurementRef
+        : call.measurementRef;
+    if (
+      typeof ref !== 'string' ||
+      index.objects.get('measurements')?.get(ref)?.attemptId !==
+        result.attemptId
+    )
+      return result;
+    try {
+      const measurement = await facts.read('measurements', ref);
+      if (
+        measurement.experimentId === experimentId &&
+        measurement.callId === call.callId &&
+        !isPrivateRecord(measurement)
+      )
+        result.measurement = {
+          ref,
+          status: measurement.status ?? null,
+          coverage: measurement.coverage ?? null,
+        };
+    } catch (error) {
+      // Committed storage links wrap ENOENT as a cause. Keep the other
+      // receipts visible without treating missing evidence as a result.
+      const missing = error instanceof Error ? (error.cause ?? error) : error;
+      if (
+        !(
+          missing instanceof Error &&
+          'code' in missing &&
+          missing.code === 'ENOENT'
+        )
+      )
+        throw error;
+      result.measurement = { ref, unavailable: true };
+    }
+    return result;
   }
 
   const results: JsonObject[] = [];
@@ -103,7 +154,7 @@ export async function incidentReceipts(
       results.push({ callId, unavailable: true });
       continue;
     }
-    const result = summary(call);
+    const result = await summary(call);
     const key = index.parents.get(attemptKey(call));
     const parent = key && index.attempts.get(key);
     if (
@@ -111,31 +162,7 @@ export async function incidentReceipts(
       parent.experimentId === experimentId &&
       !isPrivateRecord(parent)
     ) {
-      const parentSummary = summary(parent);
-      result.parent = parentSummary;
-      const output = parent.output ?? parent.outputLinks;
-      if (
-        output &&
-        typeof output === 'object' &&
-        !Array.isArray(output) &&
-        typeof output.measurementRef === 'string'
-      ) {
-        const ref = output.measurementRef;
-        const publication = index.objects.get('measurements')?.get(ref);
-        if (publication?.attemptId === key) {
-          const m = await facts.read('measurements', ref);
-          if (
-            m.experimentId === experimentId &&
-            m.callId === parent.callId &&
-            !isPrivateRecord(m)
-          )
-            parentSummary.measurement = {
-              ref,
-              status: m.status ?? null,
-              coverage: m.coverage ?? null,
-            };
-        }
-      }
+      result.parent = await summary(parent);
       const instance = instanceId(call);
       if (
         call.bindingId === '_application' &&
@@ -143,7 +170,7 @@ export async function incidentReceipts(
         instance
       ) {
         const release = releases.get(JSON.stringify([key, instance]));
-        result.release = release ? summary(release) : null;
+        result.release = release ? await summary(release) : null;
       }
     }
     results.push(result);

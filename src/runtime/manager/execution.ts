@@ -185,9 +185,9 @@ export class ExperimentExecution {
         name === '_application' ? options.application : bindings[name],
       ...options.adaptive,
       operation: (name, binding) => this.instances.acquire(name, binding),
-      admit(ctx, publish) {
+      admit(ctx, publish, instance) {
         options.assertBusiness?.();
-        return budget.admit(ctx, publish);
+        return budget.admit(ctx, publish, instance);
       },
       diagnose,
       onFailure: options.onFailure,

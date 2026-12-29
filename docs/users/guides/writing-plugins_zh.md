@@ -95,6 +95,8 @@ export function register(registry: Registry): void {
 
 支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [Harness Application](../../../src/plugins/application-harness/index.ts)。
 
+申请和释放都必须返回请求中的 `instanceId`。释放回执中的标识不匹配时，Runtime 无法确认资源已清理。即使重复或并发使用同一候选，每次 `withInstance` 调用也有独立的实例标识。申请期间收到取消信号时，Runtime 跳过业务回调，仍会请求释放已派发申请的实例。
+
 ## 插件定义包含什么
 
 所有插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。

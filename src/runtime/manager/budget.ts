@@ -31,6 +31,11 @@ export class ExperimentBudgetExceeded extends Error {
   }
 }
 
+export interface InstanceAdmission {
+  action: 'acquire' | 'release';
+  instanceId: string;
+}
+
 interface BudgetSnapshot {
   usage: Record<string, number>;
   scopes: Record<string, Record<string, number>>;
@@ -52,6 +57,7 @@ function counts(value: JsonObject, label: string): Record<string, number> {
 export class BudgetLedger {
   private snapshot: BudgetSnapshot = { usage: {}, scopes: {} };
   private pending = Promise.resolve();
+  private readonly releases = new Set<string>();
   constructor(
     private readonly records:
       | Pick<ExperimentRecords, 'recordUsage'>
@@ -74,11 +80,21 @@ export class BudgetLedger {
   admit(
     context: RuntimeContext,
     publish: (operation?: OperationCharge) => Promise<void>,
+    instance?: InstanceAdmission,
   ): Promise<void> {
     // Independent executions publish receipts but keep their charges in this ledger.
-    return this.debit('operations', 1, context, (operation) =>
-      publish(this.records ? operation : undefined),
+    return this.debit(
+      'operations',
+      1,
+      context,
+      (operation) => publish(this.records ? operation : undefined),
+      instance,
     );
+  }
+
+  /** A veto after admission but before dispatch leaves no instance to release. */
+  cancelRelease(instanceId: string): void {
+    this.releases.delete(instanceId);
   }
 
   charge(
@@ -103,6 +119,7 @@ export class BudgetLedger {
     amount: number,
     context: RuntimeContext,
     publish: (operation: OperationCharge) => Promise<void>,
+    instance?: InstanceAdmission,
   ): Promise<void> {
     if (metric === 'scopes')
       throw new Error('Budget metric "scopes" is reserved for scoped counters');
@@ -111,7 +128,16 @@ export class BudgetLedger {
     const job = this.pending.then(async () => {
       const next = (this.snapshot.usage[metric] ?? 0) + amount;
       const limit = this.limits[metric];
-      if (limit !== undefined && next > limit) {
+      // A dispatched acquisition must leave room for its own cleanup. Check
+      // this inside the same queue as all other charges, including nested calls.
+      let reserved = metric === 'operations' ? this.releases.size : 0;
+      if (instance?.action === 'acquire') reserved++;
+      if (
+        instance?.action === 'release' &&
+        this.releases.has(instance.instanceId)
+      )
+        reserved--;
+      if (limit !== undefined && next + reserved > limit) {
         const error = new ExperimentBudgetExceeded(metric);
         this.fail(error);
         throw error;
@@ -135,6 +161,10 @@ export class BudgetLedger {
         this.fail(error);
         throw error;
       }
+      if (instance?.action === 'acquire')
+        this.releases.add(instance.instanceId);
+      if (instance?.action === 'release')
+        this.releases.delete(instance.instanceId);
       this.snapshot = staged;
     });
     this.pending = job.catch(() => {});

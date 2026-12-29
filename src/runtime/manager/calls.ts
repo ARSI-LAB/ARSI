@@ -58,6 +58,7 @@ import {
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
 import { matchesRepair } from '../evolution/plugin-repair.js';
+import type { InstanceAdmission } from './budget.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   currentAnalysis,
@@ -106,6 +107,7 @@ export interface CallExecutorOptions {
   admit(
     context: RuntimeContext,
     publish: (operation?: OperationCharge) => Promise<void>,
+    instance?: InstanceAdmission,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
   onFailure(
@@ -346,11 +348,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         output,
         `${bindingId} output`,
       );
-      if (
-        bindingId === '_application' &&
-        object(input).action !== object(output).action
-      )
-        throw new Error('Application returned wrong action');
+      if (bindingId === '_application') {
+        const request = object(input);
+        const response = object(output);
+        if (request.action !== response.action)
+          throw new Error('Application returned wrong action');
+        if (request.instanceId !== response.instanceId)
+          throw new Error('Application returned wrong instanceId');
+      }
       return output;
     };
     const sessionId = options.sessionId?.();
@@ -740,7 +745,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           }
         };
         if (traceAttemptId) await startAttempt();
-        else await admit(ctx, startAttempt);
+        else
+          await admit(
+            ctx,
+            startAttempt,
+            (applicationAction === 'acquire' ||
+              applicationAction === 'release') &&
+              path === applicationAction
+              ? {
+                  action: applicationAction,
+                  instanceId: string(object(input).instanceId),
+                }
+              : undefined,
+          );
         if (agentInput) activeTools(ctx)?.bindAttempt?.(receipt);
         logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;

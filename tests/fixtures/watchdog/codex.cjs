@@ -42,7 +42,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     send({ id: msg.id, result: { thread: { id: 'stub' } } });
   }
   if (msg.method !== 'turn/start') return;
-  const { workspace, mode, incident } = JSON.parse(
+  const { workspace, mode, incident, receipts } = JSON.parse(
     fs.readFileSync('incident.json', 'utf8'),
   );
   fs.appendFileSync(
@@ -57,7 +57,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   );
   fs.writeFileSync(
     path.join(workspace, 'diagnostic-worker.json'),
-    JSON.stringify({ pid: process.ppid, sandbox }),
+    JSON.stringify({ pid: process.ppid, sandbox, receipts }),
   );
   const unsafe = fs.existsSync(path.join(workspace, 'remote-job'));
   const actions = [];

@@ -16,6 +16,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { Manager } from '../../src/runtime/manager/index.js';
+import { object } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
 test('Manager reports settled cleanup errors and releases the lock after explicit reconciliation', async () => {
@@ -424,7 +425,7 @@ test('an acquisition starts but throws after allocation and still needs release'
   assert.equal(actions[0], actions[1]);
 });
 
-test('an acquisition refused by the operation budget needs no release even when shared', async (t) => {
+test('concurrent acquisitions refused by the operation budget need no release', async (t) => {
   const fixture = await managerFixture(
     (ctx) => {
       const request = () =>
@@ -508,3 +509,183 @@ for (const failDiagnostic of [false, true]) {
     assert.equal((await store.list('cleanup')).length, 1);
   });
 }
+
+for (const operations of [3, 4]) {
+  test(
+    'acquiring an instance reserves capacity for release with budget ' +
+      operations,
+    async (t) => {
+      const actions: string[] = [];
+      const fixture = await managerFixture(
+        (ctx) =>
+          ctx.withInstance('candidate', 'test', async () => {
+            await ctx.charge('operations', 1);
+            return { ok: true };
+          }),
+        {
+          budget: { operations },
+          instanceActions: {
+            async acquire({ instanceId }) {
+              actions.push('acquire');
+              return { action: 'acquire', instanceId, execution: {} };
+            },
+            async release({ instanceId }) {
+              actions.push('release');
+              return { action: 'release', instanceId, status: 'released' };
+            },
+          },
+        },
+      );
+      t.after(async () => {
+        await fixture.manager.reconcileCleanup('test');
+        await fixture.dispose();
+      });
+      await assert.rejects(fixture.run(), /Budget exceeded: operations/);
+      assert.deepEqual(actions, operations === 3 ? [] : ['acquire', 'release']);
+      await fixture.manager.dispose();
+      const store = fixture.manager.records('test');
+      assert.equal((await store.read('cleanup', 'test')).status, 'succeeded');
+      const experiment = await fixture.manager.get('test');
+      assert.equal(experiment.budgetMetric, 'operations');
+      assert.equal(
+        object(experiment.usage).operations,
+        operations === 3 ? 2 : 4,
+      );
+    },
+  );
+}
+
+test('repeated and overlapping uses of a candidate have independent leases', async (t) => {
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const use = () =>
+        ctx.withInstance('candidate', 'test', async (execution) => {
+          assert.equal(closed.includes(String(execution.key)), false);
+        });
+      await Promise.all([use(), use()]);
+      await use();
+      return {};
+    },
+    {
+      budget: { operations: 8 },
+      instanceActions: {
+        async acquire({ instanceId }) {
+          opened.push(instanceId);
+          return {
+            action: 'acquire',
+            instanceId,
+            execution: { key: instanceId },
+          };
+        },
+        async release({ instanceId }) {
+          closed.push(instanceId);
+          return { action: 'release', instanceId, status: 'released' };
+        },
+      },
+    },
+  );
+  t.after(fixture.dispose);
+  await fixture.run();
+  assert.equal(new Set(opened).size, 3);
+  assert.deepEqual(closed.sort(), opened.sort());
+  await fixture.manager.run(
+    join(fixture.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(opened.length, 3);
+  assert.equal(closed.length, 3);
+});
+
+for (const wrong of ['acquire', 'release']) {
+  test('a mismatched instance ID cannot confirm ' + wrong, async (t) => {
+    const actions: string[] = [];
+    let requested = '';
+    const fixture = await managerFixture(
+      (ctx) =>
+        ctx.withInstance('candidate', 'test', async () => {
+          actions.push('use');
+          return {};
+        }),
+      {
+        instanceActions: {
+          async acquire({ instanceId }) {
+            requested = instanceId;
+            actions.push('acquire');
+            return {
+              action: 'acquire',
+              instanceId: wrong === 'acquire' ? 'wrong' : instanceId,
+              execution: {},
+            };
+          },
+          async release({ instanceId }) {
+            assert.equal(instanceId, requested);
+            actions.push('release');
+            return {
+              action: 'release',
+              instanceId: wrong === 'release' ? 'wrong' : instanceId,
+              status: 'released',
+            };
+          },
+        },
+      },
+    );
+    const { manager } = fixture;
+    t.after(async () => {
+      await manager.reconcileCleanup('test');
+      await fixture.dispose();
+    });
+    await assert.rejects(fixture.run(), /instanceId/);
+    if (wrong === 'release')
+      await assert.rejects(manager.dispose(), /cleanup failed/i);
+    else await manager.dispose();
+    assert.deepEqual(
+      actions,
+      wrong === 'release'
+        ? ['acquire', 'use', 'release']
+        : ['acquire', 'release'],
+    );
+    assert.equal(
+      (await manager.records('test').read('cleanup', 'test')).status,
+      wrong === 'release' ? 'failed' : 'succeeded',
+    );
+  });
+}
+
+test('cancellation during acquisition releases the instance without starting the callback', async (t) => {
+  const controller = new AbortController();
+  const actions: string[] = [];
+  const f = await managerFixture(
+    (ctx) =>
+      ctx.withInstance('candidate', 'test', async () => {
+        actions.push('use');
+        return {};
+      }),
+    {
+      budget: { operations: 4 },
+      instanceActions: {
+        async acquire({ instanceId }) {
+          actions.push('acquire');
+          controller.abort(new Error('cancel during startup'));
+          return { action: 'acquire', instanceId, execution: {} };
+        },
+        async release({ instanceId }) {
+          actions.push('release');
+          return { action: 'release', instanceId, status: 'released' };
+        },
+      },
+    },
+  );
+  t.after(f.dispose);
+  await assert.rejects(
+    f.manager.run(join(f.manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      signal: controller.signal,
+    }),
+    /cancel during startup/,
+  );
+  await f.manager.dispose();
+  assert.deepEqual(actions, ['acquire', 'release']);
+  assert.equal((await f.manager.get('test')).status, 'cancelled');
+});

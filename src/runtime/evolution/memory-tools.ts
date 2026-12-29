@@ -30,7 +30,7 @@ import {
   SessionStore,
   type SessionNote,
 } from '../storage/session-memory.js';
-import { memoryTools } from './memory-tool-definitions.js';
+import { memoryGuidance, memoryTools } from './memory-tool-definitions.js';
 import { memoryProjection } from './memory-visibility.js';
 import { excerpt, type SessionReader } from './session-reader.js';
 import type { CandidateSnapshots } from './candidate-snapshots.js';
@@ -43,6 +43,7 @@ export type Writer = {
 };
 export class MemoryTools implements RuntimeTools {
   readonly tools: AgentTool[];
+  readonly initialGuidance = memoryGuidance;
   readonly replayKey: string;
   readonly queries: JsonObject[] = [];
   private readonly meter?: MemoryMeter;

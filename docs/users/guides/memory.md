@@ -2,7 +2,9 @@
 
 English | [简体中文](memory_zh.md) · [Getting started](../getting-started.md)
 
-An Agent can look up what happened earlier in this experiment and what other experiments established. It receives tool definitions. It can finish without using any of them. ARSI leaves the task message, project instructions and native evaluation feedback unchanged by default, even when a Watchdog incident exactly matches a past failure.
+When an Agent has Memory tools, ARSI briefly describes the available tools at the start of each new Agent session. The Agent decides whether, when and how to look up earlier attempts or shared findings. It can finish without any queries. No changes to application prompts or skills are needed.
+
+The guidance adds a small amount of input text without making another model call. Resuming the same conversation for a delivery supplement does not repeat it. ARSI does not automatically supply historical records, recommendations or matching Watchdog fixes. Project instructions and native evaluation feedback stay unchanged. With Memory disabled or no access, the Agent receives no guidance.
 
 ## First run
 
@@ -35,7 +37,7 @@ Remove `dreaming: false` to let the experiment publish reusable findings at norm
 | Scope | Contents | Cost |
 | --- | --- | --- |
 | Session Memory | Call attempts, candidate and measurement references, optional notes, activated Reflection decisions and Watchdog recovery outcomes | The Runtime derives the index and previews from existing records with zero additional model calls or model tokens. |
-| Global Memory | A library of topics, findings, applicability conditions and immutable evidence across experiments | Dreaming uses an Agent. Ordinary readers have no recommendation call. Tool definitions, queries and replies can consume context. |
+| Global Memory | A library of topics, findings, applicability conditions and immutable evidence across experiments | Dreaming uses an Agent. Ordinary readers have no recommendation call. The brief guidance, tool definitions, queries and replies consume context. |
 
 ### Follow a Session reference
 

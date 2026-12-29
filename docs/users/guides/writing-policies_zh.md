@@ -61,8 +61,8 @@ export default defineBindings({
 ## 保存与恢复
 
 - `ctx.state` 保存 JSON 数据。大型结果用 `ctx.artifacts` 存储，只在状态中保存引用。`ctx.workspace` 由 Policy 独享，`ctx.sharedWorkspace` 与插件共享。回退不会撤销文件写入或退还预算。
-- `await ctx.once(key, initialize)` 通过检查点保存初始化结果。发布前崩溃可能再次执行初始化，外部写入仍需通过受管回执核对。
-- `await ctx.yield()` 为 Reflection 提供生成提案的机会。`await ctx.checkpoint()` 还会保存状态。`await ctx.safePoint()` 进一步允许激活。普通检查点不会交接执行权。
+- `await ctx.once(key, initialize)` 通过检查点保存初始化结果。发布前崩溃可能再次执行初始化，外部写入仍需通过受管回执核对。并发使用同一个键的调用会共享初始化结果。
+- `await ctx.yield()` 为 Reflection 提供生成提案的机会。`await ctx.checkpoint()` 还会保存状态。`await ctx.safePoint()` 进一步允许激活。普通检查点不会交接执行权。协调点会等待并行 Step 回调和受管调用结束。请在进入协调点前安排好并行工作，避免回调之间相互等待。
 - Session 正常结束自动进入安全点，名称可重复。可使用 `ctx.session.start` 和 `ctx.session.end` 手动划分边界。重启时如有待续接的 Session，可把 `ctx.session.resumable.id` 传给 `ctx.session.resume`。每次续接都创建新尝试。Step 用于归组调用，进度报告仅用于展示。
 - 恢复时带着已保存的状态重新调用 `run(ctx)`，采样和分支可以变化。可以使用普通函数、模块和 Promise。并行调用相互独立，竞速失败不会自动取消，显式取消请传入 `{ signal }`。Runtime 取消、预算耗尽和未知写入结果仍会终止执行。
 

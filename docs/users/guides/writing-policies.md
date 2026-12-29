@@ -61,8 +61,8 @@ export default defineBindings({
 ## Save and resume
 
 - `ctx.state` holds JSON data. Keep large results in `ctx.artifacts` and store their references. `ctx.workspace` is private to the Policy and `ctx.sharedWorkspace` is shared with plugins. Files and budget usage survive rollback.
-- `await ctx.once(key, initialize)` saves an initialization result with a checkpoint. A crash before publication may run the initializer again. Use managed receipts for external writes.
-- `await ctx.yield()` gives Reflection an opportunity to generate a proposal. `await ctx.checkpoint()` also saves state. `await ctx.safePoint()` also allows activation. An ordinary checkpoint never transfers control.
+- `await ctx.once(key, initialize)` saves an initialization result with a checkpoint. A crash before publication may run the initializer again. Use managed receipts for external writes. Concurrent calls with the same key share initialization.
+- `await ctx.yield()` gives Reflection an opportunity to generate a proposal. `await ctx.checkpoint()` also saves state. `await ctx.safePoint()` also allows activation. An ordinary checkpoint never transfers control. Coordination waits for sibling Step callbacks and managed calls to finish. Arrange parallel work so callbacks can finish without waiting for the coordination point itself.
 - A successful Session ends at a safe point. Names can repeat. Use `ctx.session.start` and `ctx.session.end` for manual boundaries. To continue an open Session after restart, pass `ctx.session.resumable.id` to `ctx.session.resume` when present. Each continuation starts a fresh attempt. Steps group calls and progress reports are informational.
 - Recovery calls `run(ctx)` again with saved state. Sampling and branches may change. Use ordinary functions, imports and promises. Parallel calls are independent. Losing a race does not cancel a call. Pass `{ signal }` to cancel explicitly. Runtime cancellation, exhausted budgets and unknown write outcomes remain fatal.
 

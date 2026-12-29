@@ -194,7 +194,28 @@ export async function runStrategy(
         inFlight.delete(task);
       }
     }
+    // Coordination from inside nested callbacks must wait for siblings, never its own callers.
+    const stack = new AsyncLocalStorage<readonly Promise<void>[]>();
+    const callbacks = new Set<Promise<void>>();
+    let initialized = false;
+    async function callback<T>(body: () => T | Promise<T>): Promise<T> {
+      let release!: () => void;
+      const done = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      callbacks.add(done);
+      try {
+        return await stack.run([...(stack.getStore() ?? []), done], body);
+      } finally {
+        callbacks.delete(done);
+        release();
+      }
+    }
     async function drain() {
+      const ancestors = stack.getStore() ?? [];
+      await Promise.all(
+        [...callbacks].filter((task) => !ancestors.includes(task)),
+      );
       while (inFlight.size) await Promise.allSettled([...inFlight]);
       await host?.drain?.();
       live();
@@ -223,10 +244,11 @@ export async function runStrategy(
           };
           delete working.session;
         }
-        if (kind !== 'yield' && kind !== 'policy-completed') {
+        if (initialized || (kind !== 'yield' && kind !== 'policy-completed')) {
           validate(policy.stateSchema, state, 'policy.state');
           working.label = name ?? null;
           await head.save(working);
+          initialized = false;
         }
         if (closed) {
           await sessions.apply({ action: 'end' }, closed.id + '/end', false);
@@ -402,7 +424,7 @@ export async function runStrategy(
         async run(name, body) {
           await start(name);
           try {
-            const result = await body();
+            const result = await callback(body);
             await ctx.session.end();
             return result;
           } catch (error) {
@@ -414,16 +436,18 @@ export async function runStrategy(
       },
       step(name, body) {
         admit();
-        return execution.step(name, async () => {
-          const value = await body();
-          live();
-          if (info)
-            options.context.event.emit('rsi/policy-step-completed', {
-              ...info,
-              stepPath: execution.stepPath().join('/'),
-            });
-          return value;
-        });
+        return callback(() =>
+          execution.step(name, async () => {
+            const value = await body();
+            live();
+            if (info)
+              options.context.event.emit('rsi/policy-step-completed', {
+                ...info,
+                stepPath: execution.stepPath().join('/'),
+              });
+            return value;
+          }),
+        );
       },
       async once<T extends JsonValue>(
         key: string,
@@ -433,22 +457,25 @@ export async function runStrategy(
         string(key, 'initialization key');
         if (Object.hasOwn(once, key)) return structuredClone(once[key]) as T;
         const existing = initialization.get(key);
-        if (existing) return (await existing) as T;
-        const work = Promise.resolve()
-          .then(init)
-          .then(async (value) => {
-            json(value);
-            Object.defineProperty(once, key, {
-              value: structuredClone(value),
-              enumerable: true,
-              configurable: true,
-            });
-            await coordinate('checkpoint', 'once/' + key);
-            return value;
+        if (existing) return structuredClone(await existing) as T;
+        const work = callback(async () => {
+          const value = await init();
+          live();
+          json(value);
+          Object.defineProperty(once, key, {
+            value: structuredClone(value),
+            enumerable: true,
+            configurable: true,
           });
+          initialized = true;
+          return value;
+        });
         initialization.set(key, work);
         try {
-          return await work;
+          // Share the initialization, never the coordinator that drains its callers.
+          const value = await work;
+          if (!coordinating) await coordinate('checkpoint', 'once/' + key);
+          return value;
         } finally {
           initialization.delete(key);
         }

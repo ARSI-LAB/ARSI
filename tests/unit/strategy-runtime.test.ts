@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { object } from '../../src/shared/json.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
@@ -147,3 +148,70 @@ test('handoff fences a caught signal and waits for finally before starting new c
   assert.deepEqual(order, ['exit', 'publish', 'start']);
   assert.equal(head.active?.revision, 'R1');
 });
+
+test(
+  'a safe point inside a Step drains sibling callbacks and once initialization without waiting on its own stack',
+  { timeout: 5000 },
+  async () => {
+    const seen: string[] = [];
+    const policy = strategy(async (ctx) => {
+      await ctx.step('outer', async () => {
+        const delayed = ctx.step('other', async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          seen.push('step');
+          ctx.state.n = 42;
+        });
+        const ready = ctx.once('resource', async () => {
+          await new Promise((resolve) => setImmediate(resolve));
+          seen.push('init');
+          return 'ready';
+        });
+        await ctx.step('inner', () => ctx.safePoint());
+        seen.push('saved');
+        await Promise.all([delayed, ready]);
+      });
+      return { result: ctx.state.n };
+    });
+    let head: JsonObject = {};
+    const result = await policy.execute({
+      application: { initialCandidate: 'base' },
+      context: context(),
+      async checkpoint(next) {
+        head = next;
+      },
+      async invoke() {
+        return {};
+      },
+    });
+    assert.deepEqual(seen, ['step', 'init', 'saved']);
+    assert.deepEqual(result, { result: 42 });
+    assert.equal(object(object(head.active).state).n, 42);
+    assert.equal(object(object(head.active).once).resource, 'ready');
+  },
+);
+
+test(
+  'parallel Steps can share one initialization without waiting on each other',
+  { timeout: 5000 },
+  async () => {
+    let count = 0;
+    const policy = strategy(async (ctx) => {
+      const values = await Promise.all(
+        ['a', 'b'].map((name) =>
+          ctx.step(name, () => ctx.once('key', async () => ++count)),
+        ),
+      );
+      return { values };
+    });
+    const result = await policy.execute({
+      application: { initialCandidate: 'base' },
+      context: context(),
+      async checkpoint() {},
+      async invoke() {
+        return {};
+      },
+    });
+    assert.deepEqual(result, { values: [1, 1] });
+    assert.equal(count, 1);
+  },
+);

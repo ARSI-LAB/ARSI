@@ -37,6 +37,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | 角色        | 内置组件                                        | 用途                                                                  | 常用场景                                     |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
 | Application | [`application.harness`](#application)       | 管理 [Harness](harness-delivery_zh.md) 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
+| Application | [`application.files`](#application)           | 管理面向外部评测的、内容寻址的候选文件树。                                        | 优化由 Gym 或其他外部评测器执行的资源或源码候选。 |
 | Application | [`application.inference`](#application)         | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                 |
 | Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。                       | 优化 NPU 算子代码。                          |
 | Proposer    | `proposer.agent`                                | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                   |
@@ -47,8 +48,8 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Evaluator   | `evaluator.agentbench`                          | 运行 Agent 基准任务并保存得分与执行证据。                             | 检验提示词、Skill 或代码修改的效果。         |
 | Evaluator   | `evaluator.inferencebench`                      | 对推理服务执行基准测试，测量吞吐量、延迟等指标。                      | 比较不同服务配置的性能。                     |
 | Evaluator   | `evaluator.operatorbench`                       | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。             |
-| Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。 |
-| Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 固定的留出任务集上比较冻结的候选与当前最优版本。                     | 在搜索结束后执行严格提升的发布门禁。         |
+| Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 将 `candidate-tree/v1` 候选和摘要暂存或上传给 Gym，并记录测量结果。                | 在 Gym 训练或验证 split 上测量资源或源码候选。 |
+| Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 固定 holdout 上用 paired McNemar、统计功效和回归预算比较候选与 incumbent。                     | 搜索结束后执行发布门禁。         |
 | Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
 | Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
 | Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。                         |
@@ -58,6 +59,14 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Agent 后端  | [`agent.dsh`](configuration_zh.md#原生-cli-后端)     | 通过官方 DSH headless CLI 执行优化 Agent 任务。                       | 复用 DSH 原生配置和工具。                    |
 | Agent 后端 | [`agent.opencode`](configuration_zh.md#原生-cli-后端) | 通过本机 OpenCode V2 CLI 执行 Agent 任务。 | 用原生模型配置和工具编辑候选文件。 |
 | Agent 后端 | [`agent.trae`](configuration_zh.md#原生-cli-后端) | 通过本机 TRAE CLI 执行 Agent 任务。 | 复用 TRAE 的模型配置和原生工具。 |
+
+`evaluator.gym` 支持 `candidateTransport: directory | upload`（默认 `directory`）。
+`upload` 会把确定性的 `candidate-tree/v1` ZIP 上传到 Gym `POST /candidates`，再用返回的
+`candidate_store_ref` 提交评测；`directory` 保留本地目录 fast path。promotion 报告包含
+私有的 `task_outcomes` 与 `task_families`；`mode: promote` 默认使用
+`gate: paired-mcnemar`、`alpha: 0.05`、`minDiscordantPairs: 5`、`minPower: 0.8`、
+`familyRegressionBudget: 0`、`familyRegressionMinTasks: 5`、
+`overallRegressionBudget: 0`。缺少逐题 outcome 时不得退回聚合均值晋升。
 
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
@@ -69,7 +78,9 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 ## Application
 
-Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.harness` 管理 Harness，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。
+Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.harness` 管理内置 Evaluator Solver 路径的 Harness，`application.files` 管理面向 Gym 等外部评测器的资源或源码候选树，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。
+
+`application.files` 支持可选的 `scope: resources | source`。`source` 会在 baseline 捕获和校验前执行源码卫生检查（私有状态、链接、缓存和凭据）；执行语义仍由外部评测器决定。
 
 使用 `application.kernel` 时，必须将 `application.config.format` 设为 `triton-ascend` 或 `ascendc`。两种格式都通过基线里的 Python 入口文件 `entryFile` 提供可调用的 `kernel_function`。对于 Ascend C，此适配器按任务的调用约定构建或加载实现并启动设备内核。
 
@@ -81,7 +92,7 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 ### 修改范围（Target）
 
-这一节配置的是：**优化时允许修改哪些文件、允许哪些操作，以及文件大小和一次提交的上限**。内置 `application.harness`、`application.inference` 和 `application.kernel` 用 Target 文件保存这些规则。
+这一节配置的是：**优化时允许修改哪些文件、允许哪些操作，以及文件大小和一次提交的上限**。内置 `application.harness`、`application.files`、`application.inference` 和 `application.kernel` 用 Target 文件保存这些规则。
 
 在 Recipe 中通过 `application.config.target.schema` 指定规则文件：
 

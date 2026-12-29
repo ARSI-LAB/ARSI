@@ -21,21 +21,12 @@ import {
   solverResourceFormat,
 } from 'arsi-evaluator';
 import { checkHarnessInventory } from '../shared/harness-inventory.js';
-import {
-  canonicalDirectoryDigest,
-  type DirectoryResourceContract,
-} from './directory-contract.js';
 
 export async function activeDirectory(
   directory: string,
   solver?: string,
   signal?: AbortSignal,
-  resourceContract?: DirectoryResourceContract,
 ) {
-  if (resourceContract) {
-    await checkHarnessInventory(directory, signal);
-    return directory;
-  }
   if (!solver || !solverCapabilities(solver).activation.length) {
     await checkHarnessInventory(directory, signal);
     return directory;
@@ -58,11 +49,8 @@ async function resourceDigest(
   path: string,
   solver?: string,
   signal?: AbortSignal,
-  resourceContract?: DirectoryResourceContract,
 ) {
   signal?.throwIfAborted();
-  if (resourceContract)
-    return canonicalDirectoryDigest(path, undefined, signal);
   const tree = solver && solverCapabilities(solver).resourceTree;
   if (tree) return (await inspectHarnessResources(path, tree)).digest;
   const snapshot = await readSkillSnapshot(path, signal);
@@ -74,37 +62,18 @@ export async function candidateResourceDigest(
   directory: string,
   solver?: string,
   signal?: AbortSignal,
-  resourceContract?: DirectoryResourceContract,
 ) {
-  const active = await activeDirectory(
-    directory,
-    solver,
-    signal,
-    resourceContract,
-  );
-  return active
-    ? resourceDigest(active, solver, signal, resourceContract)
-    : null;
+  const active = await activeDirectory(directory, solver, signal);
+  return active ? resourceDigest(active, solver, signal) : null;
 }
 
 // Only call for a new, disposable export directory owned by the manager.
-export async function exportResources(
-  directory: string,
-  solver?: string,
-  resourceContract?: DirectoryResourceContract,
-) {
-  const path = await activeDirectory(
-    directory,
-    solver,
-    undefined,
-    resourceContract,
-  );
+export async function exportResources(directory: string, solver?: string) {
+  const path = await activeDirectory(directory, solver);
   if (path !== directory) {
     await rm(directory, { recursive: true });
     if (path) await cp(path, directory, { recursive: true });
     else await mkdir(directory);
   }
-  return path
-    ? resourceDigest(directory, solver, undefined, resourceContract)
-    : null;
+  return path ? resourceDigest(directory, solver) : null;
 }

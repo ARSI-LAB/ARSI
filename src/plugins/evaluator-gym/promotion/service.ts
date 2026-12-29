@@ -24,18 +24,30 @@ import {
   reportTaskProgress,
 } from '../../../shared/task-progress.js';
 import { expandGymEnvironment } from '../internal/config.js';
+import { GymCandidateClient } from '../internal/candidates.js';
 import {
   GymPromotionClient,
   type GymPromotionOutcome,
   type GymPromotionReport,
 } from './client.js';
-import type { GymPromotionConfig, GymReleaseMetric } from './schema.js';
+import type {
+  GymPromotionConfig,
+  GymReleaseGate,
+  GymReleaseMetric,
+} from './schema.js';
 
 const logger = getLogger(['arsi', 'plugin', 'gym']);
 
 interface ResolvedPromotionConfig extends GymPromotionConfig {
   minDelta: number;
   metric: GymReleaseMetric;
+  gate: GymReleaseGate;
+  alpha: number;
+  minDiscordantPairs: number;
+  minPower: number;
+  familyRegressionBudget: number;
+  familyRegressionMinTasks: number;
+  overallRegressionBudget: number;
 }
 
 interface RoleResult {
@@ -65,6 +77,42 @@ interface Comparison {
   metric: GymReleaseMetric;
   candidateValue: number | null;
   incumbentValue: number | null;
+  paired?: PairedStats;
+  regressions?: RegressionAudit;
+}
+
+interface PairedStats {
+  wins: number;
+  losses: number;
+  netWins: number;
+  pValue: number;
+  alpha: number;
+  power: number;
+  minDiscordantPairs: number;
+  minPower: number;
+  insufficient_power: boolean;
+}
+
+interface FamilyRegression {
+  tasks: number;
+  wins: number;
+  losses: number;
+  netRegressions: number;
+  budget: number;
+  underpowered: boolean;
+  exceeded: boolean;
+}
+
+interface RegressionAudit {
+  overall: {
+    candidateValue: number;
+    incumbentValue: number;
+    regression: number;
+    budget: number;
+    exceeded: boolean;
+  };
+  families?: Record<string, FamilyRegression>;
+  familyGateSkippedReason?: string;
 }
 
 export function resolvePromotionConfig(
@@ -76,6 +124,13 @@ export function resolvePromotionConfig(
     baseUrl: expandGymEnvironment(config.baseUrl, 'baseUrl', environment),
     minDelta: config.minDelta ?? 0,
     metric: config.metric ?? 'successRate',
+    gate: config.gate ?? 'paired-mcnemar',
+    alpha: config.alpha ?? 0.05,
+    minDiscordantPairs: config.minDiscordantPairs ?? 5,
+    minPower: config.minPower ?? 0.8,
+    familyRegressionBudget: config.familyRegressionBudget ?? 0,
+    familyRegressionMinTasks: config.familyRegressionMinTasks ?? 5,
+    overallRegressionBudget: config.overallRegressionBudget ?? 0,
   };
 }
 
@@ -88,6 +143,10 @@ export async function createGymPromotion(
     baseUrl: settings.baseUrl,
     ...(settings.poll === undefined ? {} : settings.poll),
   });
+  const candidateClient =
+    settings.candidateTransport === 'upload'
+      ? new GymCandidateClient({ baseUrl: settings.baseUrl })
+      : null;
 
   return {
     async execute(input, context): Promise<GymPromotionOutput> {
@@ -105,6 +164,13 @@ export async function createGymPromotion(
           reasons: [],
           metric: settings.metric,
           minDelta: settings.minDelta,
+          gate: settings.gate,
+          alpha: settings.alpha,
+          minDiscordantPairs: settings.minDiscordantPairs,
+          minPower: settings.minPower,
+          familyRegressionBudget: settings.familyRegressionBudget,
+          familyRegressionMinTasks: settings.familyRegressionMinTasks,
+          overallRegressionBudget: settings.overallRegressionBudget,
           candidate: skippedRole('candidate', candidateRef, settings),
           incumbent: skippedRole('incumbent', incumbentRef, settings),
           comparison: null,
@@ -117,6 +183,7 @@ export async function createGymPromotion(
         candidateRef,
         settings,
         client,
+        candidateClient,
         context,
       );
       const candidateIssues = reportIssues(candidate, 'candidate', settings);
@@ -127,6 +194,7 @@ export async function createGymPromotion(
               incumbentRef,
               settings,
               client,
+              candidateClient,
               context,
             )
           : null;
@@ -145,13 +213,22 @@ export async function createGymPromotion(
         reasons: comparison.reasons,
         metric: comparison.metric,
         minDelta: settings.minDelta,
+        gate: settings.gate,
+        alpha: settings.alpha,
+        minDiscordantPairs: settings.minDiscordantPairs,
+        minPower: settings.minPower,
+        familyRegressionBudget: settings.familyRegressionBudget,
+        familyRegressionMinTasks: settings.familyRegressionMinTasks,
+        overallRegressionBudget: settings.overallRegressionBudget,
         candidate: summarize(candidate, 'candidate', settings),
         incumbent:
           incumbent === null
             ? null
             : summarize(incumbent, 'incumbent', settings),
         comparison:
-          comparison.delta === null
+          comparison.delta === null &&
+          comparison.paired === undefined &&
+          comparison.regressions === undefined
             ? null
             : {
                 metric: comparison.metric,
@@ -159,6 +236,12 @@ export async function createGymPromotion(
                 incumbentValue: comparison.incumbentValue,
                 delta: comparison.delta,
                 minDelta: settings.minDelta,
+                ...(comparison.paired === undefined
+                  ? {}
+                  : { paired: comparison.paired }),
+                ...(comparison.regressions === undefined
+                  ? {}
+                  : { regressions: comparison.regressions }),
               },
       };
       const promotionRef = await context.artifacts.putJson(record);
@@ -178,15 +261,21 @@ async function evaluateRole(
   ref: string,
   settings: ResolvedPromotionConfig,
   client: GymPromotionClient,
+  candidateClient: GymCandidateClient | null,
   context: RuntimeContext,
 ): Promise<RoleResult> {
   context.signal.throwIfAborted();
-  return context.withInstance(ref, 'harness', async (execution) => {
+  return context.withInstance(ref, 'candidate-tree', async (execution) => {
     context.signal.throwIfAborted();
     await using transfer = await gymTransport(execution, {
       stagingRoot: context.dataDirectory,
     });
     const { directory, candidateDigest: digest } = transfer;
+    const candidateStoreRef =
+      candidateClient === null
+        ? undefined
+        : (await candidateClient.upload(directory, digest, context.signal))
+            .candidateStoreRef;
     const defaults = settings.promotionDefaults;
     reportTaskProgress(
       logger,
@@ -197,7 +286,9 @@ async function evaluateRole(
       {
         candidateId: ref,
         candidateDigest: digest,
-        candidateDir: directory,
+        ...(candidateStoreRef === undefined
+          ? { candidateDir: directory }
+          : { candidateStoreRef }),
         adapter: defaults.adapter,
         benchmark: defaults.benchmark,
         seed: defaults.seed,
@@ -283,16 +374,15 @@ function reportIssues(
     report.rollouts + report.rolloutsFailed <= 0
   )
     issues.push(`${label} report has no attempted rollouts`);
-  if (
-    report.passRate !== null &&
-    (!Number.isFinite(report.passRate) ||
-      report.passRate < 0 ||
-      report.passRate > 1)
+  if (report.passRate === null)
+    issues.push(`${label} report has no finite pass_rate`);
+  else if (
+    !Number.isFinite(report.passRate) ||
+    report.passRate < 0 ||
+    report.passRate > 1
   )
     issues.push(`${label} report has an invalid pass_rate`);
   if (report.rollouts !== null && report.rollouts > 0) {
-    if (settings.metric === 'successRate' && report.passRate === null)
-      issues.push(`${label} report has no finite pass_rate`);
     if (
       settings.metric === 'meanReward' &&
       (report.rewardMean === null || !Number.isFinite(report.rewardMean))
@@ -405,28 +495,323 @@ function compare(
     };
 
   const delta = candidateValue - incumbentValue;
-  if (delta > settings.minDelta)
+  const candidatePassRate = effectiveMetric(candidateReport, 'successRate');
+  const incumbentPassRate = effectiveMetric(incumbentReport, 'successRate');
+  if (
+    candidatePassRate === null ||
+    incumbentPassRate === null ||
+    !Number.isFinite(candidatePassRate) ||
+    !Number.isFinite(incumbentPassRate)
+  )
     return {
-      decision: 'promote',
-      reason: `candidate ${metricLabel} strictly beats incumbent`,
+      decision: 'reject',
+      reason:
+        'holdout reports do not provide comparable binary pass rates required by the release gate',
+      reasons: [
+        'holdout reports do not provide comparable binary pass rates required by the release gate',
+      ],
+      delta: null,
+      metric: settings.metric,
+      candidateValue,
+      incumbentValue,
+    };
+  const regressions = regressionAudit(
+    candidateReport!,
+    incumbentReport!,
+    candidateValue,
+    incumbentValue,
+    settings,
+  );
+  if (candidatePassRate <= incumbentPassRate) {
+    const paired = pairedMcnemarGate(
+      candidateReport!,
+      incumbentReport!,
+      settings.alpha,
+      settings.minDiscordantPairs,
+      settings.minPower,
+    );
+    return {
+      decision: 'keep-incumbent',
+      reason:
+        'candidate binary pass rate does not strictly exceed the incumbent; dense scores cannot bypass the release gate',
       reasons: [],
       delta,
       metric: settings.metric,
       candidateValue,
       incumbentValue,
+      regressions,
+      ...(paired.stats === null ? {} : { paired: paired.stats }),
     };
+  }
+
+  if (regressions.overall.exceeded)
+    return {
+      decision: 'keep-incumbent',
+      reason: `candidate exceeds the overall regression budget (${regressions.overall.regression.toFixed(4)} > ${regressions.overall.budget}); keep the incumbent`,
+      reasons: [],
+      delta,
+      metric: settings.metric,
+      candidateValue,
+      incumbentValue,
+      regressions,
+    };
+  const familyRegressions = regressions.families
+    ? Object.entries(regressions.families).filter(
+        ([, family]) => family.exceeded,
+      )
+    : [];
+  if (familyRegressions.length > 0)
+    return {
+      decision: 'keep-incumbent',
+      reason: `candidate exceeds the task-family regression budget for ${familyRegressions
+        .map(
+          ([name, family]) =>
+            `${name} (${family.wins} wins, ${family.losses} losses, net ${family.netRegressions} > ${family.budget})`,
+        )
+        .join(', ')}; keep the incumbent`,
+      reasons: [],
+      delta,
+      metric: settings.metric,
+      candidateValue,
+      incumbentValue,
+      regressions,
+    };
+
+  const paired = pairedMcnemarGate(
+    candidateReport!,
+    incumbentReport!,
+    settings.alpha,
+    settings.minDiscordantPairs,
+    settings.minPower,
+  );
   return {
-    decision: 'keep-incumbent',
-    reason:
-      delta === settings.minDelta
-        ? `${metricLabel}s are equal; keep the incumbent`
-        : `candidate ${metricLabel} does not exceed the release threshold; keep the incumbent`,
-    reasons: [],
+    decision: paired.decision,
+    reason: paired.reason,
+    reasons: paired.decision === 'promote' ? [] : [paired.reason],
     delta,
     metric: settings.metric,
     candidateValue,
     incumbentValue,
+    regressions,
+    ...(paired.stats === null ? {} : { paired: paired.stats }),
   };
+}
+
+interface PairedGateResult {
+  decision: 'promote' | 'keep-incumbent' | 'reject';
+  reason: string;
+  stats: PairedStats | null;
+}
+
+function regressionAudit(
+  candidate: GymPromotionReport,
+  incumbent: GymPromotionReport,
+  candidateValue: number,
+  incumbentValue: number,
+  settings: ResolvedPromotionConfig,
+): RegressionAudit {
+  const regression = incumbentValue - candidateValue;
+  const audit: RegressionAudit = {
+    overall: {
+      candidateValue,
+      incumbentValue,
+      regression,
+      budget: settings.overallRegressionBudget,
+      exceeded: regression - settings.overallRegressionBudget > 1e-12,
+    },
+  };
+  const candidateFamilies = candidate.taskFamilies;
+  const incumbentFamilies = incumbent.taskFamilies;
+  if (candidateFamilies === null || incumbentFamilies === null) {
+    audit.familyGateSkippedReason =
+      'task_families are unavailable in one or both holdout reports';
+    return audit;
+  }
+  const candidateOutcomes = candidate.taskOutcomes;
+  const incumbentOutcomes = incumbent.taskOutcomes;
+  if (candidateOutcomes === null || incumbentOutcomes === null) {
+    audit.familyGateSkippedReason =
+      'paired task outcomes are unavailable for task-family regression checks';
+    return audit;
+  }
+  const keys = Object.keys(candidateOutcomes).sort();
+  if (
+    keys.length === 0 ||
+    keys.length !== Object.keys(incumbentOutcomes).length ||
+    keys.some((key) => incumbentOutcomes[key] === undefined)
+  ) {
+    audit.familyGateSkippedReason =
+      'task_families cannot be compared because the paired task outcome keys differ';
+    return audit;
+  }
+  const families: Record<string, FamilyRegression> = {};
+  for (const task of keys) {
+    const candidateFamily = candidateFamilies[task];
+    const incumbentFamily = incumbentFamilies[task];
+    if (!candidateFamily || !incumbentFamily) {
+      audit.familyGateSkippedReason = `task_families metadata is missing for ${task}`;
+      return audit;
+    }
+    if (candidateFamily !== incumbentFamily) {
+      audit.familyGateSkippedReason = `task_families metadata differs for ${task}`;
+      return audit;
+    }
+    const family = (families[candidateFamily] ??= {
+      tasks: 0,
+      wins: 0,
+      losses: 0,
+      netRegressions: 0,
+      budget: settings.familyRegressionBudget,
+      underpowered: false,
+      exceeded: false,
+    });
+    family.tasks += 1;
+    const candidatePassed = candidateOutcomes[task]! >= 1;
+    const incumbentPassed = incumbentOutcomes[task]! >= 1;
+    if (candidatePassed && !incumbentPassed) family.wins += 1;
+    if (!candidatePassed && incumbentPassed) family.losses += 1;
+  }
+  for (const family of Object.values(families)) {
+    family.netRegressions = family.losses - family.wins;
+    family.underpowered = family.tasks < settings.familyRegressionMinTasks;
+    family.exceeded =
+      !family.underpowered && family.netRegressions > family.budget;
+  }
+  audit.families = families;
+  return audit;
+}
+
+/** One-sided exact McNemar on discordant task pairs; noise-sized mean deltas
+ * must not promote on a small holdout. Pass means reward >= 1.0. */
+function pairedMcnemarGate(
+  candidate: GymPromotionReport,
+  incumbent: GymPromotionReport,
+  alpha: number,
+  minDiscordantPairs: number,
+  minPower: number,
+): PairedGateResult {
+  const candidateOutcomes = candidate.taskOutcomes;
+  const incumbentOutcomes = incumbent.taskOutcomes;
+  if (candidateOutcomes === null || incumbentOutcomes === null) {
+    const missing =
+      candidateOutcomes === null && incumbentOutcomes === null
+        ? 'candidate and incumbent holdout reports have'
+        : candidateOutcomes === null
+          ? 'candidate holdout report has'
+          : 'incumbent holdout report has';
+    return {
+      decision: 'reject',
+      reason: `paired gate requires per-task outcomes; ${missing} no task outcomes`,
+      stats: null,
+    };
+  }
+  const candidateKeys = Object.keys(candidateOutcomes).sort();
+  const incumbentKeys = Object.keys(incumbentOutcomes).sort();
+  if (
+    candidateKeys.length === 0 ||
+    candidateKeys.length !== incumbentKeys.length ||
+    candidateKeys.some((key, index) => key !== incumbentKeys[index])
+  )
+    return {
+      decision: 'reject',
+      reason:
+        'paired gate requires identical non-empty task outcomes key sets in both holdout reports',
+      stats: null,
+    };
+  let wins = 0;
+  let losses = 0;
+  for (const key of candidateKeys) {
+    const candidatePass = candidateOutcomes[key]! >= 1;
+    const incumbentPass = incumbentOutcomes[key]! >= 1;
+    if (candidatePass && !incumbentPass) wins += 1;
+    else if (!candidatePass && incumbentPass) losses += 1;
+  }
+  const n = wins + losses;
+  const stats = pairedStats(wins, losses, alpha, minDiscordantPairs, minPower);
+  if (n === 0)
+    return {
+      decision: 'keep-incumbent',
+      reason: 'paired task outcomes are identical; keep the incumbent',
+      stats,
+    };
+  if (wins <= losses)
+    return {
+      decision: 'keep-incumbent',
+      reason: `paired gate requires candidate wins to exceed losses (wins=${wins}, losses=${losses}); keep the incumbent`,
+      stats,
+    };
+  if (stats.insufficient_power) {
+    const limits: string[] = [];
+    if (n < minDiscordantPairs)
+      limits.push(
+        `discordant pairs ${n} < minDiscordantPairs=${minDiscordantPairs}`,
+      );
+    if (stats.power < minPower)
+      limits.push(`power ${stats.power.toFixed(4)} < minPower=${minPower}`);
+    return {
+      decision: 'keep-incumbent',
+      reason: `paired gate has insufficient statistical power (${limits.join('; ')}); keep the incumbent`,
+      stats,
+    };
+  }
+  if (stats.pValue < alpha)
+    return {
+      decision: 'promote',
+      reason: `candidate beats incumbent with paired significance (McNemar p=${stats.pValue.toFixed(4)} < alpha=${alpha})`,
+      stats,
+    };
+  return {
+    decision: 'keep-incumbent',
+    reason: `paired improvement is not significant (McNemar p=${stats.pValue.toFixed(4)} >= alpha=${alpha}); keep the incumbent`,
+    stats,
+  };
+}
+
+function pairedStats(
+  wins: number,
+  losses: number,
+  alpha: number,
+  minDiscordantPairs: number,
+  minPower: number,
+): PairedStats {
+  const n = wins + losses;
+  const pValue = n === 0 ? 1 : binomialTailProbability(n, wins, 0.5);
+  const critical = rejectionThreshold(n, alpha);
+  const observedEffect = n === 0 ? 0.5 : wins / n;
+  const power =
+    critical > n ? 0 : binomialTailProbability(n, critical, observedEffect);
+  return {
+    wins,
+    losses,
+    netWins: wins - losses,
+    pValue,
+    alpha,
+    power,
+    minDiscordantPairs,
+    minPower,
+    insufficient_power: n < minDiscordantPairs || power < minPower,
+  };
+}
+
+function rejectionThreshold(n: number, alpha: number): number {
+  for (let k = 0; k <= n; k += 1) {
+    if (binomialTailProbability(n, k, 0.5) < alpha) return k;
+  }
+  return n + 1;
+}
+
+function binomialTailProbability(n: number, k: number, p: number): number {
+  if (k <= 0) return 1;
+  if (k > n) return 0;
+  if (p <= 0) return 0;
+  if (p >= 1) return 1;
+  let term = Math.pow(1 - p, n);
+  let tail = 0;
+  for (let index = 0; index <= n; index += 1) {
+    if (index >= k) tail += term;
+    term *= ((n - index) / (index + 1)) * (p / (1 - p));
+  }
+  return Math.min(1, Math.max(0, tail));
 }
 
 function identityMismatches(
@@ -512,12 +897,16 @@ function summarize(
             evaluationDigest: report.evaluationDigest,
             experimentProfileId: report.experimentProfileId,
             datasetVersion: report.datasetVersion,
+            taskFamilies: report.taskFamilies,
             generatedAt: report.generatedAt,
           },
     errorCode: role.outcome.errorCode,
     errorMessage: role.outcome.errorMessage,
     metric: settings.metric,
     minDelta: settings.minDelta,
+    familyRegressionBudget: settings.familyRegressionBudget,
+    familyRegressionMinTasks: settings.familyRegressionMinTasks,
+    overallRegressionBudget: settings.overallRegressionBudget,
   };
 }
 
@@ -538,5 +927,8 @@ function skippedRole(
     errorMessage: null,
     metric: settings.metric,
     minDelta: settings.minDelta,
+    familyRegressionBudget: settings.familyRegressionBudget,
+    familyRegressionMinTasks: settings.familyRegressionMinTasks,
+    overallRegressionBudget: settings.overallRegressionBudget,
   };
 }

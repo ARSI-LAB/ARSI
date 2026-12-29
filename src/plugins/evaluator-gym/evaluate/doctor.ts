@@ -23,7 +23,17 @@ export function gymDoctor(context: DoctorContext<GymConfig>): DoctorRule[] {
     signal.throwIfAborted();
     return isHttpUrl(resolveGymConfig(context.binding.config).baseUrl);
   }
+  function hasCandidateTreeApplication(signal: AbortSignal): boolean {
+    signal.throwIfAborted();
+    return context.recipe.application.pluginId === 'application.files';
+  }
   return [
+    {
+      id: 'application',
+      check: hasCandidateTreeApplication,
+      reason:
+        'evaluator.gym requires application.files; use evaluator.agentbench with application.harness for Solver-backed evaluation.',
+    },
     {
       id: 'configuration',
       check: isConfigurationValid,

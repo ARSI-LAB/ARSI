@@ -26,8 +26,10 @@ import {
 export interface GymEvalRequest {
   candidateId: string;
   candidateDigest: string;
-  /** Host path to the temporary Gym submission directory. */
-  candidateDir: string;
+  /** Host path to a temporary Gym submission directory (directory transport). */
+  candidateDir?: string;
+  /** Content-addressed Gym store reference (upload transport). */
+  candidateStoreRef?: string;
   adapter: string;
   benchmark: string;
   split: string;
@@ -272,7 +274,7 @@ function body(request: GymEvalRequest): JsonObject {
   return {
     candidate_id: request.candidateId,
     candidate_digest: request.candidateDigest,
-    candidate_dir: request.candidateDir,
+    ...candidateLocation(request),
     adapter: request.adapter,
     benchmark: request.benchmark,
     split: request.split,
@@ -297,6 +299,23 @@ function body(request: GymEvalRequest): JsonObject {
       ? {}
       : { harness_manifest: request.harnessManifest }),
   };
+}
+
+function candidateLocation(request: GymEvalRequest): JsonObject {
+  if (
+    request.candidateDir !== undefined &&
+    request.candidateStoreRef !== undefined
+  )
+    throw new Error(
+      'Gym evaluation requires exactly one of candidateDir or candidateStoreRef',
+    );
+  if (request.candidateStoreRef !== undefined)
+    return { candidate_store_ref: request.candidateStoreRef };
+  if (request.candidateDir !== undefined)
+    return { candidate_dir: request.candidateDir };
+  throw new Error(
+    'Gym evaluation requires exactly one of candidateDir or candidateStoreRef',
+  );
 }
 
 function outcome(raw: JsonObject): GymEvalOutcome {

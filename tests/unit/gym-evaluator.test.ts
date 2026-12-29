@@ -52,8 +52,6 @@ import type { GymConfig } from '../../src/plugins/evaluator-gym/evaluate/schema.
 
 const CANDIDATE_DIGEST =
   'sha256:b930fb28fc2c52e05611563e9ee13eac72b7e9014d5b0f4a9bba4c597aff005e';
-const INCUMBENT_DIGEST =
-  'sha256:76751659f2d270607d9a7a422455925382bbc2882db73248b4ead2de2e4e0eec';
 const ENVIRONMENT_DIGEST = `sha256:${'b'.repeat(64)}`;
 const MANIFEST_DIGEST = `sha256:${'a'.repeat(64)}`;
 
@@ -97,10 +95,10 @@ test('gym config rejects a missing environment reference', () => {
 });
 
 interface Execution {
-  root: string;
   directory: string;
-  resourceContract: string;
-  resourceDigest: string;
+  kind: 'candidate-tree';
+  candidateFormat: 'candidate-tree/v1';
+  candidateDigest: string;
   artifactDigest: string;
 }
 
@@ -188,7 +186,10 @@ function harness(
     charge: async (metric) => {
       charges.push(metric);
     },
-    withInstance: async (_candidate, _capability, use) => use({ ...execution }),
+    withInstance: async (_candidate, capability, use) => {
+      assert.equal(capability, 'candidate-tree');
+      return use({ ...execution });
+    },
   });
   return { services, stored, measurements, charges, facts };
 }
@@ -227,17 +228,21 @@ interface FakeGymOptions {
   warnings?: string[];
   evaluationDigest?: string;
   manifestSchemaVersion?: number;
+  uploadDigest?: string;
 }
 
 async function fakeGym(options: FakeGymOptions = {}): Promise<{
   baseUrl: string;
   submissions: JsonObject[];
+  uploads: Buffer[];
   submitCount: () => number;
+  uploadCount: () => number;
   resultCount: () => number;
   setEvaluationDigest: (value: string) => void;
   close: () => Promise<void>;
 }> {
   const submissions: JsonObject[] = [];
+  const uploads: Buffer[] = [];
   const submittedTasks = new Map<string, string[]>();
   const submittedDigests = new Map<string, string>();
   let dropSubmitResponse = options.dropSubmitResponseOnce ?? false;
@@ -245,6 +250,21 @@ async function fakeGym(options: FakeGymOptions = {}): Promise<{
   const missingResultPolls = options.missingResultPolls ?? 0;
   let resultCount = 0;
   const server = createServer(async (request, response) => {
+    if (request.url === '/candidates' && request.method === 'POST') {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      uploads.push(Buffer.concat(chunks));
+      reply(response, 200, {
+        candidate_store_ref: `candidate-store:${options.uploadDigest ?? CANDIDATE_DIGEST}`,
+        candidate_digest: options.uploadDigest ?? CANDIDATE_DIGEST,
+        files: [
+          'prompt_files/agent/source-trace.md',
+          'prompt_files/agent/system.md',
+        ],
+        reused: false,
+      });
+      return;
+    }
     const input = await requestBody(request);
     if (request.url === '/gym_evaluate') {
       submissions.push(input);
@@ -372,7 +392,9 @@ async function fakeGym(options: FakeGymOptions = {}): Promise<{
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     submissions,
+    uploads,
     submitCount: () => submissions.length,
+    uploadCount: () => uploads.length,
     resultCount: () => resultCount,
     setEvaluationDigest: (value) => {
       evaluationDigest = value;
@@ -417,9 +439,9 @@ async function resources(root: string): Promise<Execution> {
   );
   return {
     directory,
-    root: 'resources',
-    resourceContract: 'directory/v1',
-    resourceDigest: CANDIDATE_DIGEST,
+    kind: 'candidate-tree',
+    candidateFormat: 'candidate-tree/v1',
+    candidateDigest: CANDIDATE_DIGEST,
     artifactDigest: CANDIDATE_DIGEST.replace('sha256:', 'artifact:'),
   };
 }
@@ -480,6 +502,44 @@ test('gym evaluator stages a directory candidate, submits its digest, and record
       'candidateRef',
       'candidateDigest',
     ]);
+  } finally {
+    await gym.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('gym evaluator can upload a content-addressed candidate archive', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-gym-upload-'));
+  const gym = await fakeGym();
+  const execution = await resources(root);
+  const { services } = harness(root, execution);
+  try {
+    const operation = await createGym(
+      { ...config(gym.baseUrl), candidateTransport: 'upload' },
+      services,
+    );
+    await operation.execute(
+      { candidateRef: 'candidate:a', taskIds: ['task/a'] },
+      context(root, services),
+    );
+
+    assert.equal(gym.uploadCount(), 1);
+    assert.equal(gym.uploads[0]!.subarray(0, 4).toString('hex'), '504b0304');
+    assert.ok(
+      gym.uploads[0]!.includes(Buffer.from('prompt_files/agent/system.md')),
+    );
+    assert.equal(gym.submitCount(), 1);
+    assert.equal(
+      gym.submissions[0]!.candidate_store_ref,
+      `candidate-store:${CANDIDATE_DIGEST}`,
+    );
+    assert.equal(Object.hasOwn(gym.submissions[0]!, 'candidate_dir'), false);
+    await operation.execute(
+      { candidateRef: 'candidate:a', taskIds: ['task/a'] },
+      context(root, services),
+    );
+    assert.equal(gym.uploadCount(), 1);
+    assert.equal(gym.submitCount(), 1);
   } finally {
     await gym.close();
     await rm(root, { recursive: true, force: true });
@@ -1025,53 +1085,41 @@ test('a prepared submission remains retryable when eval-id persistence fails', a
   }
 });
 
-test('Gym stages an active resource directory and removes it after a failed request', async (t) => {
+test('Gym stages a candidate directory and removes it after a failed request', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gym-active-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const execution = await resources(root);
-  const activeResources = join(root, 'active');
-  await mkdir(join(activeResources, 'prompt_files', 'agent'), {
-    recursive: true,
-  });
-  await writeFile(
-    join(activeResources, 'prompt_files', 'agent', 'system.md'),
-    'Use alternate evidence.\n',
-  );
-  const input = {
-    ...execution,
-    activeResources,
-    resourceDigest: INCUMBENT_DIGEST,
-  };
+  const input: JsonObject = { ...execution };
   const invalid: JsonObject[] = [
-    { root: 'source' },
-    { resourceContract: 'legacy/v1' },
+    { kind: 'harness' },
+    { candidateFormat: 'legacy/v1' },
     {
-      resourceContract: 'directory/v1',
-      resourceDigest: 'sha256:' + '0'.repeat(64),
+      kind: 'candidate-tree',
+      candidateFormat: 'candidate-tree/v1',
+      candidateDigest: 'sha256:' + '0'.repeat(64),
     },
   ];
   for (const bad of invalid)
     await assert.rejects(
       gymTransport({ ...input, ...bad }),
-      /resource directory|digest mismatch/,
+      /candidate tree|digest mismatch/,
     );
   let staged = '';
   await assert.rejects(async () => {
     await using transport = await gymTransport(input, { stagingRoot: root });
     staged = transport.directory;
-    assert.equal(transport.candidateDigest, INCUMBENT_DIGEST);
+    assert.equal(transport.candidateDigest, CANDIDATE_DIGEST);
     assert.equal(
       await readFile(
         join(staged, 'prompt_files', 'agent', 'system.md'),
         'utf8',
       ),
-      'Use alternate evidence.\n',
+      'Use evidence only.\n',
     );
     await assert.rejects(access(join(staged, 'bundle.yaml')), {
       code: 'ENOENT',
     });
     assert.deepEqual(await readdir(staged), ['prompt_files']);
-    assert.deepEqual(await readdir(activeResources), ['prompt_files']);
     throw new Error('request cancelled');
   }, /request cancelled/);
   await assert.rejects(access(staged), { code: 'ENOENT' });

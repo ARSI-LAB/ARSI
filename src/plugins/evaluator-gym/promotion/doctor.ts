@@ -25,7 +25,17 @@ export function gymPromotionDoctor(
     signal.throwIfAborted();
     return isHttpUrl(resolvePromotionConfig(context.binding.config).baseUrl);
   }
+  function hasCandidateTreeApplication(signal: AbortSignal): boolean {
+    signal.throwIfAborted();
+    return context.recipe.application.pluginId === 'application.files';
+  }
   return [
+    {
+      id: 'application',
+      check: hasCandidateTreeApplication,
+      reason:
+        'evaluator.gym promotion requires application.files; candidate-tree identity is the promotion boundary.',
+    },
     {
       id: 'configuration',
       check: isConfigurationValid,

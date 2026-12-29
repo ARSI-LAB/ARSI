@@ -92,7 +92,7 @@ async function prepareAgentbenchConfig(
   context: DoctorContext,
 ): Promise<SdkEvaluatorConfig> {
   if (
-    ['application.inference', 'application.kernel'].includes(
+    ['application.files', 'application.inference', 'application.kernel'].includes(
       context.recipe.application.pluginId,
     )
   )

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { Registry } from './registry/index.js';
 import { Policy } from './policy/index.js';
 import { harnessDefinition } from '../plugins/application-harness/index.js';
+import { filesApplicationDefinition } from '../plugins/application-files/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
 import { claudeCodeDefinition } from '../plugins/agent-claudecode/index.js';
@@ -62,6 +63,7 @@ export async function registerWorkerWatchdog(
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
   registry.registerApplication(harnessDefinition);
+  registry.registerApplication(filesApplicationDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);
   for (const [, definition] of builtinSourceDefinitions())
@@ -119,6 +121,7 @@ export {
 } from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';
 export { exportCandidate } from '../plugins/application-harness/export.js';
+export { exportCandidateTree } from '../plugins/application-files/export.js';
 export {
   installCandidate,
   rollbackCandidate,

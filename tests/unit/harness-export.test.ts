@@ -25,6 +25,7 @@ import { object, string } from '../../src/shared/json.js';
 import { readYaml } from '../../src/shared/yaml.js';
 import { parseConfig } from '../../src/shared/schema.js';
 import { configSchema } from '../../src/plugins/application-harness/schema.js';
+import { configSchema as filesConfigSchema } from '../../src/plugins/application-files/schema.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import {
@@ -32,6 +33,10 @@ import {
   saveHarnessResult,
 } from '../../src/runtime/manager/export-harness.js';
 import { lockHarnessRuntime } from '../../src/plugins/shared/evaluator-adapter/harness-runtime.js';
+import {
+  CANDIDATE_TREE_FORMAT,
+  canonicalCandidateTreeDigest,
+} from '../../src/plugins/shared/candidate-tree.js';
 
 for (const example of [
   'dsh-gepa',
@@ -52,15 +57,22 @@ for (const example of [
       });
       const from = resolve('examples/harness', example);
       const recipe = await readYaml(join(from, 'recipe.yaml'));
-      const app = object(object(recipe.application).config);
+      const application = object(recipe.application);
+      const app = object(application.config);
+      const tree = application.plugin === 'application.files';
       assert.equal(app.root, undefined);
-      assert.equal(app.harness, example === 'dsh-gym-gaia' ? 'dsh' : undefined);
-      parseConfig(configSchema, app, 'example');
+      assert.equal(app.harness, undefined);
+      assert.equal(app.resourceContract, undefined);
+      parseConfig(tree ? filesConfigSchema : configSchema, app, 'example');
       assert.throws(() =>
-        parseConfig(configSchema, { ...app, root: 'plugins' }, 'old-root'),
+        parseConfig(
+          tree ? filesConfigSchema : configSchema,
+          { ...app, root: 'plugins' },
+          'old-root',
+        ),
       );
       await lockHarnessRuntime(recipe, root, undefined, undefined, from);
-      assert.equal(app.harness, 'dsh');
+      assert.equal(app.harness, tree ? undefined : 'dsh');
       const ref = 'candidate';
       const baseline = join(from, 'baseline');
       const artifactRef = await manager.artifactsFor(example).capture(baseline);
@@ -128,19 +140,31 @@ for (const example of [
       }
       const receipt = await exportHarness(manager, example, out);
       assert.equal(
-        receipt.resourceDigest,
-        (await inspectHarnessResources(baseline, 'dsh')).digest,
+        tree ? receipt.candidateDigest : receipt.resourceDigest,
+        tree
+          ? await canonicalCandidateTreeDigest(baseline)
+          : (await inspectHarnessResources(baseline, 'dsh')).digest,
       );
-      assert.deepEqual(receipt.resourceChanges, []);
-      assert.deepEqual(await readdir(join(out, 'resources')), ['plugins']);
+      assert.equal(
+        object(receipt).candidateFormat,
+        tree ? CANDIDATE_TREE_FORMAT : undefined,
+      );
+      assert.deepEqual(
+        tree ? receipt.fileChanges : receipt.resourceChanges,
+        [],
+      );
+      assert.deepEqual(
+        await readdir(join(out, tree ? 'candidate' : 'resources')),
+        ['plugins'],
+      );
       assert.deepEqual(
         JSON.parse(await readFile(join(out, 'candidate.json'), 'utf8')),
         receipt,
       );
       if (example === 'dsh-gym-gaia') {
         assert.deepEqual((await readdir(out)).sort(), [
+          'candidate',
           'candidate.json',
-          'resources',
         ]);
         assert.equal(receipt.evaluatorSha256, undefined);
       } else {

@@ -34,10 +34,6 @@ export async function createHarness(
   services: RuntimeContext<HarnessConfig>,
 ): Promise<FileApplication> {
   const root = config.root ?? 'resources';
-  if (config.resourceContract && config.harness)
-    throw new Error('Choose resourceContract or harness, not both');
-  if (config.resourceContract && root !== 'resources')
-    throw new Error('Directory resourceContract requires root=resources');
   if (root === 'source' && !config.baseline)
     throw new Error('Source optimization requires a baseline');
   if (root !== 'project' && config.resources)
@@ -62,7 +58,6 @@ export async function createHarness(
           directory,
           config.harness,
           context.signal,
-          config.resourceContract,
         );
     },
     validateChanges(changes, after) {
@@ -98,7 +93,6 @@ export async function createHarness(
           directory,
           config.harness,
           context.signal,
-          config.resourceContract,
         );
         return { root, resourceDigest: digest };
       } catch (error) {
@@ -139,9 +133,6 @@ export async function createHarness(
         ...details,
         kind: 'harness',
         ...(config.harness ? { harness: config.harness } : {}),
-        ...(config.resourceContract
-          ? { resourceContract: config.resourceContract }
-          : {}),
         ...identity,
         editSource,
       };

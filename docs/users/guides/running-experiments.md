@@ -125,7 +125,7 @@ Read the selected files in `.rsi/experiments/review/result/`. Harness² lists pe
 
 ### Replay an individual call
 
-For an experiment called `review`, open `.rsi/experiments/review/traces/<call-id>/`. Match `candidate.json` to the call and candidate in the measurement. This receipt identifies the candidate tree, the resource digest when present and the SHA-256 of the call's YAML. A YAML digest alone cannot distinguish two candidates with identical relative paths.
+For an experiment called `review`, open `.rsi/experiments/review/traces/<call-id>/`. Match `candidate.json` to the call and candidate in the measurement. This receipt identifies the candidate tree, its `candidateDigest` for Gym or `resourceDigest` for an Evaluator resource tree, and the SHA-256 of the call's YAML. A YAML digest alone cannot distinguish two candidates with identical relative paths.
 
 Copy `evaluator.yaml` and only the inputs referenced by it into a new directory. In the calculator example, copy `source/`, `resources/` and `dataset.csv`. Run `arsi-evaluator run evaluator.yaml` from the copy with the appropriate runtime and build tools. A copied receipt is optional. Each replay writes its results under `runs/`. ARSI keeps `evaluator.json` for the original SDK execution and cleanup, so leave it in the trace directory. The call YAML reproduces that call’s exact task slice. For a selected measurement, check the exported task IDs. GEPA uses the selection split and WikiSkill uses validation tasks. Without a selected slice the template determines the tasks.
 

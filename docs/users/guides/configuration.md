@@ -48,7 +48,7 @@ A full Recipe also supports an existing Policy such as [WikiSkill](../../../exam
 
 In a full Recipe, the Target determines whether a project can change source code. When the Evaluator supplies a source directory through `runtime.path`, omit `application.config.baseline`. With `root: project`, you can still supply `application.config.resources`. An empty resource directory contributes no files to a merge. With a resource or project baseline, ARSI combines its resources with files explicitly selected in the Evaluator binding before capturing the first candidate. Duplicate resource IDs stop the run, even if the files differ. Remove the duplicate from one input. Adding a resource does not extend the Target. For a source-only baseline, the binding's resources remain fixed. Greedy uses the same explicit `unitIds` for preflight and evaluation.
 
-[Gym](../../../examples/harness/dsh-gym-gaia/README.md) manages its runtime and accepts DSH plugins only. Its temporary transport manifest stays out of exports.
+[Gym](../../../examples/harness/dsh-gym-gaia/README.md) manages its runtime and consumes a validated `candidate-tree/v1` file tree through `application.files`. The tree can contain runtime resources or harness source; the Gym adapter declares which scope it accepts. RSI validates the candidate directory against `canonical-tree-sha256/v1`; `evaluator.gym` can use the local `directory` fast path or `candidateTransport: upload` to post a deterministic ZIP to Gym `/candidates` and submit the returned `candidate_store_ref`. No transport manifest is added to candidates or exports.
 
 The [SWE-bench Pro example](../../../examples/harness/README.md#swe-bench-pro) runs one Ansible task in Docker with a Codex release and a Pi worker.
 

@@ -25,7 +25,8 @@ import {
 export interface GymPromotionRequest {
   candidateId: string;
   candidateDigest: string;
-  candidateDir: string;
+  candidateDir?: string;
+  candidateStoreRef?: string;
   adapter: string;
   benchmark: string;
   seed: number;
@@ -64,6 +65,10 @@ export interface GymPromotionReport {
   evaluationDigest: string | null;
   experimentProfileId: string | null;
   datasetVersion: string | null;
+  /** Per-task mean holdout rewards (task_id -> reward); null when Gym did not report them. */
+  taskOutcomes: Record<string, number> | null;
+  /** Explicit task metadata family (task_id -> family); null when Gym did not report them. */
+  taskFamilies: Record<string, string> | null;
   warnings: readonly string[];
   generatedAt: string | null;
 }
@@ -210,7 +215,7 @@ function body(request: GymPromotionRequest): JsonObject {
   return {
     candidate_id: request.candidateId,
     candidate_digest: request.candidateDigest,
-    candidate_dir: request.candidateDir,
+    ...candidateLocation(request),
     adapter: request.adapter,
     benchmark: request.benchmark,
     tier: 'full',
@@ -228,6 +233,23 @@ function body(request: GymPromotionRequest): JsonObject {
           },
         }),
   };
+}
+
+function candidateLocation(request: GymPromotionRequest): JsonObject {
+  if (
+    request.candidateDir !== undefined &&
+    request.candidateStoreRef !== undefined
+  )
+    throw new Error(
+      'Gym promotion requires exactly one of candidateDir or candidateStoreRef',
+    );
+  if (request.candidateStoreRef !== undefined)
+    return { candidate_store_ref: request.candidateStoreRef };
+  if (request.candidateDir !== undefined)
+    return { candidate_dir: request.candidateDir };
+  throw new Error(
+    'Gym promotion requires exactly one of candidateDir or candidateStoreRef',
+  );
 }
 
 function outcome(
@@ -279,6 +301,8 @@ function reportOrNull(value: JsonValue | undefined): GymPromotionReport | null {
     evaluationDigest: stringOrNull(raw.evaluation_digest),
     experimentProfileId: stringOrNull(raw.experiment_profile_id),
     datasetVersion: stringOrNull(raw.dataset_version),
+    taskOutcomes: taskOutcomesOrNull(raw.task_outcomes),
+    taskFamilies: taskFamiliesOrNull(raw.task_families),
     warnings: Array.isArray(raw.warnings)
       ? raw.warnings.map((warning) => String(warning))
       : [],
@@ -315,6 +339,32 @@ function stringOrNull(value: JsonValue | undefined): string | null {
 
 function numberOrNull(value: JsonValue | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function taskOutcomesOrNull(
+  value: JsonValue | undefined,
+): Record<string, number> | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const outcomes: Record<string, number> = {};
+  for (const [taskId, reward] of Object.entries(value)) {
+    if (typeof reward === 'number' && Number.isFinite(reward))
+      outcomes[taskId] = reward;
+  }
+  return Object.keys(outcomes).length > 0 ? outcomes : null;
+}
+
+function taskFamiliesOrNull(
+  value: JsonValue | undefined,
+): Record<string, string> | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const families: Record<string, string> = {};
+  for (const [taskId, family] of Object.entries(value)) {
+    if (typeof family === 'string' && family.trim().length > 0)
+      families[taskId] = family.trim();
+  }
+  return Object.keys(families).length > 0 ? families : null;
 }
 
 function integerOrNull(value: JsonValue | undefined): number | null {

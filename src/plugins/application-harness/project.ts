@@ -17,10 +17,6 @@ import type { JsonObject } from '../../contracts/json.js';
 import { candidateResourceDigest } from './resources.js';
 import { parseFileTree, type RuntimeContext } from '../../contracts/index.js';
 import type { HarnessConfig } from './schema.js';
-import {
-  DIRECTORY_RESOURCE_CONTRACT,
-  type DirectoryResourceContract,
-} from './directory-contract.js';
 
 import { checkSourceTree, projectResources } from '../shared/harness-source.js';
 export { checkSourceTree } from '../shared/harness-source.js';
@@ -87,15 +83,10 @@ export async function validateHarnessInputs(
         : baseline;
   if (typeof resources === 'string') {
     await checkSourceTree(resources, signal);
-    const resourceContract: DirectoryResourceContract | undefined =
-      app.resourceContract === DIRECTORY_RESOURCE_CONTRACT
-        ? DIRECTORY_RESOURCE_CONTRACT
-        : undefined;
     await candidateResourceDigest(
       resources,
       solver ?? (typeof app.harness === 'string' ? app.harness : undefined),
       signal,
-      resourceContract,
     );
   }
   if (

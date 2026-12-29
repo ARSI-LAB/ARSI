@@ -17,7 +17,7 @@ A Harness is the program that calls the model and uses tools to complete tasks. 
 | DSH       | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                       | Learn Skills from Terminal-Bench 4.0 tasks.                                                                            |
 | DSH       | Harness²  | `runtime` | [recipe](dsh-harness2/README.md)                        | Compose and compare WorkBuddy improvements.                                                                            |
 | DSH       | GEPA      | `runtime` | [recipe](dsh-gepa/README.md)                            | Evolve the Office plugin prompt.                                                                                       |
-| DSH       | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                        | Search GAIA tasks with a Gym-managed runtime.                                                                          |
+| DSH       | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                        | Evolve a `candidate-tree/v1` DSH resource tree on GAIA tasks with a Gym-managed runtime.                              |
 
 ## Run a Greedy example
 

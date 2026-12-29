@@ -37,6 +37,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Role          | Built-in component                              | Purpose                                                                                                                  | Typical use                                                                             |
 | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Application   | [`application.harness`](#application)       | Manage file versions and execution instances of the [Harness](harness-delivery.md).                                                               | Optimize prompts, skills, and Agent code.                                               |
+| Application   | [`application.files`](#application)           | Manage a content-addressed candidate file tree for external evaluation.                                         | Evolve resource or source candidates evaluated by Gym or another external evaluator. |
 | Application   | [`application.inference`](#application)         | Manage inference configuration versions and service instances.                                                           | Tune batching, concurrency, and other service parameters.                               |
 | Application   | [`application.kernel`](#application)            | Manage Triton-Ascend and Ascend C source versions and evaluation workspaces.                                                          | Optimize NPU kernel code.                                                               |
 | Proposer      | `proposer.agent`                                | Use a model to edit files based on optimization goals and execution evidence.                                            | Improve prompts, skills, or code.                                                       |
@@ -47,8 +48,8 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Evaluator     | `evaluator.agentbench`                          | Run Agent benchmark tasks and save scores and execution evidence.                                                        | Assess changes to prompts, skills, or code.                                             |
 | Evaluator     | `evaluator.inferencebench`                      | Benchmark inference services and measure throughput, latency, and other metrics.                                         | Compare the performance of service configurations.                                      |
 | Evaluator     | `evaluator.operatorbench`                       | Use the Evaluator SDK to check correctness, measure latency, and optionally collect profiling data.                      | Check whether kernel changes are correct and faster.                                    |
-| Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Send the candidate directory, digest, and kind to Gym and record its measurements.                                        | Measure Harness candidates on Gym training or validation splits.                    |
-| Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare the frozen candidate and incumbent on a fixed set of Gym tasks reserved for final evaluation.                                                       | Apply a strict-improvement release gate after search.                                  |
+| Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Stage or upload a `candidate-tree/v1` candidate and digest to Gym and record its measurements.                                     | Measure resource or source candidates on Gym training or validation splits.                    |
+| Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare frozen candidate and incumbent holdouts with paired McNemar, statistical power, and regression budgets.                                                       | Apply a release gate after search.                                  |
 | Selector      | `selector.metric`                               | Compare candidates using specified metrics and constraints.                                                              | Select a better version by success rate, throughput, latency, or other numeric results. |
 | Selector      | `selector.inference`                            | Improve constraint violations before optimizing the primary metric within the targets.                                   | Tune inference performance while retaining useful progress toward latency targets.      |
 | Selector      | `selector.artifact`                             | Use a model to review anonymously presented reports or other deliverables against a rubric.                              | Submit the winning label with `select` and explain the choice in the final reply.                                                   |
@@ -58,6 +59,15 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Agent backend | [`agent.dsh`](configuration.md#native-cli-backends)     | Run optimization Agent tasks through the official DSH headless CLI.                                                      | Reuse native DSH configuration and tools.                                               |
 | Agent backend | [`agent.opencode`](configuration.md#native-cli-backends) | Run Agent tasks through the local OpenCode V2 CLI. | Use native model settings and tools to edit candidate files. |
 | Agent backend | [`agent.trae`](configuration.md#native-cli-backends) | Run Agent tasks through the local TRAE CLI. | Reuse TRAE model settings and native tools. |
+
+`evaluator.gym` accepts `candidateTransport: directory | upload` (default `directory`).
+`upload` sends a deterministic `candidate-tree/v1` ZIP to Gym `POST /candidates` and
+submits the returned `candidate_store_ref`; `directory` keeps the local path fast path.
+Promotion reports include private `task_outcomes` and `task_families`; `mode: promote`
+defaults to `gate: paired-mcnemar`, `alpha: 0.05`, `minDiscordantPairs: 5`,
+`minPower: 0.8`, `familyRegressionBudget: 0`, `familyRegressionMinTasks: 5`, and
+`overallRegressionBudget: 0`. Missing per-task outcomes never fall back to aggregate
+mean promotion.
 
 `proposer.agent` defaults to `evidenceView: execution`. With `evidenceView: training`, it provides redacted traces in `context/runs/`, feedback and trace paths in `context/measurements.json`, and metric values and units in `context/metrics.json`. `training-summary` keeps the feedback and metrics with bounded execution previews. Memory and Reflection default to `training`; Harness² explicitly selects `execution` for verifier-blind evolution. See [Evidence](../concepts/architecture.md#evidence).
 
@@ -69,7 +79,9 @@ Each metrics-round summary records the starting conditions, proposed edits and m
 
 ## Application
 
-An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.harness` manages Harness projects, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
+An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.harness` manages Harness projects for the embedded Evaluator Solver path, `application.files` manages content-addressed resource or source candidate trees for external evaluators such as Gym, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
+
+`application.files` accepts an optional `scope: resources | source`. `source` runs source hygiene checks (private state, links, caches, and credentials) before baseline capture and verification; the external evaluator still owns execution semantics.
 
 `application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
@@ -81,7 +93,7 @@ For Triton, a static work-partition diagnosis can lead to coordinated grid and k
 
 ### Change scope (Target)
 
-This section configures **which files optimization may change, which operations are allowed, and the limits on file size and each commit**. The built-in `application.harness`, `application.inference`, and `application.kernel` store these rules in a Target file.
+This section configures **which files optimization may change, which operations are allowed, and the limits on file size and each commit**. The built-in `application.harness`, `application.files`, `application.inference`, and `application.kernel` store these rules in a Target file.
 
 Set `application.config.target.schema` in the Recipe to select the rules file:
 

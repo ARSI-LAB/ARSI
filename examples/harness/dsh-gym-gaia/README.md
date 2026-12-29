@@ -1,4 +1,4 @@
-# DSH Harness on Gym GAIA: train_full search plus holdout promotion
+# DSH resources on Gym GAIA: train_full search plus holdout promotion
 
 This example connects ARSI to Gym `eval_service` and keeps two decisions
 separate:
@@ -28,22 +28,21 @@ next incumbent.
 
 ## End-to-end flow
 
-1. RSI materializes the baseline or proposed native plugin tree and acquires a ready
-   execution. It sends the materialized directory, candidate digest and candidate
-   kind to Gym; it does not install the plugin into DSH.
+1. RSI materializes the baseline or proposed `candidate-tree/v1` resource tree and
+   acquires a ready execution. It sends the materialized directory and its
+   canonical digest to Gym; it does not install the resources into DSH.
 2. `evaluator.gym (mode: evaluate)` submits a `train_full` evaluation to Gym
-   `POST /gym_evaluate` with `candidate_dir`, `candidate_digest` and
-   `candidate_kind`.
-3. Gym core validates the candidate path and declared kind, then the
-   `dsh_candidate` adapter installs the plugin into a run-local DSH home and
-   runs each task attempt (rollout). Gym returns reward metrics plus harness/environment
-   identity.
+   `POST /gym_evaluate` with `candidate_dir` and `candidate_digest`.
+3. Gym core validates the candidate directory and canonical digest, then the
+   `dsh_candidate` adapter installs the resource tree into a run-local DSH home
+   and runs each task attempt (rollout). Gym returns reward metrics plus
+   harness/environment identity.
 4. WikiSkill updates its Wiki from training evidence, proposes a candidate,
    and compares the proposal with the incumbent on the pinned validation
    tasks. A strictly worse proposal is rejected; a tie advances the candidate
    to the holdout gate.
 5. When the search loop ends, `evaluator.gym (mode: promote)` calls Gym `POST /promotion` with
-   the frozen candidate directory, digest and kind. The request also carries
+   the frozen candidate directory and digest. The request also carries
    `candidate_id`, adapter, benchmark and seed; it cannot express `split` or
    `task_ids`.
    If validation rejected every proposal, the frozen candidate is still the
@@ -65,29 +64,31 @@ record. The promotion artifact contains aggregate scores and
 environment identities, but not holdout task rows. The policy ends after
 promotion, so these values cannot feed another search round.
 
-## Harness and candidate contract
+## Resource and candidate contract
 
-The Gym-RSI core is harness-agnostic. `evaluator.gym (mode: evaluate)` and `evaluator.gym (mode: promote)` send
-the same three candidate fields on every request:
+The Gym-RSI core is harness-agnostic. The Recipe uses `application.files`, so RSI
+treats the candidate as a validated, immutable `candidate-tree/v1` resource
+tree. `evaluator.gym
+(mode: evaluate)` and `evaluator.gym (mode: promote)` send the same two
+candidate fields on every request:
 
-| Field              | Meaning                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| `candidate_dir`    | Absolute path to a temporary Gym transport directory.                 |
-| `candidate_digest` | The native file tree digest used as the immutable candidate identity. |
-| `candidate_kind`   | The `bundle.yaml.kind` value, for example `dsh-agent-bundle`.         |
+| Field              | Meaning                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `candidate_dir`    | Absolute path to a temporary Gym staging copy of the validated resource tree. |
+| `candidate_digest` | The `canonical-tree-sha256/v1` identity of the complete directory tree.       |
 
-Only the Gym plugin writes the temporary transport manifest. It removes the manifest after evaluation or promotion. The candidate and its export contain native files only. Gym core checks that the
-directory is absolute, exists, is outside the Gym overlay, and contains a
-`bundle.yaml` whose `kind` matches the request. It then checks that the selected
-adapter declares the kind in `supported_bundle_kinds`. Gym validates the
-`candidate_digest` format only; RSI computes the content digest. `POST /promotion`
-requires `candidate_dir`, `candidate_digest` and `candidate_kind`, and rejects
-`budget.max_rollouts`. `eval_service` copies the
+The Gym plugin stages the validated directory into a disposable location and
+removes it after evaluation or promotion. Candidate storage and exports contain
+the native resource files only; neither contains a `bundle.yaml` or transport
+manifest. Gym core checks that the directory is absolute, exists, is outside
+the Gym overlay, and matches `candidate_digest` under
+`canonical-tree-sha256/v1`. `POST /promotion` requires `candidate_dir` and
+`candidate_digest`, and rejects `budget.max_rollouts`. `eval_service` copies the
 candidate identity into every input row as `agent_candidate`, so a long-running
-head can install a different plugin for each evaluation. The adapter reads that
-row field in its `/run` request.
+head can install different resources for each evaluation. The adapter reads
+that row field in its `/run` request.
 
-The `dsh_candidate` adapter owns all DSH knowledge. It copies the candidate to
+The `dsh_candidate` adapter owns all DSH knowledge. It copies the resource tree to
 `<workspace_root>/rsi-candidate-home/candidates/<digest>`, builds a run-local home at
 `<workspace_root>/rsi-candidate-home/homes/<identity>`, copies the host `profiles/headless`
 profile, links the host `node_modules`, links the candidate plugins into the
@@ -96,11 +97,19 @@ profile, and merges `GYM_DSH_BASE_PATCH` with the candidate patch. It writes
 home and starts DSH with `DSH_HOME` pointing at it. These are adapter-local
 installation/idempotency records, not host activation state.
 
-The Gym client writes its transport envelope only in a disposable directory inside each leased workspace. It removes the file after the request and polling complete. Candidate storage contains the native DSH plugins. Gym requires the directory to be accessible to its service process.
+The Gym client stages a disposable copy of the candidate directory under the
+RSI data directory and removes it after the request and polling complete.
+Candidate storage contains the native DSH resources. Gym requires the staged
+directory to be accessible to its service process.
 
 ## Export a native plugin
 
-The Recipe specifies `harness: dsh` because Gym owns the runtime. The default resource root accepts plugin directories for this binding. Review `.rsi/experiments/<experiment-id>/result/resources/plugins/gaia-base` before installing it in an isolated DSH profile. The candidate receipt contains the native resource digest and file changes. Gym owns the evaluation runtime, so this export contains no Evaluator replay YAML.
+The Recipe uses `application.files` because Gym owns the runtime. Candidate
+files use `candidate-tree/v1`. Review
+`.rsi/experiments/<experiment-id>/result/candidate/plugins/gaia-base` before
+installing it in an isolated DSH profile. The candidate receipt contains the
+canonical directory digest (`candidateDigest`) and file changes. Gym owns the evaluation runtime,
+so this export contains no Evaluator replay YAML.
 
 ## Search versus promotion
 

@@ -35,6 +35,7 @@ import { Registry } from '../../src/runtime/registry/index.js';
 import { Binding } from '../../src/runtime/loaders/binding.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { harnessDefinition } from '../../src/plugins/application-harness/index.js';
+import { filesApplicationDefinition } from '../../src/plugins/application-files/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../../src/plugins/proposer-operator/index.js';
@@ -668,6 +669,7 @@ test('Gym GAIA Recipe separates train_full search from holdout promotion', async
   const registry = new Registry();
   t.after(() => registry.dispose());
   registry.registerApplication(harnessDefinition);
+  registry.registerApplication(filesApplicationDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
   registerMemory(registry);
@@ -682,6 +684,10 @@ test('Gym GAIA Recipe separates train_full search from holdout promotion', async
     resolve('examples/harness/dsh-gym-gaia/recipe.yaml'),
     registry,
   );
+  const appConfig = object(recipe.application.config);
+  assert.equal(recipe.application.pluginId, 'application.files');
+  assert.equal(Object.hasOwn(appConfig, 'harness'), false);
+  assert.equal(Object.hasOwn(appConfig, 'resourceContract'), false);
   const evaluator = recipe.bindings.evaluator!;
   const promotion = recipe.bindings.promotion!;
   assert.equal(recipe.policy.id, 'policy.gym-rsi');

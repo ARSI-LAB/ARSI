@@ -17,9 +17,9 @@ import { dirname, join, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { string } from '../../shared/json.js';
 import {
-  canonicalDirectoryDigest,
-  DIRECTORY_RESOURCE_CONTRACT,
-} from '../application-harness/directory-contract.js';
+  CANDIDATE_TREE_FORMAT,
+  canonicalCandidateTreeDigest,
+} from '../shared/candidate-tree.js';
 
 interface GymTransfer extends AsyncDisposable {
   directory: string;
@@ -35,18 +35,17 @@ export async function gymTransport(
   options: GymTransportOptions = {},
 ): Promise<GymTransfer> {
   if (
-    execution.root !== 'resources' ||
-    execution.resourceContract !== DIRECTORY_RESOURCE_CONTRACT
+    execution.kind !== 'candidate-tree' ||
+    execution.candidateFormat !== CANDIDATE_TREE_FORMAT
   )
     throw new Error(
-      `Gym requires a materialized ${DIRECTORY_RESOURCE_CONTRACT} resource directory`,
+      `Gym requires a materialized ${CANDIDATE_TREE_FORMAT} candidate tree`,
     );
   const workspace = string(execution.directory);
-  const active = string(execution.activeResources ?? workspace);
-  const sourceDigest = await canonicalDirectoryDigest(active);
-  if (execution.resourceDigest !== sourceDigest)
+  const treeDigest = await canonicalCandidateTreeDigest(workspace);
+  if (execution.candidateDigest !== treeDigest)
     throw new Error(
-      `Candidate digest mismatch: expected=${String(execution.resourceDigest)}, actual=${sourceDigest}`,
+      `Candidate digest mismatch: expected=${String(execution.candidateDigest)}, actual=${treeDigest}`,
     );
 
   const parent = resolve(options.stagingRoot ?? dirname(workspace));
@@ -54,10 +53,12 @@ export async function gymTransport(
   const directory = await mkdtemp(join(parent, 'rsi-gym-'));
   const dispose = () => rm(directory, { recursive: true, force: true });
   try {
-    for (const name of (await readdir(active)).sort())
-      await cp(join(active, name), join(directory, name), { recursive: true });
-    const candidateDigest = await canonicalDirectoryDigest(directory);
-    if (candidateDigest !== sourceDigest)
+    for (const name of (await readdir(workspace)).sort())
+      await cp(join(workspace, name), join(directory, name), {
+        recursive: true,
+      });
+    const candidateDigest = await canonicalCandidateTreeDigest(directory);
+    if (candidateDigest !== treeDigest)
       throw new Error('Candidate changed while staging for Gym');
     return {
       directory,

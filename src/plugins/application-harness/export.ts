@@ -22,7 +22,6 @@ import { string } from '../../shared/json.js';
 import { exportResources } from './resources.js';
 import { resourceChanges } from './provenance.js';
 import { deliverSource } from './source-delivery.js';
-import type { DirectoryResourceContract } from './directory-contract.js';
 
 export async function exportCandidate({
   store,
@@ -44,13 +43,7 @@ export async function exportCandidate({
   authored: boolean;
 }) {
   const files = parseFileTree(await store.readJson(artifact));
-  const {
-    root: kind = 'resources',
-    harness,
-    resourceContract,
-    resourceCommits,
-  } = config;
-  const contract = resourceContract as DirectoryResourceContract | undefined;
+  const { root: kind = 'resources', harness, resourceCommits } = config;
   const named = harness ? string(harness) : undefined;
   const project = kind === 'project';
   const source = kind === 'source' || project;
@@ -71,14 +64,14 @@ export async function exportCandidate({
           dir,
         );
         if (prefix === 'resources') {
-          resourceDigest = await exportResources(dir, named, contract);
+          resourceDigest = await exportResources(dir, named);
         }
       }
     } else await store.materialize(artifact, join(root, 'source'));
   } else if (files.files.length) {
     const path = join(root, 'resources');
     await store.materialize(artifact, path);
-    resourceDigest = await exportResources(path, named, contract);
+    resourceDigest = await exportResources(path, named);
   }
 
   const execution = {
@@ -86,7 +79,6 @@ export async function exportCandidate({
     directory: project ? root : join(root, source ? 'source' : 'resources'),
     resourceDigest,
     ...(named ? { harness: named } : {}),
-    ...(contract ? { resourceContract: contract } : {}),
   };
   return {
     execution,

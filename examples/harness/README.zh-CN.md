@@ -17,7 +17,7 @@ Harness 是调用模型并使用工具完成任务的程序。按 `<harness>-<po
 | DSH       | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                       | 从 Terminal-Bench 4.0 任务中提炼 Skill。                                                          |
 | DSH       | Harness²  | `runtime` | [recipe](dsh-harness2/README.md)                        | 组合并比较 WorkBuddy 候选。                                                                       |
 | DSH       | GEPA      | `runtime` | [recipe](dsh-gepa/README.md)                            | 进化搜索 Office 插件提示词。                                                                      |
-| DSH       | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                        | 使用 Gym 托管的运行时在 GAIA 任务上搜索。                                                         |
+| DSH       | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                        | 使用 Gym 托管的运行时，在 GAIA 任务上优化 `candidate-tree/v1` DSH 资源树。                        |
 
 ## 运行 Greedy 示例
 

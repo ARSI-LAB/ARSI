@@ -62,7 +62,7 @@ async function localModel(onRequest?: (count: number) => void, readTurns = 4) {
           },
         })),
       );
-    if (requests === readTurns + 1)
+    if (requests === readTurns + 1 || (readTurns === 0 && requests % 2 === 1))
       tools.push({
         id: 'write-a',
         type: 'function',
@@ -128,7 +128,7 @@ const common = {
 };
 
 for (const failures of [1, 2]) {
-  test(`GEPA reuses its successful Pi receipt across ${failures} pre-commit failures and fresh Managers`, async () => {
+  test(`GEPA retains parent evidence and accounts for each fresh Pi proposal across ${failures} pre-commit failures and fresh Managers`, async () => {
     const previous = process.env.GEPA_LOCAL_FIXTURE_KEY;
     process.env.GEPA_LOCAL_FIXTURE_KEY = 'localhost-fixture-only';
     const model = await localModel(undefined, 0);
@@ -143,14 +143,14 @@ for (const failures of [1, 2]) {
       assert.equal(run.interruptions.length, failures);
       assert(run.interruptions.every((record) => record.status === 'failed'));
       assert.equal(run.output.completedRounds, 1);
-      assert.equal(model.requests, 2);
+      assert.equal(model.requests, 2 * (failures + 1));
       assert.equal(run.evaluationCalls.length, 4);
       const calls = await run.manager.facts.list('calls');
       assert.equal(
         calls.filter(
           (call) => call.bindingId === 'agent' && call.status === 'succeeded',
         ).length,
-        1,
+        failures + 1,
       );
       assert.equal(
         calls.filter(

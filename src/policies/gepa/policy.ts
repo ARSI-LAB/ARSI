@@ -53,11 +53,8 @@ async function feedback(
     async () => {
       if (work.proposalInput) {
         const { parent, goal, editConstraints } = record(work.proposalInput);
-        const evidence = await evaluate(
-          ctx,
-          'evaluate_parent',
-          parent,
-          work.taskIds,
+        const evidence = await ctx.once('parent/' + String(work.id), () =>
+          evaluate(ctx, 'evaluate_parent', parent, work.taskIds),
         );
         const proposal = await call(ctx, 'propose', 'proposer', {
           parent,
@@ -135,7 +132,10 @@ export default definePolicy({
       !record(state.evolution).done &&
       Number(state.iterations) < Number(state.limit)
     ) {
-      await ctx.session.run('optimize', async () => {
+      if (ctx.session.resumable)
+        await ctx.session.resume(ctx.session.resumable.id);
+      else await ctx.session.start('optimize');
+      {
         const plan = await call(ctx, 'prepare', 'evolutionProposer', {
           action: 'suggest',
           stateRef: record(state.evolution).stateRef,
@@ -147,7 +147,8 @@ export default definePolicy({
           current: state.iterations,
           total: Number(state.limit),
         });
-      });
+      }
+      await ctx.session.end();
     }
     return record(record(state.evolution).result);
   },

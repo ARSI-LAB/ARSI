@@ -30,6 +30,8 @@
 | `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。                                                              | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
 | `policy.gym-rsi`                                               | 满足约束且验证分数持平的候选可以晋级。Gym 在保密集上要求候选相对原版的提升严格大于 `minDelta`。                              | [README](../../../examples/harness/dsh-gym-gaia/README.md)                                                                                                                   |
 
+GEPA 会为每次提案保存父候选的测量引用。重试时会复用已交付的测量。交付前中断的采样可以再次执行，所有尝试的开销都会计入预算。
+
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
 
 `policy.parameter-agent` 按顺序直接调用 `evaluator.inferencebench` 评测每个候选。已确认且完成清理的启动失败记为失败 Measurement，并拒绝该候选；SDK 评测失败、取消、收集不完整或清理状态不明会停止实验。失败基线不能启动搜索。默认的 `selector.inference` 允许 Policy 在全部性能目标达成前保留有改善的候选。输出始终保留当前最优版本的 `candidateRef` 和 `measurementRef`，由 `candidateFeasible` 表示其是否满足配置的约束；即使 `status` 为 `no-feasible-configuration`，这些引用也会保留。

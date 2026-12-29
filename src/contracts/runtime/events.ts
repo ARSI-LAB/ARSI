@@ -108,18 +108,10 @@ export interface PolicyStepCompletedEvent extends PolicyEventInfo {
   readonly stepPath: string;
 }
 export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
-  readonly boundary:
-    | 'session-completed'
-    | 'iteration-completed'
-    | 'loop-completed'
-    | 'step-starting'
-    | 'step-completed'
-    | 'policy-completed';
-  readonly iteration?: number;
-  readonly finalIteration?: boolean;
-  readonly stepId?: string;
+  readonly boundary: 'session-completed' | 'policy-completed';
+  readonly completedSessions: number;
+  readonly sessionId?: string;
   readonly stepPath?: string;
-  readonly hasTopLevelLoop: boolean;
 }
 export interface CandidateRecordedEvent {
   readonly experimentId: string;

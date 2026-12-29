@@ -12,10 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  type PluginTargets,
-  pluginTargetsSchema,
-} from '../../contracts/plugin-evolution.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { JsonSchema } from '../../contracts/index.js';
 import {
@@ -24,11 +20,7 @@ import {
   runtimeEvolutionNames,
   memoryWritersSchema,
   type MemoryWriters,
-  type StrategyPermissions,
-  strategyPermissionFields,
-  reflectionParameterRulesSchema,
-  reflectionConfigPathsSchema,
-  type ReflectionParameterRules,
+  componentLimitsSchema,
   runtimeEvolutionEvidenceViews,
   runtimeEvolutionEvidenceWindows,
   type ReflectionEvidenceWindow,
@@ -76,21 +68,11 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
-  authority?: 'default' | 'recipe';
+  permissions?: import('./strategy-revisions.js').StrategyLimits;
   goal: string;
   goalFile: string;
   policyGuide?: string;
   evidenceWindow?: ReflectionEvidenceWindow;
-  strategy?: StrategyPermissions;
-  plugins?: PluginTargets;
-  targets: Record<
-    string,
-    {
-      resources: string[];
-      config?: string[];
-      parameters?: ReflectionParameterRules;
-    }
-  >;
 };
 const text = { type: 'string', minLength: 1 };
 const number = { type: 'integer', minimum: 1 };
@@ -147,7 +129,7 @@ export function parseLockedConfig(
         'budget',
         ...(kind === 'memory'
           ? ['consumers', 'library', 'maxMaterialBytes']
-          : ['targets', 'goal', 'goalFile']),
+          : ['goal', 'goalFile']),
       ],
       properties: {
         digest: text,
@@ -203,31 +185,11 @@ export function parseLockedConfig(
               dreaming: { type: 'boolean' },
             }
           : {
-              plugins: pluginTargetsSchema,
-              authority: { enum: ['default', 'recipe'] },
-              strategy: {
-                type: 'object',
-                minProperties: 1,
-                properties: strategyPermissionFields,
-                additionalProperties: false,
-              },
+              permissions: componentLimitsSchema,
               goal: text,
               goalFile: text,
               policyGuide: text,
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
-              targets: {
-                type: 'object',
-                additionalProperties: {
-                  type: 'object',
-                  properties: {
-                    resources: runtimeEvolutionNames,
-                    config: reflectionConfigPathsSchema,
-                    parameters: reflectionParameterRulesSchema,
-                  },
-                  required: ['resources'],
-                  additionalProperties: false,
-                },
-              },
             }),
       },
     },
@@ -240,7 +202,7 @@ export function parseLockedConfig(
     (kind !== 'memory' || trigger.every !== 1)
   )
     throw new Error('Invalid locked policy-completed trigger');
-  if (kind === 'memory' && trigger.on === 'before-step')
+  if (kind === 'memory' && trigger.on === 'coordination')
     throw new Error('Invalid locked Memory trigger');
   if (kind === 'memory') {
     const memory = raw as MemoryConfig;
@@ -260,18 +222,4 @@ export function checkCandidateSnapshots(
     throw new Error(
       'memory.evidence.candidateSnapshots requires the training evidence view',
     );
-}
-
-export function grantedFields(
-  config: ReflectionConfig,
-  name: string,
-): string[] {
-  const target = config.targets[name];
-  return target
-    ? [
-        ...(target.config ?? []),
-        ...Object.keys(target.parameters ?? {}),
-        ...target.resources,
-      ]
-    : [];
 }

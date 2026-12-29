@@ -4,7 +4,7 @@ Trace a specific problem from the input to the observed result. Check which
 changes this invocation permits. If the plugin received the right input but
 handled it poorly, consider its instructions, settings or implementation.
 If the input was missing or arrived too late, consider the Policy's data flow,
-State or trigger timing. A new plugin can supply a missing operation when
+explicit state or coordination timing. A new plugin can supply a missing operation when
 authorized and connected to a consumer.
 
 Check whether earlier edits reached consumers and addressed the problem.

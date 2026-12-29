@@ -32,7 +32,6 @@ export {
 } from './runtime/evolution/memory-backfill.js';
 export {
   Policy,
-  evaluateTemplate,
   type ContractResolver,
   type PolicyOptions,
 } from './runtime/policy/index.js';
@@ -57,14 +56,6 @@ export {
 
 export { Recipe } from './runtime/loaders/recipe.js';
 export { Binding } from './runtime/loaders/binding.js';
-export {
-  InvokeStep,
-  StateStep,
-  IfStep,
-  LoopStep,
-  ForEachStep,
-  ControlStep,
-} from './runtime/policy/steps.js';
 
 // Extensions can request edits without committing candidates before domain validation.
 export {

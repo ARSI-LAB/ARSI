@@ -126,7 +126,6 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
-          'capabilities',
           'evaluationResources',
           'concurrency',
           'create',

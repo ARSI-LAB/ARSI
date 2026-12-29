@@ -60,8 +60,7 @@ test('Watchdog rejects ambiguous, incomplete and invalid recovery decisions', ()
 test('local trailing comma repair preserves the entire diagnosed operation', () => {
   const original = {
     ...report,
-    decision: 'request-repair',
-    callId: 'A',
+    decision: 'rollback',
     reason: 'quoted ",] and ,}',
     actions: ['preserve,}'],
     evidence: ['log,]'],
@@ -72,8 +71,8 @@ test('local trailing comma repair preserves the entire diagnosed operation', () 
     original,
   );
   for (const suffix of [
-    ',"callId":"B",}',
-    ',"call\\u0049d":"B",}',
+    ',"reason":"B",}',
+    ',"rea\\u0073on":"B",}',
     ',"actions":[,]}',
     ' "reason":"other"}',
   ])
@@ -82,7 +81,7 @@ test('local trailing comma repair preserves the entire diagnosed operation', () 
       SyntaxError,
     );
   assert.throws(
-    () => parseDecision(payload.replace('"A"', '"A" "B"')),
+    () => parseDecision(payload.replace('"rollback"', '"A" "B"')),
     SyntaxError,
   );
 });

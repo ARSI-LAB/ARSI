@@ -75,7 +75,7 @@ flowchart TD
 
 1. **加载注册。** CLI 沿用正常 Runtime 注册流程，加载内置组件、`~/.arsi/plugins/<name>/index.mjs` 中的用户扩展，以及 `--plugin-dir` 指定的扩展。
 2. **加载生效 Recipe。** `Recipe.load` 校验 Schema、绑定、契约兼容性、Policy 编译、预算和已启用的 Memory 和 Reflection 资源。
-   - 配置了 `pluginRuntime` 时，doctor 会检查执行后端是否满足隔离要求。内置 `in-process` 后端接受 `trust: cooperative` 和 `minimumIsolation: []`。它会在加载动态代码前拒绝 `untrusted` 及任何隔离要求，包括 `separateProcess`。
+   - 本地 Strategy 与策略演化要求显式授权 `policyExecution.trust: strategy`。检查会加载受信任的 TypeScript 模块。
    - 探测使用合并 Policy 默认配置与 Recipe 覆盖后的配置。
    - 加载失败时输出失败诊断，不再执行组件探测。
 3. **检查已声明的前提。** 对 Application、每个生效绑定及每个已启用的运行时演进模块，检查 Schema 中用 `x-rsi-path` 标记的本地文件或目录是否存在、类型是否正确、是否可读，并检查用 `x-rsi-binding` 标记的字段是否指向实现了指定契约的 Recipe 绑定。
@@ -124,38 +124,36 @@ arsi doctor my-experiment/recipe.yaml --json
 
 ### Application 与 Agent
 
-| 实现                      | 实际检查                                                                                                                                                      |
-| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `application.harness` | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 Harness 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                    |
-| `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
-| `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
-| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 仅查询模型列表，不发送推理请求。网关可能支持别名或动态路由，合法列表未列出所选模型时标记为 `unchecked`。服务不可达、认证被拒或列表格式异常仍判定失败。 |
-| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对于编辑文件的提案器，`edit-workspace` 会在临时工作区验证实际生效的沙盒、审批策略和 Shell 文件读写，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
-| `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
-| `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
-| `agent.opencode`          | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                          |
-| `agent.trae` | 检查 `app-server` 和 `options`，运行 `traecli doctor --json --no-network` 检查本地配置和凭据。无法确认的凭据、模型访问和外部工具权限标为 `unchecked`。 |
+| 实现                    | 实际检查                                                                                                                                                                                                                                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `application.harness`   | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 Harness 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                                                                                                                         |
+| `application.kernel`    | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                                                                                                                                |
+| `application.inference` | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。                                                                                                  |
+| `agent.pi`              | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 仅查询模型列表，不发送推理请求。网关可能支持别名或动态路由，合法列表未列出所选模型时标记为 `unchecked`。服务不可达、认证被拒或列表格式异常仍判定失败。                                                  |
+| `agent.codex`           | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对于编辑文件的提案器，`edit-workspace` 会在临时工作区验证实际生效的沙盒、审批策略和 Shell 文件读写，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
+| `agent.claudecode`      | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                                                                                                                        |
+| `agent.dsh`             | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                                                                                                                              |
+| `agent.opencode`        | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                                                                                                                           |
+| `agent.trae`            | 检查 `app-server` 和 `options`，运行 `traecli doctor --json --no-network` 检查本地配置和凭据。无法确认的凭据、模型访问和外部工具权限标为 `unchecked`。                                                                                                         |
 
 对于 `application.inference`，加载 Recipe 时会检查 `healthcheck.path` 和 `endpoint.basePath` 是否以单个 `/` 开头。远程模式要求路径省略查询字符串和片段。`doctor` 和 `run` 都在启动服务前检查这些规则。
 
 ### Proposer、Memory、Reflection 与 Selector
 
-如果 Reflection 没有可编辑的绑定、策略或插件，`reflection.targets` 会显示 `unchecked`。此时仍可触发检查，但 Runtime 会跳过修订生成。该提示不会授予编辑权限或阻止实验启动。
-
-Doctor 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。配置 `dreaming: false` 时，Doctor 检查经验库，跳过 Dreaming 插件和仅供手动补录的内部 Agent。显式声明的 Agent 和 Reflection 需要的内部 Agent 仍接受正常检查。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。
+Doctor 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。配置 `dreaming: false` 时，Doctor 检查经验库，跳过 Dreaming 插件和仅供手动补录的内部 Agent。显式声明的 Agent 和 Reflection 需要的内部 Agent 仍接受正常检查。禁用模块跳过资源加载。
 
 | 实现                        | 实际检查                                                                                                                                                |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proposer.agent`            | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词、Skill 和角色提示词。<br>3. 准备隔离编辑项目，确认这些输入可以正确装配。                      |
+| `proposer.agent`            | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词、Skill 和角色提示词。<br>3. 准备隔离编辑项目，确认这些输入可以正确装配。                            |
 | `proposer.operator`         | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取算子任务及用例，核对任务与用例标识。<br>3. 读取阶段提示词、外部知识、检索所需资源及可选硬件说明。          |
 | `proposer.grid`             | 1. 检查参数路径、搜索轴名称和网格规模。<br>2. 读取 Application 基线中 `config.path` 指向的文件，确认内容为 JSON 对象。                                  |
 | `proposer.optuna`           | 1. 校验采样器、搜索空间和约束处理配置。<br>2. 读取 Application 基线中 `config.path` 指向的文件，确认内容为 JSON 对象。<br>3. 检查 Python 依赖及其版本。 |
 | `proposer.pareto-evolution` | 1. 检查提示词模块定义是否合法。<br>2. 检查各模块文件是否存在于本地基线或文件树制品中。                                                                  |
 | `summarizer.operator`       | 检查 `promptFile` 是否可读且包含非空白文本。                                                                                                            |
-| `memory.experience` | 检查已有经验库文件。启用自动整理后，另行校验选定的 Agent、Dreaming Policy 和角色提示词。此检查不进行 Git 同步，也不运行 Dreaming。 |
-| `reflection.agent`          | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词、Skill 和内置评审角色提示词。<br>3. 在隔离项目中装配编辑环境。                                |
+| `memory.experience`         | 检查已有经验库文件。启用自动整理后，另行校验选定的 Agent、Dreaming Policy 和角色提示词。此检查不进行 Git 同步，也不运行 Dreaming。                      |
+| `reflection.agent`          | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词、Skill 和内置评审角色提示词。<br>3. 在隔离项目中装配编辑环境。                                      |
 | `selector.metric`           | 1. 校验指标选择配置。<br>2. 检查候选资格条件和约束上下界，并确认组件可以创建和释放。                                                                    |
-| `selector.artifact`         | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取选择提示词、Skill 和角色提示词。<br>3. 准备隔离的选择项目。                                          |
+| `selector.artifact`         | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取选择提示词、Skill 和角色提示词。<br>3. 准备隔离的选择项目。                                                |
 | `selector.inference`        | 1. 校验推理选择配置。<br>2. 检查约束上下界，并确认组件可以创建和释放。                                                                                  |
 
 ### Evaluator
@@ -166,11 +164,11 @@ Doctor 检查已启用的运行时演进模块配置、所选本机经验库和�
 
 网络检查不完整时，请查看 `sdk-doctor.details.network.probes`。Docker 复用缓存层时，探针可能无法验证镜像下载。ARSI 会省略依赖临时配置的 SDK 重试命令。请使用原 Recipe 和插件目录重新运行 `arsi doctor`。
 
-| 实现                       | 实际检查                                                                                        |
-| -------------------------- | ----------------------------------------------------------------------------------------------- |
+| 实现                       | 实际检查                                                                                    |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
 | `evaluator.agentbench`     | 1. 核对 Application 兼容性，准备 Harness 路径和选中的任务。<br>2. 将评测配置交给 SDK 检查。 |
-| `evaluator.inferencebench` | 1. 核对 Application 兼容性，用占位推理端点准备评测配置。<br>2. 将评测配置交给 SDK 检查。        |
-| `evaluator.operatorbench`  | 1. 读取算子任务，使用首个用例准备评测配置。<br>2. 将评测配置交给 SDK 检查。                     |
+| `evaluator.inferencebench` | 1. 核对 Application 兼容性，用占位推理端点准备评测配置。<br>2. 将评测配置交给 SDK 检查。    |
+| `evaluator.operatorbench`  | 1. 读取算子任务，使用首个用例准备评测配置。<br>2. 将评测配置交给 SDK 检查。                 |
 
 - SDK 根据配置检查 Docker、Python、声明的本地输入及 Ray 连接前提。**网络诊断会实际下载临时资源，Docker 路径还会测试镜像获取和 `FROM`、`RUN` 构建。** SDK 负责清理探测资源，已下载的基础镜像可能留在缓存中。
 - 原生前提出现 `not-checked` 时，`sdk.coverage` 记为 `unchecked`；网络汇总为 `incomplete` 时，`sdk.network` 记为 `unchecked`。SDK 可以因覆盖不完整而返回退出码 `1`。收到有效报告后，RSI 根据检查结果决定自己的退出码。
@@ -186,10 +184,10 @@ Doctor 检查已启用的运行时演进模块配置、所选本机经验库和�
 - 处理器由临时插件实例持有。`doctor` 命令为每个绑定传入其生效配置。
 - 组件未订阅 `rsi/doctor` 时，框架仍执行通用检查，并将组件专用的 `plugin` 项标为 `unchecked`。
 
-| 类型                 | 用途                                                                                                                        |
-| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `OperationDoctor<C>` | 返回 `DoctorRule[]` 或 `Promise<DoctorRule[]>`。                                                                            |
-| `DoctorContext<C>`   | 生效配置、隔离 Runtime、临时目录及命令取消信号。                                                                            |
+| 类型                 | 用途                                                                                                                                                                      |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OperationDoctor<C>` | 返回 `DoctorRule[]` 或 `Promise<DoctorRule[]>`。                                                                                                                          |
+| `DoctorContext<C>`   | 生效配置、隔离 Runtime、临时目录及命令取消信号。                                                                                                                          |
 | `DoctorRule`         | 包含 `id`、惰性检查 `check(signal)` 和说明 `reason`。检查返回布尔值，证据不足时可返回 `'unchecked'` 并继续后续检查。不支持的诊断省略 `check`，可通过 `details` 保存证据。 |
 
 - `C` 是组件配置类型。本例在 `schema.ts` 中导出 `type CustomConfig = { inputFile: string }`，那么 `context.binding.config.inputFile` 就会被推导为 `string`。
@@ -253,16 +251,16 @@ arsi doctor my-experiment/recipe.yaml --plugin-dir ./my-extension
 
 doctor 按顺序检查各个绑定。命令总耗时取决于各项检查与清理。RSI 检查和 Evaluator SDK 探针各自计时。
 
-| 操作或检查 ID                                       | 时限                                               | 计时范围                                                                             |
-| --------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| 框架检查执行                                        | 默认每项 60 秒                                     | 本地路径、SDK 配置准备、Application 验证与获取各自计时，同一项内的多个操作共用时限。 |
-| `agent.codex` 的 `executable`、`edit-workspace`、`doctor`             | 各 60 秒                                           | CLI 帮助与原生 doctor 帮助共用 `executable` 时限，原生 JSON 诊断另算一项。           |
-| `agent.claudecode` / `agent.dsh` / `agent.opencode` | 每项 60 秒                                         | CLI 兼容性、Claude 认证及 DSH/OpenCode 配置。                                        |
-| `agent.trae` | 每项 60 秒 | CLI 兼容性、参数、本地配置和凭据状态。 |
-| Pi 的 `model-access` HTTP 请求                      | 每次请求 10 秒                                     | 包含 HTTP 请求和完整响应正文读取，位于外层 60 秒检查内。                             |
-| Optuna 的 `python-dependencies`                     | 外层 60 秒，同时受已配置的 `python.timeoutMs` 约束 | 更短的 worker 时限可提前结束，更长的值不能延长外层 RSI 检查。                        |
-| Evaluator SDK 的连通性与下载探针                    | 按 SDK 单项计时                                    | 当前固定 SDK 给可执行程序检查与 Ray TCP/TLS 检查 5 秒，每项下载网络探针 180 秒。     |
-| Evaluator SDK 的 Ray 下载诊断                       | 节点进程 3000 秒，协调端等待 3100 秒               | 节点进程的计时覆盖该节点的探测，协调端计时覆盖结果收集。                             |
+| 操作或检查 ID                                             | 时限                                               | 计时范围                                                                             |
+| --------------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| 框架检查执行                                              | 默认每项 60 秒                                     | 本地路径、SDK 配置准备、Application 验证与获取各自计时，同一项内的多个操作共用时限。 |
+| `agent.codex` 的 `executable`、`edit-workspace`、`doctor` | 各 60 秒                                           | CLI 帮助与原生 doctor 帮助共用 `executable` 时限，原生 JSON 诊断另算一项。           |
+| `agent.claudecode` / `agent.dsh` / `agent.opencode`       | 每项 60 秒                                         | CLI 兼容性、Claude 认证及 DSH/OpenCode 配置。                                        |
+| `agent.trae`                                              | 每项 60 秒                                         | CLI 兼容性、参数、本地配置和凭据状态。                                               |
+| Pi 的 `model-access` HTTP 请求                            | 每次请求 10 秒                                     | 包含 HTTP 请求和完整响应正文读取，位于外层 60 秒检查内。                             |
+| Optuna 的 `python-dependencies`                           | 外层 60 秒，同时受已配置的 `python.timeoutMs` 约束 | 更短的 worker 时限可提前结束，更长的值不能延长外层 RSI 检查。                        |
+| Evaluator SDK 的连通性与下载探针                          | 按 SDK 单项计时                                    | 当前固定 SDK 给可执行程序检查与 Ray TCP/TLS 检查 5 秒，每项下载网络探针 180 秒。     |
+| Evaluator SDK 的 Ray 下载诊断                             | 节点进程 3000 秒，协调端等待 3100 秒               | 节点进程的计时覆盖该节点的探测，协调端计时覆盖结果收集。                             |
 
 嵌套时限以先到期者为准。Pi 请求自己的 10 秒包含在外层 60 秒中，不能额外相加。CLI 没有 doctor 专用的超时参数，这些时限也不取自 Recipe 的实验预算。Pi/Codex/Claude Code/DSH/OpenCode/TRAE CLI 的 `config.timeoutMs` 用于真实 Agent 执行，参见[配置 Recipe、Target 与组件](configuration_zh.md)。
 

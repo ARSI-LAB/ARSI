@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { StrategyHead } from '../policy/strategy-head.js';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -138,20 +139,21 @@ process.once('message', async (request: WorkerRequest) => {
           }),
         );
       }
-      if (report.decision === 'request-repair') {
-        if (
-          request.config.mode !== 'repair' ||
-          incident.trigger !== 'experiment-failed' ||
-          !Array.isArray(incident.interruptedCalls) ||
-          !incident.interruptedCalls.includes(report.callId!)
-        )
-          throw new Error('Repair must reference a failed experiment call');
-        report.repairCallId = string(report.callId);
+      if (report.decision === 'rollback') {
+        const head = await StrategyHead.open(
+          runtime.manager.records(request.id),
+          request.id,
+        );
+        if (!head.previous)
+          throw new Error('Rollback requires a previous Strategy checkpoint');
+        report.rollbackRevision = head.previous.revision;
       }
       const decision =
-        report.decision === 'request-repair'
+        report.decision === 'rollback'
           ? 'retry'
-          : string(report.decision);
+          : ['pause', 'stop'].includes(string(report.decision))
+            ? 'blocked'
+            : string(report.decision);
       report.reason = redact(string(report.reason));
       for (const key of ['actions', 'evidence']) {
         if (Array.isArray(report[key]))
@@ -251,6 +253,7 @@ process.once('message', async (request: WorkerRequest) => {
         allowNativeAuthInDocker: request.allowNativeAuthInDocker === true,
         id: request.id,
         resume: request.resume,
+        replaceStrategy: request.replaceStrategy,
         signal: controller.signal,
         onLogRedactor: addRedactor,
         ...(request.reportReused && {
@@ -268,15 +271,14 @@ process.once('message', async (request: WorkerRequest) => {
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
-              // Reload external code as well as environment captured at registration.
+              // Reload the environment captured at registration.
               if (
-                request.config.mode === 'dangerous' ||
-                (Array.isArray(request.incident.changedFields) &&
-                  request.incident.changedFields.some(
-                    (field) =>
-                      typeof field === 'string' &&
-                      field.startsWith('environment.'),
-                  ))
+                Array.isArray(request.incident.changedFields) &&
+                request.incident.changedFields.some(
+                  (field) =>
+                    typeof field === 'string' &&
+                    field.startsWith('environment.'),
+                )
               )
                 throw new Retry(
                   string(request.incident.id),

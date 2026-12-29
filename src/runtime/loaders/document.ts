@@ -12,8 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { readFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
+import { privateFile } from './strategy-files.js';
 import { parseDocument } from 'yaml';
 import type { JsonValue } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
@@ -22,8 +23,18 @@ export async function readPolicyDocument(
   path: string,
   stack: string[] = [],
   origins?: Map<string, string>,
+  root = dirname(resolve(path)),
 ): Promise<JsonValue> {
   const absolute = resolve(path);
+  const local = relative(root, absolute);
+  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep))
+    throw new Error('Metadata reference outside selected Strategy sources');
+  if (local.split(sep).some(privateFile))
+    throw new Error('Private file in Strategy metadata');
+  if ((await realpath(absolute)) !== absolute)
+    throw new Error(
+      'Metadata reference outside Strategy or through a symbolic link',
+    );
   if (stack.includes(absolute) || stack.length >= 32)
     throw new Error(`Cyclic or deep document reference ${path}`);
   const parsed = parseDocument(await readFile(absolute, 'utf8'), {
@@ -56,6 +67,7 @@ export async function readPolicyDocument(
           resolve(dirname(absolute), file),
           [...stack, absolute],
           referencedOrigins,
+          root,
         );
         if (pointer) {
           for (const key of pointer.replace(/^\//, '').split('/'))

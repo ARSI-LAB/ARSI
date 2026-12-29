@@ -24,7 +24,6 @@ import {
   type JsonObject,
   type JsonValue,
 } from '../contracts/index.js';
-import { PolicyCheckpoints } from '../runtime/policy/checkpoint.js';
 import {
   ExperimentStore,
   ExperimentFiles,
@@ -84,7 +83,16 @@ async function committedRounds(
     return committed;
   }
   if (!hasReceipts) return null;
-  const checkpoint = await new PolicyCheckpoints(facts, experimentId).restore();
+  const checkpoint = await optionalFact(facts, 'checkpoints', experimentId);
+  if (checkpoint?.schemaVersion === 'rsi.strategy-head/v1') {
+    const entries = record(record(checkpoint.active)?.state)?.metricsRounds;
+    if (Array.isArray(entries))
+      for (const item of entries) {
+        const round = record(item)?.round;
+        if (typeof round === 'number') committed.add(round);
+      }
+    return committed;
+  }
   if (!checkpoint) return null;
   for (const [path, step] of Object.entries(record(checkpoint.journal) ?? {})) {
     if (!path.endsWith('/append_metric_round')) continue;
@@ -155,6 +163,15 @@ async function readOperatorSearchUsage(
   >();
   const parents = new Map<string, JsonObject>();
   const agents: JsonObject[] = [];
+  const sessions = new Map<string, number>();
+  for (const row of await facts.list('strategy-attempts')) {
+    if (
+      row.name === 'metrics' &&
+      typeof row.id === 'string' &&
+      !sessions.has(row.id)
+    )
+      sessions.set(row.id, sessions.size + 1);
+  }
   for await (const call of facts.scan('calls')) {
     if (call.experimentId !== experimentId) continue;
     if (call.contractId === agentContract.id) {
@@ -163,7 +180,8 @@ async function readOperatorSearchUsage(
     }
     if (call.parentCallId !== 'root' || typeof call.callId !== 'string')
       continue;
-    const round = metricsRound(call.path);
+    const round =
+      sessions.get(String(call.sessionId)) ?? metricsRound(call.path);
     const elapsed = elapsedMs(call);
     if (round !== undefined) {
       const timing = roundReceipts.get(round) ?? {

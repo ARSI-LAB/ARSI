@@ -161,6 +161,21 @@ export class StrategyHead {
       decision: { id, status: 'activated', revision: next.revision },
     });
   }
+  /** Manual recovery supersedes any pending proposal only once preparation succeeds. */
+  async replace(parent: string, next: StrategySnapshot): Promise<void> {
+    if (
+      !this.active ||
+      this.active.revision !== parent ||
+      next.revision === parent
+    )
+      throw new Error('Invalid manual replacement parent');
+    await this.commit({
+      active: snapshot(next),
+      previous: this.active,
+      pending: null,
+      decision: { status: 'replaced', revision: next.revision },
+    });
+  }
   async rollback(): Promise<void> {
     if (!this.previous) throw new Error('No previous Strategy checkpoint');
     await this.commit({

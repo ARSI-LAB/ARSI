@@ -55,6 +55,7 @@ export function revisionDepths(
 }
 
 const terminalStatuses = [
+  'submitted',
   'activated',
   'updated',
   'no-change',

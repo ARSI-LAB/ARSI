@@ -228,6 +228,10 @@ export async function runCommand(
     .option('--id <experiment-id>', 'Set the experiment ID')
     .option('--resume', 'Resume an experiment using a compatible Recipe')
     .option(
+      '--replace-strategy <directory>',
+      'Check and replace the active Strategy on resume',
+    )
+    .option(
       '--allow-native-auth-in-docker',
       'Allow personal credentials in trusted local Docker tasks during this run',
     )
@@ -605,6 +609,7 @@ export async function runCommand(
     {
       id,
       resume = false,
+      replaceStrategy,
       allowNativeAuthInDocker,
       home,
       scope,
@@ -612,6 +617,7 @@ export async function runCommand(
     }: NativeOptions & {
       id?: string;
       resume?: boolean;
+      replaceStrategy?: string;
       allowNativeAuthInDocker?: boolean;
     },
     command: Command,
@@ -625,6 +631,7 @@ export async function runCommand(
         ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
         id,
         resume,
+        ...(replaceStrategy ? { replaceStrategy } : {}),
         signal: context.signal,
         logging: context.dispatch !== undefined,
       });

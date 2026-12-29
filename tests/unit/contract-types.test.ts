@@ -583,7 +583,7 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
       input: {
         origin: 'experiment',
         library: 'default',
-        trigger: 'loop',
+        trigger: 'session-completed',
         constraints: {},
         sourceSnapshot: 'snapshot',
         overview: [],

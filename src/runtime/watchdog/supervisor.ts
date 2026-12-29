@@ -33,6 +33,8 @@ import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { parseConfig } from '../../shared/schema.js';
+import { StrategyHead } from '../policy/strategy-head.js';
+import { assertDefinitionLock } from '../manager/definition-lock.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
 import { parseYaml } from '../../shared/yaml.js';
@@ -137,7 +139,15 @@ export async function runWithWatchdog(
   try {
     if (run.id && (await isWatchdogActive(manager.directory, run.id)))
       throw new Error('Experiment execution is active');
+    if (run.replaceStrategy && !run.resume)
+      throw new Error('Replacing a Strategy requires --resume');
     if (run.resume && run.id) {
+      const definition = await optionalFact(
+        manager.facts,
+        'definitions',
+        run.id,
+      );
+      if (definition) assertDefinitionLock(definition);
       const record = await optionalFact(manager.facts, 'experiments', run.id);
       if (record?.status === 'succeeded' || record?.status === 'degraded')
         return ordinary();
@@ -231,11 +241,9 @@ export async function runWithWatchdog(
         watchdog: { ...config },
         policy: shorthand
           ? { id: shorthand.policy }
-          : object(raw.policy).file !== undefined
-            ? { file: string(object(raw.policy).file) }
-            : object(raw.policy).id === undefined
-              ? { package: string(object(raw.policy).package) }
-              : { id: string(object(raw.policy).id) },
+          : object(raw.policy).path !== undefined
+            ? { path: string(object(raw.policy).path) }
+            : { id: string(object(raw.policy).id) },
       },
     });
   try {
@@ -251,6 +259,9 @@ export async function runWithWatchdog(
     const sourceDigest = digest({ recipePath, recipe: raw });
     const request: Omit<WorkerRequest, 'attemptId'> = {
       ...(run.native ? { native: run.native } : {}),
+      ...(run.replaceStrategy
+        ? { replaceStrategy: resolve(run.replaceStrategy) }
+        : {}),
       allowNativeAuthInDocker: run.allowNativeAuthInDocker === true,
       id,
       recipePath,
@@ -328,6 +339,17 @@ export async function runWithWatchdog(
         case 'cancelled':
           throw cancelled;
         case 'retry':
+          // The supervisor has joined the former worker before changing execution ownership.
+          if (outcome.incident.decision === 'rollback') {
+            const head = await StrategyHead.open(manager.records(id), id);
+            if (
+              !head.previous ||
+              head.previous.revision !== outcome.incident.rollbackRevision
+            )
+              throw new Error('Previous checkpoint changed before rollback');
+            await head.rollback();
+          }
+          delete request.replaceStrategy;
           request.settings = outcome.settings;
           request.resume = request.resume || end.business;
           request.incident = undefined;

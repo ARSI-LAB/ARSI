@@ -21,6 +21,7 @@ import type { OperationDefinition } from '../../contracts/operation.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Policy } from '../policy/policy.js';
+import { injectedBindings } from '../registry/strategy-plugin.js';
 import type { Registry } from '../registry/index.js';
 import { resolvePaths } from './config.js';
 
@@ -140,6 +141,16 @@ export class Binding {
     provided: JsonObject,
     recipeDirectory: string,
   ): Binding {
+    if (
+      [
+        'contract.application',
+        'contract.memory',
+        'contract.memory.stage',
+        'contract.reflection',
+        'contract.watchdog',
+      ].includes(policy.requirements[name]!.id)
+    )
+      throw new Error('System component cannot be a Strategy binding: ' + name);
     const defaults = object(policy.defaults.bindings ?? {});
     const binding = Binding.resolve({
       name,
@@ -159,6 +170,12 @@ export class Binding {
         override: { declaration: provided[name], directory: recipeDirectory },
       }),
     });
+    for (const dependency of injectedBindings(registry.get(binding.pluginId))) {
+      if (!Object.hasOwn(policy.requirements, dependency))
+        throw new Error(
+          'Binding ' + name + ' injects undeclared dependency ' + dependency,
+        );
+    }
     if (Object.hasOwn(policy.bindingSchemas, name))
       validate(
         policy.bindingSchemas[name]!,

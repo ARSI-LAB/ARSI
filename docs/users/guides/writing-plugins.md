@@ -31,7 +31,7 @@ Set `concurrency` to bound overlapping calls to one binding. Identical inputs pr
 
 Each binding has JSON state in `ctx.state`, saved with the Strategy checkpoint. Use `ctx.workspace` for binding files and `ctx.sharedWorkspace` for shared files. To manage instance resources, implement `create(config, context)` and return an object with `execute` and an optional `dispose`. Preparation allows event registration. Business services are available during execution.
 
-Use `observe` for a small JSON view. Runtime redacts this view and marks unavailable, oversized or failed observations in the record. Recovery never replays native results. Use `ctx.facts.get`, `list` and `iterate` to read delivered and authorized calls, candidates and measurements. Pagination and filters use the same visibility rules. Store JSON through `ctx.artifacts.put` and use authorized handles with `read`.
+Use `observe` for a small JSON view. Runtime redacts this view and marks unavailable, oversized or failed observations in the record. Recovery never replays native results. Use `ctx.facts.get`, `list` and `iterate` to read delivered and authorized calls, candidates and measurements. Pagination and filters use the same visibility rules. Store JSON through `ctx.artifacts.put` and use authorized handles with `read`. After a restart, feedback and artifact reads remain limited to sources delivered to that branch.
 
 When a local analyzer sends `trainingAnalysis` to a Proposer, read the cited training measurements through `ctx.facts`, use `ctx.callId` as `sourceCallId`, and retain `trainingAnalysis` in `observe`. Runtime checks the proposal parent, evidence, read receipts and analysis source.
 
@@ -193,14 +193,13 @@ The table lists common rule fields used when writing `configSchema`:
 | `items` / `minItems` / `uniqueItems` | Specify array element types, minimum length, and whether duplicates are allowed.                                                                                                         | `items: { type: 'string' }, minItems: 1, uniqueItems: true`.                                       |
 | `oneOf`                              | Define structures where exactly one must match.                                                                                                                                          | An array of Schemas, often used to distinguish inputs and outputs by `action`.                     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                                                                                                                                  | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                                     |
-| `x-rsi-tunable`                      | Make a setting eligible for editing when the Recipe enables Reflection.                                                                                                                  | `{ type: 'boolean', 'x-rsi-tunable': true }`                                                       |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                                                                                                                                    | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.                    |
 | `x-rsi-agent-timeout`                | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
-- Mark only non-sensitive settings with `x-rsi-tunable`. For objects and arrays the entire value can be replaced. Mark individual children for a narrower scope. Read the revised configuration in `create`. See [Reflection](reflection.md#targets-fields).
-- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume. Reflection edit access comes from the binding and resource fields explicitly selected in `targets.include` in the Reflection configuration.
+- Keep secrets outside the Strategy. The [Reflection configuration](reflection.md) can protect entire plugin bindings.
+- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume.
 - Use `'local-file'` or `'local-directory'` for an input that requires a local file or directory. Doctor rejects URLs and paths that are themselves symbolic links for these declarations.
 
 - Plugins can also support reading configuration from environment variables. For example, `agent.pi` accepts the following `api_key` setting:

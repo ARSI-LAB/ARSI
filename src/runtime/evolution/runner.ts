@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { evolutionFailures, evolutionObserver } from './health.js';
-import { grantedFields } from './schema.js';
+
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
@@ -195,20 +195,10 @@ export async function runEvolutionCycle(
     policyScopeId: invocation.policyScopeId,
     stepPath: invocation.stepPath,
     triggerPath: invocation.triggerPath,
-    ...('targets' in config
+    ...('goal' in config
       ? {
           parentRef: options.activeRevision ?? null,
-          authority: config.authority ?? 'default',
-          grants: [
-            ...Object.keys(config.targets).flatMap((name) =>
-              grantedFields(config, name).map((pointer) => name + pointer),
-            ),
-            ...(config.strategy?.policy ? ['Policy flow'] : []),
-            ...(config.strategy?.state ? ['State additions'] : []),
-            ...(config.strategy?.triggers ?? []).map(
-              (name) => name + ' trigger',
-            ),
-          ],
+          permissions: config.permissions ?? {},
           evidenceView: config.evidenceView,
         }
       : {}),

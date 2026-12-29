@@ -13,12 +13,6 @@
 // limitations under the License.
 
 import type { PolicyContext } from '../../contracts/typescript-policy.js';
-import { readFile } from 'node:fs/promises';
-import {
-  compileTypescript,
-  type CompiledProgram,
-} from './typescript-compiler.js';
-import { defineContract } from '../../contracts/contract.js';
 import { dirname, resolve } from 'node:path';
 import type {
   JsonObject,
@@ -38,17 +32,9 @@ import {
   runtimeEvolutionDeclarationSchema,
   runtimeEvolutionFileSchema,
 } from '../../contracts/runtime-evolution.js';
-import { compileFlow } from '../compiler/flow.js';
-import { readPolicyDocument } from '../compiler/document.js';
-import { runPolicy, type PolicyExecutionOptions } from './executor.js';
-import type { FlowIndex } from '../evolution/trigger.js';
-import {
-  parseSteps,
-  safeIdentifier,
-  type Step,
-  type StepBlock,
-  type Template,
-} from './steps.js';
+import { runStrategy } from './strategy-runner.js';
+import type { PolicyExecutionOptions } from './executor.js';
+const safeIdentifier = /^[A-Za-z][A-Za-z0-9_-]*$/;
 export interface ContractResolver {
   contract(id: string): PluginContract;
 }
@@ -57,8 +43,8 @@ interface StrategyProgram {
   run(ctx: PolicyContext): Promise<unknown>;
   migrateState?(previous: JsonObject): JsonObject;
 }
-export interface CompilePolicyOptions {
-  strategy?: StrategyProgram;
+interface PolicySource {
+  strategy: StrategyProgram;
   directory?: string;
   contracts?: ContractResolver;
   sourcePath?: string;
@@ -83,35 +69,8 @@ function schema(value: unknown, label: string, objectRoot = false): JsonSchema {
 }
 /** Immutable validated declaration with a fresh execution environment for each run. */
 export class Policy {
-  private readonly legacyMemoryOptOut: boolean = false;
-  readonly implementation:
-    | (StepBlock & { readonly kind: 'yaml' })
-    | CompiledProgram
-    | StrategyProgram;
-
-  /** Existing YAML SDK accessors. Internal dispatch uses the discriminated implementation. */
-  get steps(): readonly Step[] {
-    if (this.implementation.kind !== 'yaml')
-      throw new Error('Only YAML Policies have steps');
-    return this.implementation.steps;
-  }
-  get output(): Template {
-    if (this.implementation.kind !== 'yaml')
-      throw new Error('Only YAML Policies have an output template');
-    return this.implementation.output;
-  }
-  get strategy(): boolean {
-    return this.implementation.kind === 'strategy';
-  }
-  get isTypescript(): boolean {
-    return this.strategy || this.implementation.kind === 'typescript';
-  }
-  get checkpoints(): readonly string[] | undefined {
-    return this.implementation.kind === 'typescript'
-      ? this.implementation.checkpoints
-      : undefined;
-  }
-
+  readonly implementation: StrategyProgram;
+  readonly strategy = true;
   readonly id: string;
   readonly description?: string;
   readonly sourcePath: string;
@@ -126,35 +85,13 @@ export class Policy {
   readonly requirements: Readonly<Record<string, PluginContract>>;
   readonly bindingSchemas: Readonly<Record<string, JsonSchema>>;
   readonly defaults: JsonObject;
-  readonly flowIndex: FlowIndex;
-  readonly partialOutput?: Readonly<{
-    when: Template;
-    value: Template;
-    schema: JsonSchema;
-  }>;
   readonly digest: string;
-
-  constructor(value: unknown, options: CompilePolicyOptions = {}) {
-    let policy = object(structuredClone(value), 'policy');
-    let program: CompiledProgram | undefined;
-    if (policy.typescript !== undefined) {
-      const savedDefaults = object(policy.defaults ?? {});
-      const result = compileTypescript(string(policy.typescript, 'policy.ts'));
-      program = result.program;
-      policy = structuredClone(result.declaration);
-      // Older TS snapshots locked an implicit opt-out. Preserve their digest
-      // across retries and revisions without changing new source compilations.
-      const defaults = object(policy.defaults);
-      if (savedDefaults.memory === false && defaults.memory === undefined) {
-        this.legacyMemoryOptOut = true;
-        defaults.memory = false;
-      }
-    }
+  private constructor(value: unknown, options: PolicySource) {
+    const policy = object(structuredClone(value), 'policy');
     unknownKeys(
       policy,
       [
         'schemaVersion',
-        'typescript',
         'strategy',
         'id',
         'description',
@@ -164,11 +101,8 @@ export class Policy {
         'state_schema',
         'state',
         'output_schema',
-        'partial_output',
         'require',
         'defaults',
-        'steps',
-        'output',
       ],
       'policy',
     );
@@ -178,7 +112,7 @@ export class Policy {
     if (policy.description !== undefined)
       this.description = string(policy.description, 'policy.description');
     this.sourcePath = resolve(
-      options.sourcePath ?? resolve(options.directory ?? '.', 'policy.yaml'),
+      options.sourcePath ?? resolve(options.directory ?? '.', 'policy.ts'),
     );
     this.directory = resolve(options.directory ?? dirname(this.sourcePath));
     this.resourceDirectories = new Map(options.resourceDirectories);
@@ -215,8 +149,15 @@ export class Policy {
     )) {
       if (
         !name.split('.').every((part) => safeIdentifier.test(part)) ||
-        name === 'reflection' ||
-        name === 'memory'
+        [
+          'application',
+          'reflection',
+          'memory',
+          'watchdog',
+          'acceptance',
+          'constructor',
+          'prototype',
+        ].includes(name)
       )
         throw new Error(`require: invalid or reserved dependency ${name}`);
       const entry = object(raw, `require.${name}`);
@@ -277,34 +218,7 @@ export class Policy {
       if (binding.config !== undefined)
         object(binding.config, `defaults.bindings.${name}.config`);
     }
-    if (options.strategy) this.implementation = options.strategy;
-    else if (program) this.implementation = program;
-    else {
-      const steps = parseSteps(policy.steps, 'policy');
-      if (policy.output === undefined)
-        throw new Error('policy.output is required');
-      this.implementation = Object.freeze({
-        kind: 'yaml',
-        steps,
-        output: freezeSnapshot(policy.output),
-      });
-    }
-    if (policy.partial_output !== undefined) {
-      const projection = object(policy.partial_output, 'partial_output');
-      unknownKeys(projection, ['when', 'value', 'schema'], 'partial_output');
-      if (projection.value === undefined)
-        throw new Error('partial_output.value is required');
-      this.partialOutput = freezeSnapshot({
-        when: projection.when === undefined ? true : projection.when,
-        value: projection.value,
-        schema: schema(projection.schema, 'partial_output.schema'),
-      });
-    }
-    this.flowIndex = options.strategy
-      ? { locations: [] }
-      : program
-        ? freezeSnapshot({ locations: [], checkpoints: program.checkpoints })
-        : compileFlow(this);
+    this.implementation = options.strategy;
     this.digest = digest({ policy: this.toJSON(), contracts: requirements });
     Object.freeze(this);
   }
@@ -417,104 +331,15 @@ export class Policy {
       await loaded.registry.dispose();
       return loaded.policy;
     }
-    if (path.endsWith('.ts'))
-      return new Policy(
-        { typescript: await readFile(path, 'utf8') },
-        { sourcePath: path, contracts: registry },
-      );
-    const resourceDirectories = new Map<string, string>();
-    const declaration = object(
-      await readPolicyDocument(path, [], resourceDirectories),
-      'policy',
-    );
-    if (declaration.typescript !== undefined)
-      throw new Error('Use a .ts file for a TypeScript Policy');
-    return new Policy(declaration, {
-      resourceDirectories,
-      sourcePath: path,
-      contracts: registry,
-    });
+    throw new Error('Expected a TypeScript Strategy directory with policy.ts');
   }
-
-  /** Recompile an editable body against the same declarations and resource origins. */
-  withBody(body: JsonObject, plugins: JsonObject = {}): Policy {
-    if (this.implementation.kind === 'typescript') {
-      unknownKeys(body, ['source', 'state_schema'], 'TS Policy body');
-      if (Object.keys(plugins).length)
-        throw new Error('TS Policy cannot change plugin contracts');
-      const revised = new Policy(
-        {
-          typescript: string(body.source),
-          ...(this.legacyMemoryOptOut && { defaults: { memory: false } }),
-        },
-        {
-          sourcePath: this.sourcePath,
-          contracts: {
-            contract: (id) => {
-              const match = Object.values(this.requirements).find(
-                (c) => c.id === id,
-              );
-              if (!match) throw new Error('Unknown Policy dependency ' + id);
-              return match;
-            },
-          },
-        },
-      );
-      const signature = (policy: Policy) =>
-        digest({ ...policy.toJSON(), typescript: policy.checkpoints });
-      if (
-        signature(this) !== signature(revised) ||
-        digest(body.state_schema ?? null) !== digest(this.stateSchema)
-      )
-        throw new Error(
-          'TS Policy revision must preserve declarations and checkpoints',
-        );
-      return revised;
-    }
-    unknownKeys(
-      body,
-      ['steps', 'state', 'state_schema', 'output'],
-      'Policy body',
-    );
-    const contracts = Object.values(this.requirements);
-    const declaration = this.toJSON();
-    const require = object(declaration.require ?? {});
-    for (const [binding, entry] of Object.entries(plugins)) {
-      if (binding === 'memory') continue;
-      const contract = defineContract(object(entry).contract);
-      const expected =
-        this.requirements[binding] ??
-        contracts.find((c) => c.id === contract.id);
-      if (expected && digest(expected) !== digest(contract))
-        throw new Error('Incompatible plugin contract ' + binding);
-      if (!this.requirements[binding])
-        require[binding] = { contract: contract.id };
-      contracts.push(contract);
-    }
-    return new Policy(
-      { ...declaration, ...body, require },
-      {
-        sourcePath: this.sourcePath,
-        directory: this.directory,
-        resourceDirectories: this.resourceDirectories,
-        contracts: {
-          contract(id) {
-            const match = contracts.find((c) => c.id === id);
-            if (!match) throw new Error('Unknown Policy dependency ' + id);
-            return match;
-          },
-        },
-      },
-    );
-  }
-
   /** Resolve runtime evolution resources relative to the YAML file that supplied each field, including local refs. */
   resourceDirectory(pointer: string): string {
     return this.resourceDirectories.get(pointer) ?? this.directory;
   }
 
   async execute(options: PolicyExecutionOptions): Promise<JsonValue> {
-    return runPolicy(this, options);
+    return runStrategy(this, options);
   }
 
   toJSON(): JsonObject {
@@ -542,15 +367,7 @@ export class Policy {
         ]),
       ),
       defaults: this.defaults,
-      ...(this.strategy
-        ? { strategy: true }
-        : this.implementation.kind === 'typescript'
-          ? { typescript: this.implementation.source }
-          : {
-              steps: this.steps.map((step) => step.toJSON()),
-              output: this.output,
-            }),
-      ...(this.partialOutput ? { partial_output: this.partialOutput } : {}),
+      strategy: true,
     });
   }
 }

@@ -473,7 +473,7 @@ test('Backfill does not resolve online trigger steps or recipients', async (t) =
   await writeFile(
     path,
     [
-      'trigger: {on: after-step, step: anotherPolicyStep}',
+      'trigger: {on: session-completed, every: 3}',
       'targets: {include: [anotherConsumer]}',
       'evidence: {includeSteps: [first]}',
     ].join('\n'),
@@ -620,10 +620,10 @@ test('An SDK receipt store exposes owned measurements independently of list orde
   });
   const selected = await history.select('backfill');
   assert.deepEqual([...selected.keys()].sort(), ['evaluate', 'peer']);
-  assert.deepEqual([...(await history.select('loop')).keys()].sort(), [
-    'evaluate',
-    'peer',
-  ]);
+  assert.deepEqual(
+    [...(await history.select('session-completed')).keys()].sort(),
+    ['evaluate', 'peer'],
+  );
   await assert.rejects(
     history.select('backfill', ['validation']),
     /business call/,

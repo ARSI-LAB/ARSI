@@ -48,7 +48,6 @@ export const createReflectionAgent: OperationDefinition<
         input.evidenceRefs,
         context,
       );
-      const permissions = input.editConstraints.evolutionPermissions;
       const message = await renderTaskMessage(
         context,
         config.messageTemplates,
@@ -60,9 +59,7 @@ export const createReflectionAgent: OperationDefinition<
         input,
         input.resourceRef,
         context,
-        permissions
-          ? `Initial editConstraints.evolutionPermissions from the Runtime\n${JSON.stringify(permissions)}\nThe manifest covers resources and configuration only. Refresh plugin_inspect before scaffolding or binding.\n\n${message}`
-          : message,
+        `${message}\n\nUse diffStrategy to inspect changes. Run checkStrategy on the candidate, correct any diagnostics, then call submitStrategy for the exact checked content. A final message or file edit alone never publishes a revision.`,
         evidence,
         [reflectionReviewer],
       );

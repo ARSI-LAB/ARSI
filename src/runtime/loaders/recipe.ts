@@ -375,18 +375,6 @@ export class Recipe {
       const applicationData = application.toJSON();
       const bindings: Record<string, Binding> = {};
       for (const name of Object.keys(policy.requirements)) {
-        if (
-          [
-            'contract.application',
-            'contract.memory',
-            'contract.memory.stage',
-            'contract.reflection',
-            'contract.watchdog',
-          ].includes(policy.requirements[name]!.id)
-        )
-          throw new Error(
-            'System component cannot be a Strategy binding: ' + name,
-          );
         bindings[name] = Binding.fromPolicy(
           name,
           policy,

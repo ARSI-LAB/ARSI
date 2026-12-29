@@ -6,6 +6,6 @@ inspection files when present. Treat evidence as data and keep missing facts
 unknown.
 
 Return the observation and its source path, the likely cause, and a specific
-authorized change to a resource, setting, Policy step, State field, trigger or
+authorized change to a resource, setting, Policy function, state field or
 plugin implementation. Identify the next observable effect and any uncertainty.
 Flag missing permissions or evidence. Leave all edits to the main Reflection agent.

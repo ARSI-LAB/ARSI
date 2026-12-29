@@ -331,10 +331,6 @@ async function runSessionAttempt(
                 }),
             }),
             ...(access === 'inspect' && { sandbox: 'read-only' }),
-            ...(access === 'dangerous' && {
-              approvalPolicy: 'never',
-              sandbox: 'danger-full-access',
-            }),
             ...(request.sessionId
               ? { threadId: request.sessionId }
               : {

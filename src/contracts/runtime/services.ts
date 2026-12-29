@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { FileTreeArtifact } from '../models/file-tree.js';
 import type { Candidate } from '../models/candidate.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import type { EventPipeline } from './events.js';
@@ -92,15 +91,7 @@ declare module './context.js' {
     /** During an evolution call, preflight a proposed resource tree before publishing it. */
     readonly validateResourceEdit?: {
       (artifactRef: string): Promise<void>;
-      /** Preview the exact current draft without writing an artifact or committing a revision. */
-      preview?(
-        name: string,
-        tree: FileTreeArtifact,
-        signal: AbortSignal,
-      ): Promise<JsonObject>;
       development?: AgentDeliveryOptions['development'];
-      /** Literal directories selected by Reflection for these exact edit constraints. */
-      directoryRootsFor?(constraints: JsonObject): readonly string[];
     };
     /** Available only in the Memory operation selected by an evolution trigger. */
     readonly memory?: import('../plugin-types/memory.js').MemoryRuntime;

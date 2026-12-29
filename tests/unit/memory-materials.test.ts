@@ -29,7 +29,7 @@ const config: MemoryConfig = {
   plugin: 'memory.experience',
   config: {},
   observe: {},
-  trigger: { on: 'loop', every: 1 },
+  trigger: { on: 'session-completed', every: 1 },
   budget: {},
   consumers: [],
   library: 'test',

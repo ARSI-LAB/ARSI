@@ -41,9 +41,29 @@ import {
 } from '../../src/contracts/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { dispatchRecipeCleanup } from '../../src/runtime/manager/cleanup.js';
-import { definitionLockVersion } from '../../src/runtime/manager/definition-lock.js';
+import {
+  definitionArchiveId,
+  definitionLockVersion,
+} from '../../src/runtime/manager/definition-lock.js';
 import { Registry } from '../../src/runtime/registry/index.js';
-import { digest } from '../../src/shared/json.js';
+import { digest, object } from '../../src/shared/json.js';
+
+// Seed a stored retry chain without re-executing a historical Policy.
+async function archiveDriver(
+  manager: Manager,
+  plugin: string,
+  config: JsonObject,
+): Promise<void> {
+  const previous = await manager.facts.read('definitions', 'test');
+  const ref = definitionArchiveId('test', previous);
+  const { digest: _digest, ...definition } = structuredClone(previous);
+  object(object(definition.recipe).bindings).driver = { plugin, config };
+  definition.retry = { ref: 'retry-' + ref, previousDefinition: ref };
+  await manager.records('test').write('definitions', 'test', {
+    ...definition,
+    digest: digest(definition),
+  });
+}
 
 async function recordKernelInput(context: RuntimeContext): Promise<string> {
   const path = join(context.directory, 'sdk-config.json');
@@ -121,10 +141,7 @@ for (const ending of ['failed', 'cancelled'] as const) {
             return cleanupEvaluatorBinding(ctx, 'kernel');
           }),
         policy: {
-          steps: [
-            { id: 'first', type: 'invoke', use: 'driver', with: {} },
-            { id: 'drive', type: 'invoke', use: 'driver', with: {} },
-          ],
+          body: `await ctx.once('first',()=>ctx.invoke('driver',{}));return ctx.invoke('driver',{});`,
         },
       },
     );
@@ -290,10 +307,7 @@ test('manual cleanup reaches the archived plugin and its unstarted replacement a
       plugins: [finish],
       bindings: { finish: { plugin: finish.id, config: {} } },
       policy: {
-        steps: [
-          { id: 'evaluate', type: 'invoke', use: 'driver', with: {} },
-          { id: 'drive', type: 'invoke', use: 'finish', with: {} },
-        ],
+        body: `await ctx.once('evaluate',()=>ctx.invoke('driver',{}));return ctx.invoke('finish',{});`,
       },
       async disposeDriver() {
         disposals++;
@@ -322,10 +336,7 @@ test('manual cleanup reaches the archived plugin and its unstarted replacement a
     await manager.dispose();
     await registry.dispose();
   });
-  registry.registerPolicy(
-    'test.policy',
-    join(manager.rootDirectory, 'policy.yaml'),
-  );
+  registry.registerPolicy('test.policy', manager.rootDirectory);
   registerManagerApplication(registry);
   registry.registerOperation(finish);
   const notified: string[] = [];
@@ -377,15 +388,14 @@ test('manual cleanup reaches the archived plugin and its unstarted replacement a
   );
   retry = true;
   const recipe = join(manager.rootDirectory, 'recipe.yaml');
-  const current = parseDocument(await readFile(recipe, 'utf8'));
-  current.setIn(['bindings', 'driver', 'plugin'], 'test.replacement');
-  await writeFile(recipe, current.toString());
-  const result = await manager.run(recipe, { id: 'test', resume: true });
+
+  const result = await f.manager.run(recipe, { id: 'test', resume: true });
   assert.equal(result.status, 'succeeded');
   assert.deepEqual(
     await manager.run(recipe, { id: 'test', resume: true }),
     result,
   );
+  await archiveDriver(manager, 'test.replacement', {});
   assert.equal(evaluations, 1);
   assert.deepEqual(lifecycle, []);
   assert.deepEqual(notified, []);
@@ -552,6 +562,10 @@ test('manual cleanup awaits each distinct binding in this experiment’s saved R
     ['test', 'test.driver', true, 'previous'],
     ['test', 'test.driver', true, 'latest'],
   ] as const) {
+    if (resume) {
+      await archiveDriver(manager, pluginId, { revision });
+      continue;
+    }
     recipe.setIn(['bindings', 'driver', 'plugin'], pluginId);
     recipe.setIn(['bindings', 'driver', 'config', 'revision'], revision);
     await writeFile(path, recipe.toString());

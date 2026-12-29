@@ -31,7 +31,7 @@ export default defineBindings({ rank });
 
 `ctx.state` 是绑定独有的 JSON 状态，随 Strategy 一起保存检查点。临时文件写入 `ctx.workspace`，跨绑定共享文件写入 `ctx.sharedWorkspace`。需要管理实例资源时使用 `create(config, context)` 返回含 `execute` 和可选 `dispose` 的对象。准备阶段可以注册事件，业务服务仅在执行阶段可用。
 
-`observe` 可以提供小型 JSON 视图。Runtime 对视图脱敏，超限、不可序列化或观测失败只会影响记录。原生结果不用于恢复。通过 `ctx.facts.get`、`list` 和 `iterate` 读取已交付且允许访问的调用、候选和测量。分页和过滤使用同一范围。通过 `ctx.artifacts.put` 写入 JSON，`read` 仅接受已获授权的制品引用。
+`observe` 可以提供小型 JSON 视图。Runtime 对视图脱敏，超限、不可序列化或观测失败只会影响记录。原生结果不用于恢复。通过 `ctx.facts.get`、`list` 和 `iterate` 读取已交付且允许访问的调用、候选和测量。分页和过滤使用同一范围。通过 `ctx.artifacts.put` 写入 JSON，`read` 仅接受已获授权的制品引用。恢复后仍然只能读取已交付给该分支的来源所对应的反馈和制品。
 
 当本地分析插件向 Proposer 传递 `trainingAnalysis` 时，请通过 `ctx.facts` 读取引用的训练测量，在 `sourceCallId` 中填写 `ctx.callId`，并让 `observe` 保留 `trainingAnalysis`。Runtime 核对当前提案的父候选、证据、读取记录和分析来源。
 
@@ -193,14 +193,13 @@ export function register(registry: Registry): void {
 | `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。                                                                              | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。               |
 | `oneOf`                              | 定义只能满足其中一种的结构。                                                                                            | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                        |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。                                                                                            | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。                |
-| `x-rsi-tunable`                      | 将配置标记为 Recipe 开启 Reflection 后的可调字段。                                                                      | `{ type: 'boolean', 'x-rsi-tunable': true }`                                |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                                                                                                | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。       |
 | `x-rsi-agent-timeout`                | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
-- 只给非敏感配置标记 `x-rsi-tunable`。标记对象或数组后，允许替换整个值。若要缩小范围，可只标记子字段。在 `create` 中读取修订后的配置。详见 [Reflection](reflection_zh.md#targets-字段)。
-- Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
+- 将凭据保存在 Strategy 之外。可以通过 [Reflection 配置](reflection_zh.md) 保护指定插件绑定。
+- Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。
 - 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，doctor 会拒绝 URL 以及本身是符号链接的路径。
 
 - 插件也可以支持从环境变量读取配置。例如，`agent.pi` 的 `api_key` 可以这样填写：

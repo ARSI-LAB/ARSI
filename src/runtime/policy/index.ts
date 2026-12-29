@@ -13,22 +13,5 @@
 // limitations under the License.
 
 export { Policy } from './policy.js';
-export type { ContractResolver, CompilePolicyOptions } from './policy.js';
-export { evaluateTemplate } from './expression.js';
-export {
-  InvokeStep,
-  StateStep,
-  IfStep,
-  LoopStep,
-  ForEachStep,
-  ControlStep,
-  type Step,
-  type StepType,
-  type StepResult,
-  type StepBlock,
-  type StepContext,
-  type StepValidationContext,
-  type ControlAction,
-  type Template,
-} from './steps.js';
+export type { ContractResolver } from './policy.js';
 export type { PolicyOptions } from './executor.js';

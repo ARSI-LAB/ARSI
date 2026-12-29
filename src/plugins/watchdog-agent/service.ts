@@ -26,14 +26,13 @@ import { prepareAgentProject } from '../shared/agent-editing/project.js';
 import { parseDecision } from './schema.js';
 
 const instructions = `You are the ARSI Watchdog for this experiment incident. Return one bare JSON object.
-Set "decision" to "continue", "retry", "request-repair" or "blocked" and give a nonempty "reason".
-Use arrays of nonempty strings for "actions" and "evidence". List settings edits by field and external changes by resource in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Use "request-repair" only for a confirmed reproducible generated plugin failure in repair mode. For that decision, cite its callId and evidence and leave all settings unchanged. Omit secrets from every field.`;
+Set "decision" to "continue", "retry", "rollback", "pause", "stop" or "blocked" and give a nonempty "reason".
+Use arrays of nonempty strings for "actions" and "evidence". List settings edits by field and external changes by resource in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Use "rollback" only with evidence of a failed revision and a previous matching checkpoint. Leave settings unchanged for rollback. Never edit a Strategy or plugin. Use "pause" to wait for manual recovery and "stop" to terminate. Omit secrets from every field.`;
 
 const authority: Record<WatchdogConfig['mode'], string> = {
   basic: 'Inspect only. Do not change files, settings or services.',
   repair:
     'You may edit only ./settings/recipe.yaml and ./settings/environment.json. Do not change the original workspace or external resources.',
-  dangerous: `You may use available host tools and permissions to repair this experiment, including code, dependencies, configuration and runtime services. Determine what to change and how to verify it. External edits take effect directly and ARSI cannot roll them back. Preserve a recovery path, revert ineffective changes, and avoid disrupting unrelated workloads. Verify the effective change and how a fresh worker will load it. Report affected resources, rollback steps and verification evidence without secrets. Request retry after changes.`,
 };
 
 export async function diagnoseIncident(
@@ -42,7 +41,7 @@ export async function diagnoseIncident(
   files: JsonObject,
   invoke: (input: AgentInput) => Promise<JsonValue>,
 ): Promise<JsonObject> {
-  const capture = mode === 'repair' || mode === 'dangerous';
+  const capture = mode === 'repair';
   const project = await prepareAgentProject(
     context,
     mode === 'inspect'
@@ -68,16 +67,7 @@ export async function diagnoseIncident(
     }),
   );
   const report = parseDecision(string(result.text));
-  if (report.decision === 'request-repair' && mode !== 'repair')
-    throw new Error('Plugin repair requires repair mode');
   if (report.decision !== 'blocked' && capture)
     report.snapshotRef = string(result.snapshotRef);
-  if (
-    mode === 'dangerous' &&
-    report.decision === 'continue' &&
-    Array.isArray(report.actions) &&
-    report.actions.length
-  )
-    throw new Error('Watchdog must request a restart after external changes');
   return report;
 }

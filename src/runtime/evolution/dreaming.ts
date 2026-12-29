@@ -140,16 +140,7 @@ export class Dreaming implements MemoryRuntime {
       } finally {
         await registry.dispose();
       }
-    } else
-      policy = new Policy(config.policy, {
-        contracts: {
-          contract(id) {
-            if (id !== memoryStageContract.id)
-              throw new Error('Unexpected Memory stage contract');
-            return memoryStageContract;
-          },
-        },
-      });
+    } else throw new Error('Missing locked Dreaming Strategy');
     const global = await GlobalReader.open(reader.history.context, config);
     const current = await GlobalReader.open(
       reader.history.context,

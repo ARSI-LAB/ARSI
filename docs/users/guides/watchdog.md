@@ -12,12 +12,11 @@ When [Memory](memory.md) is enabled, the Runtime records the incident, decision 
 
 Set `watchdog` at the top level of the Recipe.
 
-| Recipe setting | What happens if the experiment fails |
-| --- | --- |
+| Recipe setting                              | What happens if the experiment fails                                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Omit it, or set `watchdog: { mode: basic }` | The Agent can investigate, then continue or retry with the current settings. Use this for temporary failures when you want to keep the experiment conditions fixed. |
-| `watchdog: { mode: repair }` | The Agent can also adjust this run’s settings or environment variables before retrying. Edits go into this experiment’s own copy of the settings. |
-| `watchdog: { mode: dangerous }` | The Agent can edit code, dependencies and the runtime environment directly. External edits have no automatic rollback. Use only in trusted, isolated environments. |
-| `watchdog: false` | Turn off automatic recovery and handle failures yourself. |
+| `watchdog: { mode: repair }`                | The Agent can also adjust this run’s settings or environment variables before retrying. Edits go into this experiment’s own copy of the settings.                   |
+| `watchdog: false`                           | Turn off automatic recovery and handle failures yourself.                                                                                                           |
 
 If a call can hang indefinitely, set a timeout on **that call**. Watchdog can act on a stalled call once it reports a failure or times out.
 
@@ -35,16 +34,16 @@ watchdog:
   timeoutMs: 600000
 ```
 
-| Field | When to set it | If omitted |
-| --- | --- | --- |
-| `mode` | Required in a `watchdog` configuration block. Choose `basic`, `repair` or `dangerous`. | Omitting the entire `watchdog` block selects `basic`. |
-| `agentRef` | To choose who investigates, enter an Agent **binding name** from the Policy, such as `agent`. | Uses the Policy’s sole Agent if it declares exactly one. Otherwise, uses the built-in `agent.pi`. |
-| `promptFile` | To give the Agent additional instructions, supply a file path. Relative paths start at the Recipe’s directory. | Uses the built-in recovery instructions alone. |
-| `timeoutMs` | To change how long the Agent may spend **investigating one failure**, enter a positive integer in milliseconds. | 30 minutes, or the selected Agent’s task timeout if longer. |
+| Field        | When to set it                                                                                                  | If omitted                                                                                        |
+| ------------ | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `mode`       | Required in a `watchdog` configuration block. Choose `basic` or `repair`.                                       | Omitting the entire `watchdog` block selects `basic`.                                             |
+| `agentRef`   | To choose who investigates, enter an Agent **binding name** from the Policy, such as `agent`.                   | Uses the Policy’s sole Agent if it declares exactly one. Otherwise, uses the built-in `agent.pi`. |
+| `promptFile` | To give the Agent additional instructions, supply a file path. Relative paths start at the Recipe’s directory.  | Uses the built-in recovery instructions alone.                                                    |
+| `timeoutMs`  | To change how long the Agent may spend **investigating one failure**, enter a positive integer in milliseconds. | 30 minutes, or the selected Agent’s task timeout if longer.                                       |
 
 For the example above, create `watchdog.md` beside the Recipe. You might write “If a grading request times out before submission, you may raise the grading service’s request timeout to 120 seconds.” The 120 seconds apply to grading. The 10 minutes in the YAML apply to the Agent’s investigation. If you allow a budget increase, say so explicitly and give an upper limit. Repairs should preserve the test data, model, and grading rules.
 
-To let Watchdog request a repair for a generated plugin, set `watchdog.mode` to `repair`, set `pluginRuntime.maxRepairAttempts` to a positive integer and authorize [Reflection](reflection.md) to edit that binding. After a successful repair, the Runtime retries the failed call.
+Watchdog cannot edit Strategy or plugin code. After the former worker exits, it can retry the current revision or restore the previous revision with its matching checkpoint. Usage and workspace writes are retained. `pause` waits for intervention and `stop` ends execution. See [Reflection](reflection.md) for manual replacement.
 
 For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services available only in the startup script, set `watchdog: false`.
 
@@ -52,11 +51,11 @@ For custom SDK plugins, pass their directories in `pluginDirectories`. If the ex
 
 Open the experiment’s **Watchdog** page to see the failure and the **Agent decision**. **Changed settings** lists any edits, and **Replay progress** shows what happened after a retry. Suppose the grading service timed out.
 
-| Decision | What happens next |
-| --- | --- |
-| **Continue** | A fallback already supplied the required grade, so the experiment moves on to the next step. |
+| Decision                    | What happens next                                                                                                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Continue**                | A fallback already supplied the required grade, so the experiment moves on to the next step.                                                                                       |
 | **Restart from checkpoint** | The request was never submitted and the service is available again. ARSI resumes under the same experiment ID, reuses saved predictions that are still valid, and retries grading. |
-| **Stop** | The service may already have accepted the job. Automatic recovery stops so you can check the job status before submitting it a second time. |
+| **Stop**                    | The service may already have accepted the job. Automatic recovery stops so you can check the job status before submitting it a second time.                                        |
 
 If only a task failed and the evaluation result is already committed, Watchdog can continue with that result or stop for your review. Resuming with the same ID keeps the result. To rerun the evaluation, start a new experiment.
 

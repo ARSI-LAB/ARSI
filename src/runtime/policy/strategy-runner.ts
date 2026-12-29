@@ -94,20 +94,6 @@ function session(value: unknown): { id: string; name: string } | undefined {
   const entry = object(value);
   return { id: string(entry.id), name: string(entry.name) };
 }
-function fenced<T extends object>(service: T, check: () => void): T {
-  return new Proxy(service, {
-    get(target, key) {
-      check();
-      const entry = Reflect.get(target, key);
-      if (typeof entry !== 'function') return entry;
-      return (...args: unknown[]) => {
-        check();
-        return Reflect.apply(entry, target, args);
-      };
-    },
-  });
-}
-
 export async function runStrategy(
   initial: Policy,
   options: PolicyExecutionOptions,
@@ -120,6 +106,7 @@ export async function runStrategy(
         throw new Error('Strategy checkpoint storage is required');
       await options.checkpoint(snapshot);
     });
+  const resuming = !!head.active;
   const execution = host?.execution ?? new StrategyExecution();
   const sessions = options.sessions ?? new PolicySessions();
   const signal = options.context.signal;
@@ -160,7 +147,7 @@ export async function runStrategy(
   if (info)
     await options.context.event.serial('rsi/policy-started', {
       ...info,
-      resumed: !!options.restore,
+      resumed: resuming,
     });
   for (;;) {
     const program = policy.implementation;
@@ -195,6 +182,18 @@ export async function runStrategy(
       if (coordinating)
         throw new Error('Cannot start new work during Strategy coordination');
     }
+    async function managed<T>(start: () => Promise<T>): Promise<T> {
+      admit();
+      const task = start();
+      inFlight.add(task);
+      try {
+        const result = await task;
+        live();
+        return result;
+      } finally {
+        inFlight.delete(task);
+      }
+    }
     async function drain() {
       while (inFlight.size) await Promise.allSettled([...inFlight]);
       await host?.drain?.();
@@ -217,7 +216,11 @@ export async function runStrategy(
         const closed = kind === 'session-completed' ? current : undefined;
         if (closed) {
           working.completed++;
-          working.lastSession = { ...closed, attempt: execution.attempt! };
+          working.lastSession = {
+            ...closed,
+            attempt: execution.attempt!,
+            revision: working.revision,
+          };
           delete working.session;
         }
         if (kind !== 'yield' && kind !== 'policy-completed') {
@@ -241,8 +244,8 @@ export async function runStrategy(
             ...info,
             boundary: kind,
             stepPath: closed ? 'sessions/' + closed.id : 'policy',
-            iteration: latest.completed,
-            hasTopLevelLoop: false,
+            completedSessions: latest.completed,
+            ...(closed ? { sessionId: closed.id } : {}),
           });
         }
         await host?.coordinate?.(kind, latest);
@@ -349,13 +352,34 @@ export async function runStrategy(
       get facts() {
         live();
         if (!host?.view) throw new Error('Facts require a managed experiment');
-        return fenced(host.view.facts, live);
+        const { facts } = host.view;
+        return {
+          get: (...args) => managed(() => facts.get(...args)),
+          list: (...args) => managed(() => facts.list(...args)),
+          async *iterate(...args) {
+            admit();
+            const iterator = facts.iterate(...args)[Symbol.asyncIterator]();
+            try {
+              for (;;) {
+                const item = await managed(() => iterator.next());
+                if (item.done) return;
+                yield item.value;
+              }
+            } finally {
+              await iterator.return?.();
+            }
+          },
+        } satisfies StrategyFacts;
       },
       get artifacts() {
         live();
         if (!host?.view)
           throw new Error('Artifacts require a managed experiment');
-        return fenced(host.view.artifacts, live);
+        const { artifacts } = host.view;
+        return {
+          put: (value) => managed(() => artifacts.put(value)),
+          read: (ref) => managed(() => artifacts.read(ref)),
+        } satisfies StrategyArtifacts;
       },
       invoke,
       session: {
@@ -390,7 +414,16 @@ export async function runStrategy(
       },
       step(name, body) {
         admit();
-        return execution.step(name, body);
+        return execution.step(name, async () => {
+          const value = await body();
+          live();
+          if (info)
+            options.context.event.emit('rsi/policy-step-completed', {
+              ...info,
+              stepPath: execution.stepPath().join('/'),
+            });
+          return value;
+        });
       },
       async once<T extends JsonValue>(
         key: string,
@@ -435,7 +468,10 @@ export async function runStrategy(
             ...note,
             refs: [...(note.refs ?? [])],
           });
-          if (parsed) await sessions.apply(parsed, 'note/' + note.id, false);
+          if (parsed)
+            await managed(() =>
+              sessions.apply(parsed, 'note/' + note.id, false),
+            );
         },
       },
     };

@@ -35,6 +35,7 @@ export interface WorkerRequest {
   credentialVariables?: string[];
   config: WatchdogConfig;
   instructions: string;
+  replaceStrategy?: string;
   resume: boolean;
   sourceDigest: string;
   reportReused: boolean;

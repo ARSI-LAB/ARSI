@@ -12,331 +12,140 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { initializeEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import {
-  applicationContract,
-  type ApplicationInput,
-  type ApplicationOutput,
-  type Operation,
-  defineContract,
   reflectionContract,
-  type JsonObject,
-  type OperationDefinition,
+  parseFileTree,
 } from '../../src/contracts/index.js';
-import { Manager } from '../../src/runtime/manager/index.js';
-import { Registry } from '../../src/runtime/registry/index.js';
-import { object, string } from '../../src/shared/json.js';
-import { measurementFixture } from '../helpers/manager-fixture.js';
+import { string, object } from '../../src/shared/json.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('Reflection preserves root overrides and resumes from locked definitions without repeating completed steps', async (t) => {
-  const root = await mkdtemp(
-    join(await realpath(tmpdir()), 'rsi-reflection-scopes-'),
-  );
-  const registry = new Registry();
-  const manager = new Manager({ registry, rootDirectory: root });
-  t.after(async () => {
-    await manager.dispose();
-    await registry.dispose();
-    await rm(root, { recursive: true, force: true });
+function bindings(id: string, version: number) {
+  return `import {defineBindings,definePlugin} from 'arsi/policy';
+ export default defineBindings({evaluator:definePlugin({id:'${id}',async execute(_input,ctx){
+   ctx.state.samples=Number(ctx.state.samples??0)+1;
+   return {samples:ctx.state.samples,version:${version}};
+ }})})`;
+}
+const program = `import {definePolicy} from 'arsi/policy';
+export default definePolicy({id:'test.policy',state:{history:[] as unknown[]},async run(ctx){
+ while(ctx.state.history.length<4){
+  await ctx.session.run('test',async()=>{
+    const result=await ctx.invoke(ctx.state.history.length?'evaluator':'driver',{});
+    ctx.state.history.push(result);
   });
-  let generatorInterruption: AbortController | undefined;
-  let initializations = 0;
-  let interruption: AbortController | undefined;
-  const generations: { binding: string; goal: string }[] = [];
-  registry.registerOperation({
-    id: 'scoped.application',
-    configSchema: { type: 'object' },
-    contract: applicationContract,
-    async create(
-      _config,
-      services,
-    ): Promise<Operation<ApplicationInput, ApplicationOutput>> {
-      services.event.on('rsi/policy-step-completed', (event) => {
-        if (
-          event.policyScopeId === 'root' &&
-          event.stepPath === 'steps/finish' &&
-          interruption
-        ) {
-          const controller = interruption;
-          interruption = undefined;
-          controller.abort(
-            new Error('interrupt after Reflection step checkpoint'),
-          );
-        }
-      });
-      return {
-        async execute(input, context) {
-          if (input.action === 'initialize') {
-            initializations++;
-            return initializeEmptyApplication(input, context);
-          }
-          throw Error('Unexpected Application action');
-        },
-        async dispose() {},
-      };
-    },
-  });
-  const worker: OperationDefinition = {
-    id: 'scoped.worker',
-    contract: defineContract({
-      id: 'contract.scoped-worker',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-    }),
-    configSchema: {
-      type: 'object',
-      properties: { prompt: { type: 'string', 'x-rsi-path': 'file' } },
-      required: ['prompt'],
-      additionalProperties: false,
-    },
-    async create() {
-      return {
-        async execute(_input, context) {
-          const measurement = await measurementFixture(context);
-          measurement.candidateRef = await context.artifacts.putJson({
-            candidate: context.callId,
-          });
-          measurement.evaluator = {
-            pluginId: 'scoped.worker',
-            implementationDigest: 'test',
-          };
-          return {
-            measurementRef: await context.recordMeasurement(measurement),
-          };
-        },
-        async dispose() {},
-      };
-    },
-  };
-  registry.registerOperation(worker);
-  registry.registerOperation({
-    id: 'scoped.generator',
-    contract: reflectionContract,
-    configSchema: {
-      type: 'object',
-      properties: { apiKey: { type: 'string' } },
-      additionalProperties: false,
-    },
-    async create() {
-      return {
-        async execute(input, context) {
-          assert.equal(context.scope?.limits.evidenceBytes, 4096);
-          generations.push({
-            binding: context.bindingId,
-            goal: string(object(input).goal),
-          });
-          if (generatorInterruption) {
-            const error = new Error('interrupt Reflection generator');
-            generatorInterruption.abort(error);
-            generatorInterruption = undefined;
-            throw error;
-          }
-          return {
-            status: 'no-change',
-            proposal: null,
-            reason: 'No model required',
-          };
-        },
-        async dispose() {},
-      };
-    },
-  });
-  const workSteps = [0, 1, 2].map((index) => ({
-    id: `work${index}`,
-    type: 'invoke',
-    use: 'worker',
-  }));
-  const apiKey = 'fixture-reflection-credential';
-  const config = (goal: string): JsonObject => ({
-    trigger: { on: 'after-step', step: 'work2', every: 1 },
-    evidence: { includeBindings: ['worker'] },
-    targets: { include: { worker: ['prompt'] } },
-    goal,
-    implementation: { ref: 'scoped.generator', config: { apiKey } },
-    budget: { evidenceBytes: 4096 },
-  });
-  await writeFile(join(root, 'prompt.md'), 'current guidance');
-  await writeFile(join(root, 'override-goal.md'), 'root override goal');
-  await writeFile(join(root, 'changed-goal.md'), 'changed root goal');
+ }
+ return {history:ctx.state.history};
+}})`;
 
-  const policy: JsonObject = {
-    schemaVersion: 'rsi.policy/v1',
-    id: 'scoped.root',
-    input_schema: { type: 'object' },
-    output_schema: { type: 'object' },
-    require: { worker: { contract: worker.contract.id } },
-    defaults: {
-      memory: false,
-      reflection: { configFile: './missing-default.yaml' },
-      bindings: {
-        worker: { plugin: worker.id, config: { prompt: './prompt.md' } },
-      },
-    },
-    steps: [...workSteps, { id: 'finish', type: 'state', state: {} }],
-    output: {},
-  };
-  const policyPath = join(root, 'policy.yaml');
-  await writeFile(policyPath, JSON.stringify(policy));
-  registry.registerPolicy('scoped.root', policyPath);
-  const recipePath = join(root, 'recipe.yaml');
-  const recipe: JsonObject = {
-    schemaVersion: 'rsi.recipe/v1',
-    watchdog: false,
-    id: 'scoped',
-    application: { plugin: 'scoped.application', config: {} },
-    policy: { id: 'scoped.root', input: {}, config: {} },
+test('Reflection adds, modifies, replaces and retires an ordinary evaluator during one unfinished experiment', async (t) => {
+  let run = 0;
+  const diagnostics: string[] = [];
+  const f = await managerFixture(async () => ({ initial: true }), {
     reflection: { configFile: './reflection.yaml' },
-    budget: { operations: 100, elapsedWallMs: 30000, cleanupReserveMs: 1000 },
-  };
-  await writeFile(
-    join(root, 'reflection.yaml'),
-    JSON.stringify(config('./override-goal.md')),
-  );
-  await writeFile(recipePath, JSON.stringify(recipe));
-  interruption = new AbortController();
-  const logMessages: string[] = [];
-  const onLogRedactor = (redact: (message: string) => string): void => {
-    logMessages.push(redact('generator used ' + apiKey));
-  };
-  await assert.rejects(
-    manager.run(recipePath, {
-      id: 'scoped',
-      signal: interruption.signal,
-      onLogRedactor,
-    }),
-    /interrupt after Reflection/,
-  );
-  assert.equal(initializations, 1);
-  assert.deepEqual(generations, [
-    { binding: '_reflection', goal: 'root override goal' },
-  ]);
-  const partial = (await manager.facts.list('evolution-runs')).filter(
-    (fact) => fact.experimentId === 'scoped',
-  );
-  assert.equal(partial.length, 1);
-  assert.equal(partial[0]!.policyScopeId, 'root');
-  const definition = await manager.facts.read('definitions', 'scoped');
-  assert.equal(object(definition.reflection).evidenceView, 'training');
-  const preparedRef = string(partial[0]!.evidenceViewRef);
-  const prepared = await manager.facts.read('evidence-views', preparedRef);
-  assert.equal(prepared.evidenceView, 'training');
-  const resumeOptions = { id: 'scoped', resume: true, onLogRedactor };
-  const resumed = await manager.run(recipePath, resumeOptions);
-  assert.equal(resumed.status, 'succeeded');
-  await manager.run(recipePath, resumeOptions);
-  assert.deepEqual(logMessages, Array(3).fill('generator used [redacted]'));
-  assert.equal(initializations, 1);
-  assert.equal(generations.length, 1);
-  const completed = (await manager.facts.list('evolution-runs')).filter(
-    (fact) => fact.experimentId === 'scoped',
-  );
-  assert.equal(completed.length, 1);
-  assert.equal(completed[0]!.evidenceViewRef, preparedRef);
-  const initialRevision = (await manager.facts.list('revisions')).find(
-    (record) => record.experimentId === 'scoped' && record.kind === 'initial',
-  );
-  assert(initialRevision);
-  const preview = await manager
-    .snapshots('reflection')
-    .show(string(initialRevision.ref));
-  assert.equal(
-    preview.applicationAllowed,
-    true,
-    JSON.stringify(preview.restrictions),
-  );
-  assert.equal(
-    object(
-      (
-        initialRevision.sourceRoots as import('../../src/contracts/index.js').JsonValue[]
-      )[0],
-    ).path,
-    join(root, 'prompt.md'),
-  );
-
-  assert.equal(
-    new Set(completed.map((fact) => object(fact.result).evolutionId)).size,
-    1,
-  );
-
-  interruption = new AbortController();
-  await assert.rejects(
-    manager.run(recipePath, { id: 'changed', signal: interruption.signal }),
-    /interrupt after Reflection/,
-  );
-  const beforeChangedResume = generations.length;
-  await writeFile(
-    join(root, 'reflection.yaml'),
-    JSON.stringify(config('./changed-goal.md')),
-  );
-  await writeFile(recipePath, JSON.stringify(recipe));
-  await writeFile(policyPath, JSON.stringify(policy));
-  const continued = await manager.run(recipePath, {
-    id: 'changed',
-    resume: true,
+    budget: { operations: 60 },
+    plugins: [
+      {
+        id: 'reflection.replace',
+        contract: reflectionContract,
+        configSchema: { type: 'object' },
+        async create() {
+          return {
+            async execute(raw, ctx) {
+              const version = ++run;
+              const original = parseFileTree(
+                await ctx.artifacts.readJson(string(object(raw).resourceRef)),
+              );
+              const files = original.files.filter(
+                (f) =>
+                  f.path !== 'bindings.ts' &&
+                  f.path !== 'strategy.bindings.json',
+              );
+              if (version < 4)
+                files.push({
+                  path: 'bindings.ts',
+                  base64: Buffer.from(
+                    bindings(version < 3 ? 'one' : 'two', version),
+                  ).toString('base64'),
+                  mode: 420,
+                });
+              const draft = { ...original, files };
+              for (const name of ['checkStrategy', 'submitStrategy']) {
+                const { result } =
+                  await ctx.validateResourceEdit!.development!.run(
+                    name,
+                    {},
+                    draft,
+                    ctx.signal,
+                  );
+                if (result.ok !== true)
+                  diagnostics.push(JSON.stringify(result));
+              }
+              return {
+                status: 'no-change',
+                proposal: null,
+                reason: 'submitted',
+              };
+            },
+            async dispose() {},
+          };
+        },
+      },
+    ],
   });
-  assert.equal(continued.status, 'succeeded');
-  assert.equal(generations.length, beforeChangedResume);
-  assert.equal(initializations, 2);
-  await writeFile(policyPath, JSON.stringify(policy));
-  const fresh = await manager.run(recipePath, { id: 'fresh' });
-  assert.equal(fresh.status, 'succeeded');
-  assert.equal(generations.at(-1)?.goal, 'changed root goal');
-
-  generatorInterruption = new AbortController();
-  const beforeGeneratorInterruption = generations.length;
-  await assert.rejects(
-    manager.run(recipePath, {
-      id: 'generator-interrupted',
-      signal: generatorInterruption.signal,
-    }),
-    /interrupt Reflection generator/,
+  t.after(f.dispose);
+  const dir = f.manager.rootDirectory;
+  await writeFile(
+    join(dir, 'bindings.ts'),
+    "export default {driver:'test.driver'};",
   );
-  assert.equal(generations.length, beforeGeneratorInterruption + 1);
-  const retried = await manager.run(recipePath, {
-    id: 'generator-interrupted',
-    resume: true,
+  await writeFile(join(dir, 'policy.ts'), program);
+  await writeFile(
+    join(dir, 'reflection.yaml'),
+    'implementation: {ref: reflection.replace}\ntrigger: {every: 1}\n',
+  );
+  const result = await f.run().catch((error) => {
+    throw new Error(JSON.stringify(diagnostics), { cause: error });
   });
-  assert.equal(retried.status, 'succeeded');
-  assert.equal(generations.length, beforeGeneratorInterruption + 2);
-
-  policy.steps = [
-    {
-      id: 'parallel',
-      type: 'foreach',
-      foreach: [1, 2],
-      as: 'item',
-      key: '${{ item }}',
-      concurrency: 2,
-      steps: [{ id: 'work2', type: 'invoke', use: 'worker' }],
-    },
-  ];
-  policy.output = {};
-  await writeFile(policyPath, JSON.stringify(policy));
-  const beforeRejected = initializations;
-  await assert.rejects(
-    manager.run(recipePath, { id: 'parallel' }),
-    /parallel/i,
+  assert.deepEqual(diagnostics, []);
+  assert.equal(run, 4);
+  assert.deepEqual(result.output, {
+    history: [
+      { initial: true },
+      { samples: 1, version: 1 },
+      { samples: 2, version: 2 },
+      { samples: 1, version: 3 },
+    ],
+  });
+  const facts = f.manager.records('test');
+  const calls = (await facts.list('calls')).filter(
+    (c) => c.bindingId === 'evaluator',
   );
-  assert.equal(initializations, beforeRejected);
+  assert.equal(new Set(calls.map((c) => c.policyRevisionRef)).size, 3);
+  const active = object((await facts.read('checkpoints', 'test')).active);
+  assert.deepEqual(active.bindings, {});
+  const target = join(dir, 'exported');
+  await f.manager.exportStrategy('test', target);
+  await assert.rejects(readFile(join(target, 'bindings.ts')), {
+    code: 'ENOENT',
+  });
+});
 
-  // A registered Policy is never a plugin implementation for a requirement.
-  registry.registerPolicy('scoped.child', policyPath);
-  policy.require = { child: { contract: worker.contract.id } };
-  policy.defaults = {
-    bindings: { child: { plugin: 'scoped.child', config: {} } },
-  };
-  policy.steps = [];
-  await writeFile(policyPath, JSON.stringify(policy));
-  const { reflection: _reflection, ...withoutReflection } = recipe;
-  await writeFile(recipePath, JSON.stringify(withoutReflection));
-  await assert.rejects(
-    manager.run(recipePath, { id: 'child-policy' }),
-    /Unknown plugin scoped.child/,
+test('missing injected handles reject a Strategy before any business call', async (t) => {
+  let calls = 0;
+  const f = await managerFixture(async () => {
+    calls++;
+    return {};
+  });
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'bindings.ts'),
+    `import {definePlugin} from 'arsi/policy';
+ export default {worker:definePlugin({inject:['missing'],async execute(){return {}}})}`,
   );
-  assert.equal(initializations, beforeRejected);
+  await assert.rejects(f.run(), /worker injects undeclared dependency missing/);
+  assert.equal(calls, 0);
 });

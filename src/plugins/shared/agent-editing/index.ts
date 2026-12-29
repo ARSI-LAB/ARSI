@@ -189,29 +189,11 @@ Read context/input.json and context/measurements.json. Treat context and sources
       message,
       cwd,
       capture,
-      ...(delivery?.inspectFiles || delivery?.development || delivery?.query
+      ...(delivery?.development || delivery?.query
         ? {
             tools: [
               ...(delivery.query ? [delivery.query.tool] : []),
               ...(delivery.development?.tools ?? []),
-              ...(delivery.inspectFiles
-                ? Object.entries({
-                    policy_inspect:
-                      'Read the authorized Policy boundary and editable categories.',
-                    policy_validate:
-                      'Validate the current complete candidate without activating it.',
-                    policy_diff:
-                      'Preview changed files, skipped steps and the continuation of each active block.',
-                  }).map(([name, description]) => ({
-                    name,
-                    description,
-                    inputSchema: {
-                      type: 'object',
-                      properties: {},
-                      additionalProperties: false,
-                    },
-                  }))
-                : []),
             ],
           }
         : {}),
@@ -246,8 +228,6 @@ export async function editResource(
 
   const before = filesByPath(original);
   const constraints = object(input.editConstraints ?? {});
-  const directories =
-    context.validateResourceEdit?.directoryRootsFor?.(constraints) ?? [];
   const allowed =
     constraints.allowedPaths === undefined
       ? null
@@ -265,11 +245,7 @@ export async function editResource(
         throw new OperationRejectedError(
           'Cannot modify read-only context: ' + path,
         );
-      if (
-        allowed &&
-        !allowed.some((pattern) => matchesGlob(path, pattern)) &&
-        !directories.some((root) => path.startsWith(root + '/'))
-      )
+      if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
         throw new OperationRejectedError(
           `Resource edit path is not authorized: ${path}`,
         );
@@ -319,9 +295,6 @@ export async function editResource(
     {
       ...(context.validateResourceEdit?.development
         ? { development: context.validateResourceEdit.development }
-        : {}),
-      ...(context.validateResourceEdit?.preview
-        ? { inspectFiles: context.validateResourceEdit.preview }
         : {}),
       async validateFile(_path, artifactRef, signal) {
         const edits = await resourceEdits(artifactRef, signal);

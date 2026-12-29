@@ -27,19 +27,13 @@ export type AgentToolCall = {
   input: JsonObject;
 };
 
-/** Business checks run inside one Agent call. They may reject input but must not publish effects. */
+/** Tools and delivery checks run inside one Agent call. Only explicit tool invocations can submit a draft. */
 export interface AgentDeliveryOptions {
   /** A read-only query scoped to the caller. Its result never confirms a delivery. */
   query?: {
     tool: AgentTool;
     execute(input: JsonObject, signal: AbortSignal): Promise<JsonValue>;
   };
-  /** Read-only tool mode for a single candidate workspace. Queries do not count as accepted deliveries. */
-  inspectFiles?(
-    name: string,
-    tree: FileTreeArtifact,
-    signal: AbortSignal,
-  ): Promise<JsonObject>;
   /** Host-generated edits are scoped to the current captured candidate and serialized by the Agent. */
   development?: {
     tools: AgentTool[];

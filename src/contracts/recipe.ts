@@ -58,7 +58,7 @@ export interface Binding {
 }
 
 export type WatchdogConfig = JsonObject & {
-  mode: 'basic' | 'repair' | 'dangerous';
+  mode: 'basic' | 'repair';
   agentRef?: string;
   promptFile?: string;
   /** Overrides the selected Agent's execution deadline for each diagnosis. */
@@ -72,7 +72,7 @@ export const defaultWatchdogConfig: WatchdogConfig = Object.freeze({
 export const watchdogConfigSchema: JsonSchema = {
   type: 'object',
   properties: {
-    mode: { enum: ['basic', 'repair', 'dangerous'] },
+    mode: { enum: ['basic', 'repair'] },
     agentRef: { type: 'string', minLength: 1 },
     promptFile: { type: 'string', minLength: 1 },
     timeoutMs: { type: 'integer', minimum: 1, maximum: 2147483647 },

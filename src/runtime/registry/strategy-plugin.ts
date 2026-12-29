@@ -50,6 +50,12 @@ export function nativeDefinition(definition: OperationDefinition): boolean {
   return plugin !== undefined && !plugin.contract;
 }
 
+export function injectedBindings(
+  definition: OperationDefinition,
+): readonly string[] {
+  return plugins.get(definition)?.inject ?? [];
+}
+
 export function strategyMigration(
   definition: OperationDefinition,
 ): LocalPlugin['migrateState'] {

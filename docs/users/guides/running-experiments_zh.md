@@ -99,8 +99,6 @@ arsi show terminal-skills-01
 
 ## 读取结果与证据
 
-即使运行成功，也要查看 `arsi show <experiment-id> --summary` 的 `measurementCounts`，确认是否有失败或覆盖不完整的测量。若 GEPA 交互式摘要提示选中了基线制品，复测分差不能证明优化有收益。
-
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
 启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。

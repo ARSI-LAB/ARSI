@@ -143,7 +143,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 用 `id` 选择已注册的 Policy，或用 `file` 指定相对于 Recipe 的 YAML 或 TS 文件。按需填写 `config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
 | `policyExecution` | TS 必填 | 允许可信的 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 在 Runtime 进程中执行。 | 仅对可信源码和在线修订设置 `{ trust: cooperative }`。 |
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
-| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选和测量，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。可加 `baselineMeasurementRef: /baselineMeasurementRef`，要求初始候选也有完整、成功的测量，且两者的 `comparisonKey` 相同、非空。 |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。可加 `baselineMeasurementRef`，要求初始候选的测量完整、成功，且两次测量的 `comparisonKey` 相同、非空。使用标准指针或省略 `delivery` 时，若 TypeScript Policy 返回的三个顶层引用均非空，也会自动校验基线。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
 | `memory` | 否 | 控制 Session 记录、查询和 Dreaming。 | 省略时沿用 Policy 设置。用 `false` 关闭，`true` 开启，或用 `{ configFile: ./memory.yaml }` 整体替换设置。见 [Memory](memory_zh.md)。 |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
@@ -151,8 +151,6 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
 | `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
 | `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
-
-TypeScript Policy 在顶层返回非空字符串 `candidateRef`、`measurementRef` 和 `baselineMeasurementRef` 时，无论是否声明前两个标准交付指针，都会校验基线。自定义指针和必填项仍由 `delivery` 指定。
 
 仅在信任代码可与 Runtime 共享进程时启用[动态插件](writing-plugins_zh.md#runtime-进程内的动态插件)。下例没有为新增插件授予服务权限。`workerTimeoutSeconds` 限制异步等待时间，无法中断阻塞循环。要求 `separateProcess` 或更强隔离的 Recipe 会在启动前被拒绝。旧检查点需要保留原执行后端。
 

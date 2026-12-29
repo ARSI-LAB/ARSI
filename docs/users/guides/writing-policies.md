@@ -104,11 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
-
-Add `--cases policy-cases.yaml` to the second command to run trusted TypeScript against [synthetic measurements and expected results](../../../skills/arsi/assets/minimal/policy-cases.yaml). Match replies by binding and input. Supply `metrics` and a workload `comparisonKey` for each required measurement. Omit selector replies so the configured `selector.metric` computes each single scalar comparison.
-
-Pass only `parent` and `cursor` to `proposer.grid`. Set `path` and `searchSpace` on the Recipe binding. A segment fails if its only call returns an exhausted grid and it returns the unchanged checkpoint.
+The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. By default, neither command runs the Policy or calls an Agent. Add `--cases policy-cases.yaml` to the second command to execute trusted TypeScript against [sample inputs and expected results](../../../skills/arsi/assets/minimal/policy-cases.yaml).
 
 ## What a YAML Policy file contains
 

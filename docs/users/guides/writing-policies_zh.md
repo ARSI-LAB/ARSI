@@ -104,11 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
-
-在第二条命令后加 `--cases policy-cases.yaml` 可执行可信的 TypeScript Policy，用[模拟测量和预期结果](../../../skills/arsi/assets/minimal/policy-cases.yaml)检查决策分支。按绑定和输入匹配调用，为每次必需的测量提供 `metrics` 和标识测试负载的 `comparisonKey`。省略选择器回复，让配置的 `selector.metric` 执行单次标量比较。
-
-调用 `proposer.grid` 只传 `parent` 和 `cursor`，在 Recipe 绑定中配置 `path` 和 `searchSpace`。若一个分段只调用一次网格并收到 `exhausted`，随后返回原检查点，运行时会报错停止。
+第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。这两条命令默认不执行 Policy 或调用 Agent。在第二条命令中加 `--cases policy-cases.yaml` 会执行可信的 TypeScript Policy，用[示例输入和预期结果](../../../skills/arsi/assets/minimal/policy-cases.yaml)检查决策分支。
 
 ## YAML Policy 文件包含什么
 

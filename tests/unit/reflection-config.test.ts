@@ -577,11 +577,12 @@ test('Reflection rejects obsolete component limits and accepts Session or coordi
     (await load({ trigger: { on: 'coordination' } })).reflection?.trigger.on,
     'coordination',
   );
-  for (const permissions of [
+  const obsolete: JsonObject[] = [
     { policy: false },
     { plugins: { create: false } },
     { plugins: { exclude: ['backend'] } },
-  ])
+  ];
+  for (const permissions of obsolete)
     await assert.rejects(
       load({ permissions }),
       /reflection.permissions.*whole Strategy/,

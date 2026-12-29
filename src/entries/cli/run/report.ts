@@ -16,6 +16,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { metricSelectorContract } from '../../../contracts/plugin-types/selector-metrics.js';
+import { verifiedDelivery } from '../../../runtime/manager/delivery.js';
 import type { Manager } from '../../../runtime/manager/index.js';
 import {
   checkpointedCalls,
@@ -273,6 +274,8 @@ async function trainingMean(
   )
     return;
   let sum = 0;
+  let comparison: string | undefined;
+  let definition: string | undefined;
   for (const call of calls) {
     const input = record(call.input);
     if (
@@ -289,8 +292,26 @@ async function trainingMean(
       call.experimentId,
       record(call.output)?.measurementRef,
     );
-    if (measurement?.callId !== call.callId) return;
-    const value = scalarMetric(measurement?.metrics, 'meanReward');
+    if (
+      !measurement ||
+      measurement.callId !== call.callId ||
+      measurement.status !== 'succeeded' ||
+      measurement.coverage !== 'complete' ||
+      (input?.candidateRef !== undefined &&
+        measurement.candidateRef !== input.candidateRef)
+    )
+      return;
+    if (calls.length > 1) {
+      const key = measurement.comparisonKey;
+      const metric = record(record(measurement.metrics)?.meanReward);
+      const ref = metric?.definitionRef;
+      if (typeof key !== 'string' || !key || typeof ref !== 'string' || !ref)
+        return;
+      comparison ??= key;
+      definition ??= ref;
+      if (key !== comparison || ref !== definition) return;
+    }
+    const value = scalarMetric(measurement.metrics, 'meanReward');
     if (value === undefined) return;
     sum += value;
   }
@@ -340,6 +361,15 @@ function summarizeMeasurement(
     typeof measurement.candidateRef === 'string'
       ? measurement.candidateRef
       : undefined;
+  if (measurement.status !== 'succeeded' || measurement.coverage !== 'complete')
+    return {
+      label,
+      candidateRef,
+      detail: [
+        measurement.status ?? 'unknown',
+        measurement.coverage ?? 'unknown',
+      ].join(' · '),
+    };
   const names = metric
     ? [metric]
     : [
@@ -450,10 +480,18 @@ export async function reportRunSummary(
         train + ' · ' + (key === 'baseline' ? 'validation ' : '') + detail;
     }
   };
+  const experiment =
+    finished ?? (await manager.get(experimentId).catch(() => undefined));
+  const output = record(
+    experiment?.status === 'succeeded'
+      ? experiment.output
+      : experiment?.partialOutput,
+  );
+  const verified = experiment && verifiedDelivery(experiment);
   const baselineMeasurement = await readMeasurement(
     manager,
     experimentId,
-    baseline,
+    verified?.baselineMeasurementRef ?? baseline,
   );
   if (baselineMeasurement)
     rows.push(
@@ -487,13 +525,6 @@ export async function reportRunSummary(
     }
     await appendTraining(key, label, start);
   }
-  const experiment =
-    finished ?? (await manager.get(experimentId).catch(() => undefined));
-  const output = record(
-    experiment?.status === 'succeeded'
-      ? experiment.output
-      : experiment?.partialOutput,
-  );
   const testMeasurement = await readMeasurement(
     manager,
     experimentId,
@@ -508,6 +539,7 @@ export async function reportRunSummary(
       ),
     );
   const selected =
+    verified?.candidateRef ??
     output?.bestCandidateRef ??
     output?.candidateRef ??
     output?.selectedCandidateRef;
@@ -515,7 +547,9 @@ export async function reportRunSummary(
     const measurement = await readMeasurement(
       manager,
       experimentId,
-      output?.bestMeasurementRef ?? output?.measurementRef,
+      verified?.measurementRef ??
+        output?.bestMeasurementRef ??
+        output?.measurementRef,
     );
     const detail =
       measurement?.candidateRef === selected

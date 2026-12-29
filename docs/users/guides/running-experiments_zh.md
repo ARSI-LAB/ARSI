@@ -99,6 +99,10 @@ arsi show terminal-skills-01
 
 ## 读取结果与证据
 
+运行 `arsi show <experiment-id> --summary`，结合运行状态查看 `measurementCounts`。每条已记录的测量计一次，包括重试产生的新测量。成功的测量分为完整的 `complete` 和不完整的 `incomplete`，失败、取消、未知结果分别统计。运行成功时仍可能存在失败测量，测量完整也可能未满足业务约束。命令还显示脱敏且限长的 `outputPreview`、已保存的部分输出预览 `partialOutputPreview` 和要求交付时的 `finalMeasurement` 核验结果。
+
+交付通过核验后，终端、仪表板以及默认的 Harness 导出和安装均按照 Recipe 指定的输出指针取值，支持嵌套字段。启用正式评测协议时，要求提供的基线必须使用初始候选的验证投影。选优后，Runtime 将两份投影替换为各自的验证回执。训练均值排除含失败、不完整或不可比较测量的分组。同一候选的复测分差不能证明优化收益。
+
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
 启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。

@@ -27,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import type { Manager } from '../../src/runtime/manager/index.js';
+import { selectedCandidate } from '../../src/runtime/manager/export-harness.js';
 import { applyHarness } from '../../src/runtime/manager/apply-harness.js';
 import {
   rollbackCodexHome,
@@ -251,4 +252,23 @@ test('rollback uses only the Application without opening a runtime', async (t) =
     runCommand(['rollback-harness', '0'.repeat(36), ...args], context),
     /Missing native receipt/,
   );
+});
+
+test('verified nested delivery controls default export and installation while explicit selection remains possible', () => {
+  const record = {
+    recipe: {
+      delivery: {
+        candidateRef: '/confirmed/ref',
+        measurementRef: '/confirmed/score',
+      },
+    },
+    finalMeasurement: 'verified',
+    output: {
+      candidateRef: 'trial',
+      bestCandidateRef: 'trial',
+      confirmed: { ref: 'baseline', score: 'reserved' },
+    },
+  };
+  assert.equal(selectedCandidate(record), 'baseline');
+  assert.equal(selectedCandidate(record, 'trial'), 'trial');
 });

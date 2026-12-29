@@ -22,7 +22,8 @@ import {
   type EvaluationProtocol,
   evaluationProtocolSchema,
 } from './evaluation-protocol.js';
-import type { JsonObject, JsonSchema } from './json.js';
+import { object, string } from '../shared/json.js';
+import type { JsonObject, JsonSchema, JsonValue } from './json.js';
 import {
   runtimeEvolutionDeclarationSchema,
   type RuntimeEvolutionDeclaration,
@@ -120,6 +121,27 @@ export const bindingDeclarationSchema = {
   },
   additionalProperties: false,
 };
+
+// Decode the same declaration at load time and when reading saved Recipes.
+export function recipeDelivery(
+  recipe: JsonValue | undefined,
+): RecipeDeclaration['delivery'] {
+  if (
+    !recipe ||
+    typeof recipe !== 'object' ||
+    Array.isArray(recipe) ||
+    recipe.delivery === undefined
+  )
+    return;
+  const delivery = object(recipe.delivery, 'recipe.delivery');
+  return {
+    candidateRef: string(delivery.candidateRef),
+    measurementRef: string(delivery.measurementRef),
+    ...(delivery.baselineMeasurementRef !== undefined && {
+      baselineMeasurementRef: string(delivery.baselineMeasurementRef),
+    }),
+  };
+}
 
 const deliveryPointer = { type: 'string', pattern: '^/(?:[^~]|~[01])+$' };
 

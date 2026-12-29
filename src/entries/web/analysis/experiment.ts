@@ -17,6 +17,7 @@ import type {
   MetricRecord,
   MeasurementSummary,
 } from '../../../contracts/observation.js';
+import { recipeDelivery } from '../../../contracts/recipe.js';
 import type { ObservationQueries } from '../../../runtime/services/observation.js';
 import { buildRoundLabels, taskLabels } from './labels.js';
 import { comparisonFromRecipe } from './policy-presentation.js';
@@ -177,6 +178,7 @@ export class ExperimentAnalysis {
           details.resultReferences,
           records.measurements.items,
           saved.output,
+          recipeDelivery(recipe),
         );
       } catch {
         warning =

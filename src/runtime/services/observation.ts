@@ -1016,8 +1016,38 @@ export class ObservationQueries {
       ),
     };
   }
-  async overview(id: string): Promise<ExperimentOverview> {
-    const record = await this.experiment(id),
+  private async measurementCounts(
+    id: string,
+  ): Promise<NonNullable<ExperimentOverview['measurementCounts']>> {
+    const rows = await this.records(id).objects('measurements');
+    const counts = {
+      total: rows.headers.length,
+      complete: 0,
+      incomplete: 0,
+      failed: 0,
+      cancelled: 0,
+      unknown: 0,
+    };
+    for (const header of rows.headers) {
+      // Older journals only indexed identity and timing. Load those facts one at a time.
+      const row =
+        header.status !== undefined && header.coverage !== undefined
+          ? header
+          : await rows.load(header);
+      if (row.status === 'succeeded') {
+        if (row.coverage === 'complete') counts.complete++;
+        else counts.incomplete++;
+      } else if (row.status === 'failed' || row.status === 'cancelled')
+        counts[row.status]++;
+      else counts.unknown++;
+    }
+    return counts;
+  }
+  async overview(
+    id: string,
+    options: { includeResults?: boolean } = {},
+  ): Promise<ExperimentOverview> {
+    const record = await this.experiment(id, options.includeResults),
       secrets = await this.secrets(id);
     const incidents = await readWatchdog(this.facts, id);
     const declaration = record.recipe
@@ -1033,6 +1063,17 @@ export class ObservationQueries {
     }
     return {
       ...(await this.summary(record, secrets)),
+      ...(options.includeResults && {
+        measurementCounts: await this.measurementCounts(id),
+        outputPreview: this.preview(record.output, secrets),
+        ...(record.partialOutput !== undefined && {
+          partialOutputPreview: this.preview(record.partialOutput, secrets)!,
+        }),
+        ...((record.finalMeasurement === 'verified' ||
+          record.finalMeasurement === 'unmet') && {
+          finalMeasurement: record.finalMeasurement,
+        }),
+      }),
       ...(record.failedCall && {
         failedCall: {
           callId: string(object(record.failedCall).callId),

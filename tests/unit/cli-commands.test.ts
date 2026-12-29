@@ -370,3 +370,52 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
     /Revision ID is required/,
   );
 });
+
+test('show --summary separates measurement outcomes and redacts the saved result', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const id = 'summary-mixed';
+  await manager.facts.write('experiments', id, {
+    id,
+    status: 'succeeded',
+    finalMeasurement: 'verified',
+    recipe: { inputs: { apiKey: 'private-value' } },
+    output: {
+      candidateRef: 'selected',
+      key: 'private-value',
+      api_key: 'private-credential',
+      notes: 'x'.repeat(40000),
+    },
+  });
+  for (const [ref, status, coverage] of [
+    ['complete', 'succeeded', 'complete'],
+    ['partial', 'succeeded', 'partial'],
+    ['cancelled', 'cancelled', 'none'],
+    ['failed', 'failed', 'none'],
+    ['unknown', 'unknown', 'unknown'],
+  ] as const) {
+    await manager.facts.write('measurements', ref, {
+      ref,
+      experimentId: id,
+      status,
+      coverage,
+    });
+  }
+  const overview = await manager.observations.overview(id);
+  assert.equal('outputPreview' in overview, false);
+  const result = await runCommand(['show', id, '--summary'], context);
+  const summary = JSON.parse(result.stdout ?? '');
+  assert.equal(summary.status, 'succeeded');
+  assert.equal(summary.finalMeasurement, 'verified');
+  assert.deepEqual(summary.measurementCounts, {
+    total: 5,
+    complete: 1,
+    incomplete: 1,
+    cancelled: 1,
+    failed: 1,
+    unknown: 1,
+  });
+  assert.equal(summary.outputPreview.truncated, true);
+  assert.match(summary.outputPreview.text, /selected/);
+  assert.doesNotMatch(result.stdout ?? '', /private-value|private-credential/);
+  assert.equal(summary.recipe, undefined);
+});

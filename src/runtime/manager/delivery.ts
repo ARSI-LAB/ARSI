@@ -17,7 +17,10 @@ import type {
   JsonValue,
   RuntimeContext,
 } from '../../contracts/index.js';
-import type { RecipeDeclaration } from '../../contracts/recipe.js';
+import {
+  recipeDelivery,
+  type RecipeDeclaration,
+} from '../../contracts/recipe.js';
 import { object, string } from '../../shared/json.js';
 import { attemptKey } from '../storage/history.js';
 import { measurementReference } from './facts.js';
@@ -85,6 +88,15 @@ export function deliveryReferences(
     );
   }
   return { candidateRef, measurementRef, baselineMeasurementRef: baselineRef };
+}
+
+// A verified declaration takes precedence over conventional search and preview fields.
+export function verifiedDelivery(
+  record: JsonObject,
+): ReturnType<typeof deliveryReferences> | undefined {
+  if (record.finalMeasurement !== 'verified') return;
+  const delivery = recipeDelivery(record.recipe);
+  if (delivery) return deliveryReferences(delivery, record.output);
 }
 
 /** Check committed facts independently of the Policy's decision. */

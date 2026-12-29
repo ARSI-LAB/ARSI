@@ -99,6 +99,10 @@ arsi show terminal-skills-01
 
 ## Read results and evidence
 
+Run `arsi show <experiment-id> --summary` to check `measurementCounts` alongside the run status. Each recorded measurement, including a retry, counts once. Successful measurements are split into `complete` and `incomplete`. Failed, cancelled and unknown outcomes have their own counts. A successful run can contain failed measurements. A complete measurement can still miss a business constraint. The command also shows a redacted, size-limited `outputPreview`, any `partialOutputPreview` and the `finalMeasurement` verdict when required.
+
+For a verified delivery, the terminal, Dashboard and default Harness export or installation follow the Recipe's output pointers, including nested fields. Under the official evaluation protocol, a required baseline must use the initial candidate's validation projection. The Runtime replaces both projections with their corresponding validation receipts after selection. Training means exclude failed, incomplete or incompatible groups. A repeat of the same candidate does not establish an optimization gain.
+
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
 
 With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.

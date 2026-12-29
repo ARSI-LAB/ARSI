@@ -51,6 +51,18 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  /** Only requested by explicit summaries. Count each recorded measurement once, including retries. */
+  measurementCounts?: {
+    total: number;
+    complete: number;
+    incomplete: number;
+    failed: number;
+    cancelled: number;
+    unknown: number;
+  };
+  outputPreview?: JsonPreview | null;
+  partialOutputPreview?: JsonPreview;
+  finalMeasurement?: 'verified' | 'unmet';
   failedCall?: { callId: string; attemptId: string };
   official?: {
     score: number;

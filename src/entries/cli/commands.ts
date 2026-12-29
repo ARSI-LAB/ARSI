@@ -268,7 +268,7 @@ export async function runCommand(
     .addOption(
       new Option(
         '--summary',
-        'Show observed status, usage, limits and a result preview',
+        'Show observed status, usage, limits, measurement outcomes and a result preview',
       ).conflicts('checkpoint'),
     )
     .option(
@@ -752,7 +752,9 @@ export async function runCommand(
         ((await optionalFact(manager.facts, 'watchdog-startups', id)) &&
           !(await optionalFact(manager.facts, 'experiments', id)))
       ) {
-        return manager.observations.overview(id);
+        return manager.observations.overview(id, {
+          includeResults: options.summary,
+        });
       }
       return manager.get(id, options);
     });

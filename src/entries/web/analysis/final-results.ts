@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { RecipeDeclaration } from '../../../contracts/recipe.js';
 import type { Delivery } from '../../../contracts/dashboard.js';
 import type {
   MeasurementSummary,
@@ -24,6 +25,7 @@ export function finalResults(
   references: readonly ResultReference[],
   measurements: readonly MeasurementSummary[],
   output?: JsonValue,
+  declared?: RecipeDeclaration['delivery'],
 ): Delivery {
   const fields =
     output && typeof output === 'object' && !Array.isArray(output)
@@ -39,17 +41,24 @@ export function finalResults(
     measurementRefs: [],
     missingMeasurements: [],
   };
-  const baseline = at('/baselineMeasurementRef', 'measurement');
+  const baseline = at(
+    declared?.baselineMeasurementRef ?? '/baselineMeasurementRef',
+    'measurement',
+  );
   const search = at('/searchBestCandidateRef', 'candidate');
-  const confirmation = at('/finalMeasurementRef', 'measurement');
+  const retest = at('/finalMeasurementRef', 'measurement');
+  const confirmation = declared?.baselineMeasurementRef
+    ? at(declared.measurementRef, 'measurement')
+    : retest;
   if (baseline) delivery.baselineRef = baseline;
   if (search) delivery.searchBest = search;
   if (confirmation) delivery.confirmation = confirmation;
   if (typeof fields.finalFeasible === 'boolean')
     delivery.finalFeasible = fields.finalFeasible;
   if (
-    fields.status === 'no-feasible-configuration' ||
-    fields.candidateFeasible === false
+    !declared &&
+    (fields.status === 'no-feasible-configuration' ||
+      fields.candidateFeasible === false)
   ) {
     delivery.noFeasible = true;
     return delivery;
@@ -61,10 +70,10 @@ export function finalResults(
   function pair(
     candidate: string | undefined,
     paths: string[],
-    declared?: JsonValue,
+    declaredCandidate?: JsonValue,
   ) {
     // An explicit candidate outside this experiment cannot be replaced by a different one from a score.
-    if (!candidate && typeof declared === 'string') {
+    if (!candidate && typeof declaredCandidate === 'string') {
       delivery.conflict = true;
       return;
     }
@@ -81,7 +90,11 @@ export function finalResults(
         delivery.conflict = true;
         continue;
       }
-      if (path === '/finalMeasurementRef' && delivery.finalFeasible === false)
+      if (
+        !declared &&
+        path === '/finalMeasurementRef' &&
+        delivery.finalFeasible === false
+      )
         continue;
       candidates.add(measurement.candidateRef);
       scores.add(ref);
@@ -89,7 +102,11 @@ export function finalResults(
   }
   const best = at('/bestCandidateRef', 'candidate');
   const explicit = at('/candidateRef', 'candidate');
-  if (
+  if (declared) {
+    const candidate = at(declared.candidateRef, 'candidate');
+    if (candidate) pair(candidate, [declared.measurementRef]);
+    else if (output !== undefined) delivery.conflict = true;
+  } else if (
     best ||
     typeof fields.bestCandidateRef === 'string' ||
     at('/bestMeasurementRef', 'measurement')
@@ -128,8 +145,7 @@ export function finalResults(
     }
     if (!tasks.size) pair(at('/result', 'candidate'), ['/result']);
   }
-  if (confirmation && !scores.has(confirmation))
-    delivery.retestRef = confirmation;
+  if (retest && !scores.has(retest)) delivery.retestRef = retest;
   delivery.candidates = [...candidates];
   delivery.measurementRefs = [...scores];
   delivery.missingMeasurements = [...missing];

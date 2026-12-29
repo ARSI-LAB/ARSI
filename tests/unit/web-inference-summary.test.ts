@@ -139,3 +139,13 @@ test('fixed-workload retest compares the selected references under the same metr
   final.metrics[1]!.definitionRef = 'different';
   assert.equal(compareThroughput(base, final), null);
 });
+
+test('retesting a retained baseline cannot establish a throughput gain', () => {
+  const before = measurement('m1', 'root', 100);
+  const repeated = measurement('m2', 'root', 110);
+  assert.equal(compareThroughput(before, repeated), null);
+  assert.equal(
+    inferenceMetric({ ...repeated, coverage: 'partial' }, 'outputThroughput'),
+    null,
+  );
+});

@@ -204,3 +204,48 @@ test('unresolved explicit candidates cannot be replaced with the owner of a diff
   assert.deepEqual(result.measurementRefs, []);
   assert.equal(result.conflict, true);
 });
+
+test('declared delivery pointers take precedence over a search winner and a development baseline', () => {
+  const result = finalResults(
+    [
+      { kind: 'candidate', path: '/bestCandidateRef', ref: 'search' },
+      { kind: 'measurement', path: '/bestMeasurementRef', ref: 'dev' },
+      {
+        kind: 'measurement',
+        path: '/baselineMeasurementRef',
+        ref: 'dev-original',
+      },
+      { kind: 'measurement', path: '/finalMeasurementRef', ref: 'dev' },
+      { kind: 'candidate', path: '/final/chosen', ref: 'original' },
+      { kind: 'measurement', path: '/final/sample', ref: 'heldout' },
+      { kind: 'measurement', path: '/final/control', ref: 'heldout' },
+    ],
+    [measurement('dev', 'search', 10), measurement('heldout', 'original', 7)],
+    { candidateFeasible: false },
+    {
+      candidateRef: '/final/chosen',
+      measurementRef: '/final/sample',
+      baselineMeasurementRef: '/final/control',
+    },
+  );
+  assert.deepEqual(result.candidates, ['original']);
+  assert.deepEqual(result.measurementRefs, ['heldout']);
+  assert.equal(result.baselineRef, 'heldout');
+  assert.equal(result.confirmation, 'heldout');
+  assert.equal(result.retestRef, 'dev');
+});
+
+test('a declared final fallback survives rejection of the searched configuration', () => {
+  const result = finalResults(
+    [
+      { kind: 'candidate', path: '/candidateRef', ref: 'base' },
+      { kind: 'measurement', path: '/finalMeasurementRef', ref: 'base-sample' },
+    ],
+    [measurement('base-sample', 'base', 2)],
+    { status: 'no-feasible-configuration', finalFeasible: false },
+    { candidateRef: '/candidateRef', measurementRef: '/finalMeasurementRef' },
+  );
+  assert.deepEqual(result.candidates, ['base']);
+  assert.deepEqual(result.measurementRefs, ['base-sample']);
+  assert.equal(result.noFeasible, undefined);
+});

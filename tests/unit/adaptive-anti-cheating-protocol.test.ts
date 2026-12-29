@@ -430,3 +430,47 @@ test('P08 a crash between publication and submission restores the pending assign
   assert.equal(recovered.summary.pendingValidations, 1);
   assert.equal(f.calls.length, 1);
 });
+
+test('official delivery resolves the original validation projection and rejects a challenger as baseline', async (t) => {
+  const f = await runFixture(t, { scores: [1, 0.5] });
+  const result = await f.run();
+  const initial = string(object(result.application).initialCandidateRef);
+  const state = await f.manager.facts.read('official', 'test');
+  const owner = new OfficialEvaluation({
+    lock: string(state.lock),
+    protocol: protocol(),
+    records: new ExperimentRecords('test', f.manager.facts),
+    artifacts: f.manager.artifactsFor('test'),
+    async invoke() {
+      throw new Error('unexpected extra grading');
+    },
+  });
+  await owner.restore();
+  const handle = (candidateRef: string) =>
+    owner.project('contract.agentbench', {
+      candidateRef,
+      taskIds: ['v1', 'v2'],
+    })!.measurementRef;
+  const delivery = {
+    candidateRef: '/candidateRef',
+    measurementRef: '/measurementRef',
+    baselineMeasurementRef: '/references/control',
+  };
+  const data = {
+    candidateRef: f.submitted,
+    measurementRef: handle(f.submitted),
+    references: { control: handle(initial) },
+  };
+  const saved = object(await owner.finish(data, delivery));
+  const receipts = object(result.official).receipts;
+  assert.ok(Array.isArray(receipts));
+  assert.equal(object(saved.references).control, receipts[0]);
+  assert.equal(saved.measurementRef, receipts[1]);
+  await assert.rejects(
+    owner.finish(
+      { ...data, references: { control: handle(f.submitted) } },
+      delivery,
+    ),
+    /Official delivery baseline mismatch/,
+  );
+});

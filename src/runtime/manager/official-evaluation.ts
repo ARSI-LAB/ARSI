@@ -438,6 +438,12 @@ export class OfficialEvaluation {
       throw new Error('Official delivery candidate mismatch');
     if (pointerValue(value, delivery.measurementRef) !== this.token(ref))
       throw new Error('Official delivery measurement mismatch');
+    if (
+      delivery.baselineMeasurementRef &&
+      pointerValue(value, delivery.baselineMeasurementRef) !==
+        this.token(this.state.submitted[0]!)
+    )
+      throw new Error('Official delivery baseline mismatch');
   }
   async finish(
     output: JsonValue,
@@ -491,6 +497,12 @@ export class OfficialEvaluation {
         delivery.measurementRef,
         current.receipts[0]!.measurementRef,
       );
+      if (delivery.baselineMeasurementRef)
+        assignPointer(
+          data,
+          delivery.baselineMeasurementRef,
+          this.state.decisions[0]!.receipts[0]!.measurementRef,
+        );
     }
     if ('candidateRef' in data) data.candidateRef = current.candidateRef;
     if ('measurementRef' in data)

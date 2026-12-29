@@ -220,6 +220,8 @@ arsi dashboard --port <端口号>
 
 从已有 `.rsi/` 的实验工作区运行。浏览已保存的记录无需安装原实验的插件或配置模型密钥。工作台展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
 
+在 **Strategy execution** 查看生效版本、待激活版本、激活决定和算法进度。选择一次 Session 尝试，查看已记录的 Step，点击业务调用可进入详情。展开 Reflection 记录可查看变更文件或失败原因。工作台只读取已保存的事实，历史实验缺少执行信息时会明确提示。
+
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 
 测量详情展示每个已记录条目的完整标识、对象类型、状态、覆盖范围和指标。失败、取消或状态未知的条目显示没有有效成绩，不展示数值结果；缺失条目证据会明确提示，成功评估的零分仍保留为零。

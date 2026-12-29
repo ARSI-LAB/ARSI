@@ -13,11 +13,7 @@
 // limitations under the License.
 
 import { strategyChanges } from '../evolution/strategy-diff.js';
-import {
-  historicalSource,
-  executionTrace,
-  pluginEvidence,
-} from './revision-observation.js';
+import { executionTrace, pluginEvidence } from './revision-observation.js';
 import {
   ExperimentReader,
   compareCalls,
@@ -273,36 +269,18 @@ export class ObservationQueries {
     return { directory: this.directory ? resolve(this.directory) : null };
   }
 
-  /** Read only committed definitions and the selected experiment’s immutable revision. */
+  /** Query persisted Strategy facts without loading any experiment code. */
   async policyStructure(
     id: string,
     revisionRef?: string,
   ): Promise<PolicyStructure> {
     await this.experiment(id);
-    let revision: JsonObject | undefined;
-    if (revisionRef !== undefined) {
-      await this.assertRevision(id, revisionRef);
-      revision = await this.records(id).read('revisions', revisionRef);
-      if (revision.ref !== revisionRef)
-        throw new Error('Revision identity mismatch');
-    }
-    return queryPolicyStructure(id, {
-      ...(revision
-        ? {
-            applyRevision: (source) =>
-              historicalSource(source, revision!, this.artifactsFor(id)),
-          }
-        : {}),
-      readDefinition: () => this.records(id).read('definitions', id),
-      collectSecrets: async (locked) =>
-        payloadSecrets(
-          locked,
-          payloadSecrets(revision, await this.secrets(id)),
-        ),
-      clean: (value, secrets, redactKeys) =>
-        this.clean(value, secrets, redactKeys),
-      isSecretField: (field) => secretField.test(field),
-    });
+    const secrets = await this.secrets(id);
+    return queryPolicyStructure(
+      this.records(id),
+      (value) => redactText(value, secrets),
+      revisionRef,
+    );
   }
 
   private async experiment(id: string, full = false): Promise<JsonObject> {

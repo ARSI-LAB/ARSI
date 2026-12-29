@@ -220,6 +220,8 @@ Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone
 
 Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
+Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
+
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
 Measurement details show each recorded item's full identifier, subject kind, status, coverage, and metrics. Failed, cancelled, and unknown items show no valid score rather than a numeric result. Missing item evidence is reported explicitly; a successful zero score remains zero.

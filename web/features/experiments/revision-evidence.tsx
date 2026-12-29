@@ -184,7 +184,7 @@ export function RevisionEvidence({
   record: EvolutionRecord;
   records: EvolutionRecord[];
 }): React.JSX.Element {
-  const [showGraph, setShowGraph] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
   const [prior, setPrior] = useState(false);
   const parent = records.find((entry) => entry.id === record.parentRef);
   const selected = prior && parent ? parent : record;
@@ -303,12 +303,12 @@ export function RevisionEvidence({
           <div className="actions">
             <button
               className="quiet-button"
-              aria-expanded={showGraph}
-              onClick={() => setShowGraph(!showGraph)}
+              aria-expanded={showTrace}
+              onClick={() => setShowTrace(!showTrace)}
             >
-              {showGraph ? 'Hide Policy graph' : 'Show Policy graph'}
+              {showTrace ? 'Hide Strategy trace' : 'Show Strategy trace'}
             </button>
-            {parent?.hasStrategy && showGraph ? (
+            {parent?.hasStrategy && showTrace ? (
               <div role="group" className="actions" aria-label="Policy version">
                 {[parent, record].map((version) => (
                   <button
@@ -323,18 +323,14 @@ export function RevisionEvidence({
               </div>
             ) : null}
           </div>
-          {showGraph ? (
+          {showTrace ? (
             <React.Suspense
-              fallback={<p role="status">Loading Policy structure…</p>}
+              fallback={<p role="status">Loading Strategy trace…</p>}
             >
-              <PolicyStructure
-                id={id}
-                revision={selected.id}
-                comparison={record}
-              />
+              <PolicyStructure id={id} revision={selected.id} />
             </React.Suspense>
           ) : null}
-          <Visits id={id} record={showGraph ? selected : record} />
+          <Visits id={id} record={showTrace ? selected : record} />
         </>
       ) : null}
     </div>

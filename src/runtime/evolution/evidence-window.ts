@@ -354,14 +354,16 @@ export async function selectEvidenceWindow(
   const unsafeEvidence = new Map<string, boolean>();
   for (const call of calls) {
     const refs = [
-      ...Object.entries(call.input)
-        .filter(
-          ([key]) => key === 'measurementRef' || key.endsWith('MeasurementRef'),
-        )
-        .map(([, ref]) => ref),
+      ...Object.entries(call.input).flatMap(([key, value]) => {
+        if (key === 'measurementRef' || key.endsWith('MeasurementRef'))
+          return [value];
+        if (key === 'measurementRefs' || key.endsWith('MeasurementRefs'))
+          return Array.isArray(value) ? value : [];
+        return [];
+      }),
       call.output.measurementRef,
-      ...(Array.isArray(call.input.measurementRefs)
-        ? call.input.measurementRefs
+      ...(Array.isArray(call.output.selectedMeasurementRefs)
+        ? call.output.selectedMeasurementRefs
         : []),
       ...(Array.isArray(call.input.evidenceRefs)
         ? call.input.evidenceRefs

@@ -61,6 +61,8 @@ arsi dashboard
 
 有后续内容时，沿 `nextPage` 或 `nextOffset` 继续读取。查询 Session 详情或 Global 证据时，可以传 `file: true` 获取证据上限内的临时副本。框架在 Agent 回合结束时清理副本。原生文件系统权限仍由后端决定，详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
+同一次调用的材料列表中，训练反馈、候选差异、执行文件和 Agent 轨迹共享可用的投影预算。可通过 `metricsOmitted`、`itemsTruncated` 和 `trace availability` 材料检查省略项。仅查看执行信息时，轨迹直接使用已记录的活动信息，无需加载单独存储的正文。
+
 框架先限定分支、可见时间和证据权限，再匹配过滤条件。并行分支看不到彼此刚产生的内容，后续调用可以查已交付的工作。仅开放执行材料时隐藏分数、选择结果和自由文本笔记。主题摘要可能泄露受限发现时也会隐藏。实验启动时绑定 Global 版本和授权历史快照。获准读取原实验的新读者可以在 `pendingReview` 和 `newMeasurements` 中看到相同候选后来补入的测量。修订判断前，用 `source: "history"` 沿引用复核。
 
 ### 按需共享候选源码

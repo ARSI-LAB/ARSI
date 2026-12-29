@@ -175,13 +175,15 @@ export class SessionReader {
     groups: Map<string, Session>,
     private readonly historyIndex: HistoryIndex,
     scope: ReadScope,
+    materials?: MemoryMaterials,
   ) {
     const { context, config } = history;
     const index = this.historyIndex;
     this.through = index.events.length;
     this.current =
       scope.current ?? sessionOf(index.calls.get(scope.caller ?? '') ?? {});
-    this.materials = new MemoryMaterials(context, config, selection);
+    this.materials =
+      materials ?? new MemoryMaterials(context, config, selection);
     const allowed = new Set<string>();
     const fingerprints = new Map<string, string>();
     const candidateAllowed = config.evidenceView !== 'training-summary';
@@ -285,6 +287,7 @@ export class SessionReader {
       this.sessions,
       this.historyIndex,
       { sessions: ids, current: ids[0] },
+      this.materials,
     );
     return view;
   }

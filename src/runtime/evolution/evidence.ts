@@ -422,6 +422,11 @@ export async function collectEvolutionEvidence(
         delete output.selectedValue;
         delete output.incumbentValue;
         delete output.candidateValue;
+        // A grouped result can repeat hidden scores in the aggregates, per-item
+        // comparisons or a free-form explanation, even when the winner is visible.
+        delete output.statistics;
+        delete output.items;
+        delete output.reason;
       }
       const fields = [
         'accepted',
@@ -520,6 +525,10 @@ export async function collectEvolutionEvidence(
       const childPath = `context/evolution/calls/${id}-descendant-${safeId(childId)}.json`;
       store(childPath, safeText(child.record));
       try {
+        const traceBudget = {
+          remaining: Math.max(0, detailLimit - bytes),
+          truncated: false,
+        };
         const diagnostic = await readAgentTrace(
           join(
             options.directory,
@@ -531,7 +540,10 @@ export async function collectEvolutionEvidence(
               ? ['attempts', safeId(child.record.attemptId)]
               : []),
           ),
+          traceBudget,
+          context.signal,
         );
+        if (traceBudget.truncated) note('agent-trace-truncated', childId);
         store(
           `context/evolution/calls/${id}-trace-${childId}.jsonl`,
           safeText(diagnostic, 'jsonl'),

@@ -81,7 +81,9 @@ async function setup(
   const sessionDir = (id: string) =>
     join(f.manager.directory, 'experiments/test/memory/sessions', id);
   const reader = async () => {
-    const ctx = f.manager.experimentContext('test');
+    const ctx = f.manager
+      .experimentContext('test')
+      .extend({ signal: t.signal });
     const definition = await records.read('definitions', 'test');
     return SessionReader.open(
       new MemoryHistory(ctx, parseLockedConfig('memory', definition.memory!)),
@@ -463,6 +465,35 @@ test('Session previews redact secrets before truncation and exclude private deci
     await readFile(join(f.sessionDir('default'), 'index.md'), 'utf8'),
     /secret-3456|private decision/,
   );
+});
+
+test('overlapping Analyzer Sessions share only the in-flight material read of an authorized call', async (t) => {
+  let index = '';
+  const f = await setup(
+    t,
+    `await ctx.session.start('shared'); await ctx.invoke('driver',{}); await ctx.session.end(); return {};`,
+    async (ctx) => {
+      index = await ctx.artifacts.putJson({ text: 'Run details' });
+      return { logRef: index };
+    },
+  );
+  await f.run();
+  const reader = await f.reader();
+  const read = t.mock.method(reader.history.context.artifacts, 'readJson');
+  const loads = () =>
+    read.mock.calls.filter((c) => c.arguments[0] === index).length;
+  const first = reader.restrict(['shared']);
+  const second = reader.restrict(['shared']);
+  const id = [...first.sessions.get('shared')!.entries.values()].find(
+    (e) => e.data.bindingId === 'driver',
+  )!.id;
+  const query = { sessionId: 'shared', id, view: 'materials' };
+  const [a, b] = await Promise.all([first.detail(query), second.detail(query)]);
+  assert.deepEqual(a, b);
+  assert.equal(loads(), 1);
+  await assert.rejects(reader.restrict([]).detail(query), /unavailable/);
+  await first.detail(query);
+  assert.equal(loads(), 2);
 });
 
 test('A Lead delegates five of twenty Sessions in three overlapping questions and the Organizer runs once', async (t) => {

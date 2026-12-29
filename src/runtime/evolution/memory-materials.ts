@@ -83,8 +83,7 @@ function activity(row: JsonObject): JsonObject | undefined {
     event: detail,
   };
 }
-async function trace(path: string, execution: boolean): Promise<JsonValue[]> {
-  const lines = await readAgentTrace(path);
+function trace(lines: string, execution: boolean): JsonValue[] {
   const result: JsonValue[] = [];
   const tools = new Map<string, JsonObject>();
   for (const line of lines.split('\n').filter(Boolean)) {
@@ -146,9 +145,14 @@ async function measurementMaterials(
     const feedback = await projectMeasurementTrainingFeedback(
       m,
       artifacts,
-      Infinity,
+      projectionBudget.remaining,
       secretValues(),
     );
+    // A minimal omission report can exceed a tiny budget on its own. Keep
+    // diagnostics, without charging them against any remaining execution files.
+    const bytes = Buffer.byteLength(JSON.stringify(feedback));
+    if (bytes <= projectionBudget.remaining)
+      projectionBudget.remaining -= bytes;
     add('measurement ' + ref, 'training-summary', { ...info, ...feedback });
   }
   if (config.evidenceView === 'training-summary') return;
@@ -262,10 +266,16 @@ async function attemptMaterials(
     }
     if (attempt.trace) {
       try {
-        const rows = await trace(
-          attempt.trace,
-          config.evidenceView === 'execution',
-        );
+        const budget = {
+          remaining: projectionBudget.remaining,
+          truncated: false,
+          resolvePayloads: config.evidenceView !== 'execution',
+        };
+        const lines = await readAgentTrace(attempt.trace, budget, ctx.signal);
+        projectionBudget.remaining = budget.remaining;
+        if (budget.truncated)
+          add('trace availability', 'execution', { status: 'truncated' });
+        const rows = trace(lines, config.evidenceView === 'execution');
         if (rows.length) add('Agent trace', config.evidenceView, rows);
       } catch (error) {
         if (

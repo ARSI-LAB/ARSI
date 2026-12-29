@@ -24,7 +24,7 @@ async function loadWikiPolicy(t: TestContext): Promise<Policy> {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
-  return Policy.load('src/policies/wikiskill/policy.yaml', registry);
+  return Policy.load('src/policies/wikiskill', registry);
 }
 
 test('WikiSkill skips no-change evaluation, retains the incumbent across rejection, stops at target and resumes without repeated calls', async (t) => {

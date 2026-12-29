@@ -33,8 +33,9 @@ test('Optuna Policy feeds every measured result back before the next proposal an
     registry.registerContract(contract);
   try {
     const policy = await Policy.load(
-      'src/policies/parameter/optuna/policy.yaml',
+      'src/policies/parameter/optuna',
       registry,
+      { trust: 'strategy' },
     );
     const calls: string[] = [];
     let checkpoint: JsonObject = {};

@@ -47,7 +47,7 @@ export function shorthandWorker(
   return worker;
 }
 
-// policy.yaml owns normal worker, evidence and prompt defaults. Only specialize
+// definition.yaml owns normal worker, evidence and prompt defaults. Only specialize
 // the proposal shape and tool restrictions needed by this editable target.
 export function proposalBindings(
   input: JsonObject,

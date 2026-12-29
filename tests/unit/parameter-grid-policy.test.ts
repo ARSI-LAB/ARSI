@@ -50,10 +50,9 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
     registry.registerContract(gridProposerContract);
     registry.registerContract(inferencebenchContract);
     registry.registerContract(metricSelectorContract);
-    const policy = await Policy.load(
-      'src/policies/parameter/grid/policy.yaml',
-      registry,
-    );
+    const policy = await Policy.load('src/policies/parameter/grid', registry, {
+      trust: 'strategy',
+    });
     const evaluated: string[] = [];
     const proposed: number[] = [];
     const rates = [100, 12, 15, 15];
@@ -240,6 +239,13 @@ for (const strategy of ['grid', 'optuna'] as const) {
             } finally {
               await services.workspaces.release(workspace.ref);
             }
+            // The first trial reuses the baseline. Interrupt at the next trial,
+            // after the baseline and its trial have both been committed.
+            if (interruption && x === 1) {
+              interruption.abort(new Error('Pause after trial'));
+              interruption = undefined;
+              context.signal.throwIfAborted();
+            }
             evaluated.push(x);
             evaluationCount++;
             await context.charge('evaluationRuns', 1);
@@ -328,8 +334,6 @@ for (const strategy of ['grid', 'optuna'] as const) {
               diagnosticsRef: null,
               extensions: [],
             });
-            interruption?.abort(new Error('Pause after measurement'));
-            interruption = undefined;
             return { measurementRef };
           },
           async dispose() {},
@@ -338,7 +342,7 @@ for (const strategy of ['grid', 'optuna'] as const) {
     });
     registry.registerPolicy(
       `policy.parameter-${strategy}`,
-      resolve(`src/policies/parameter/${strategy}/policy.yaml`),
+      resolve(`src/policies/parameter/${strategy}`),
     );
     const recipePath = join(root, 'recipe.yaml');
     const recipe = {
@@ -425,7 +429,7 @@ for (const strategy of ['grid', 'optuna'] as const) {
           id: 'interrupted',
           signal: interruption.signal,
         }),
-        /Pause after measurement/,
+        /Pause after trial/,
       );
       const countAtPause = evaluationCount;
       const resumed = await manager.run(recipePath, {

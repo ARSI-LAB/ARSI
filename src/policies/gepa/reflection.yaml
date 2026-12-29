@@ -1,2 +1,8 @@
 evidence:
-  includeSteps: [proposal, proposal_evaluation]
+  includeSteps:
+    [
+      proposal/evaluate_parent,
+      proposal/evaluate_merge_parent,
+      proposal/propose,
+      proposal_evaluation,
+    ]

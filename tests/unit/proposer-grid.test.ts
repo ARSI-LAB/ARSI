@@ -362,27 +362,22 @@ test('arsi run reports grid configuration and execution constraint failures dire
     join(root, 'baseline/kernel.py'),
     'def kernel(x):\n    return x\n',
   );
-  const policyPath = join(root, 'policy.yaml');
+  const policyPath = join(root, 'strategy');
+  await mkdir(policyPath);
   await writeFile(
-    policyPath,
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'test.grid-cli',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { proposer: { contract: gridProposerContract.id } },
-      steps: [
-        {
-          id: 'propose',
-          type: 'invoke',
-          use: 'proposer',
-          with: { parent: '${{ application.initialCandidate }}', cursor: 0 },
-        },
-      ],
-      output: {},
-    }),
+    join(policyPath, 'policy.ts'),
+    `
+    import {definePolicy} from 'arsi/policy';
+    export default definePolicy({
+      id:'test.grid-cli',
+      require:{ proposer:'contract.proposer-grid' },
+      async run(ctx){
+        await ctx.invoke('proposer',{parent:ctx.application.initialCandidate,cursor:0});
+        return {};
+      },
+    });
+  `,
   );
-  runtime.registry.registerPolicy('test.grid-cli', policyPath);
   const recipePath = join(root, 'recipe.yaml');
   const axis = { name: 'x', values: [1] };
   for (const [id, searchSpace, reason] of [
@@ -395,7 +390,8 @@ test('arsi run reports grid configuration and execution constraint failures dire
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
         id: 'grid-cli',
-        policy: { id: 'test.grid-cli' },
+        policyExecution: { trust: 'strategy' },
+        policy: { path: './strategy' },
         application: {
           plugin: 'application.kernel',
           config: {

@@ -1,2 +1,1 @@
-targets:
-  include: { proposer: '*' }
+trigger: { on: session-completed, every: 3 }

@@ -1,0 +1,122 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { definePolicy, type JsonValue } from 'arsi/policy';
+import { call, initialCandidate, list, record } from '../shared.js';
+
+async function mapSlots<T, U>(
+  slots: T[],
+  width: number,
+  apply: (slot: T) => Promise<U>,
+): Promise<U[]> {
+  const results: U[] = [];
+  let next = 0;
+  async function worker(): Promise<void> {
+    while (next < slots.length) {
+      const index = next++;
+      results[index] = await apply(slots[index]);
+    }
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(width, slots.length) }, worker),
+  );
+  return results;
+}
+
+export default definePolicy({
+  id: 'policy.harness2',
+  async run(ctx) {
+    const { state, config } = ctx;
+    const parent = initialCandidate(ctx);
+    const tasks = list(record(config.dataset).taskIds);
+    const slots = Array.from({ length: Number(config.k) }, (_, index) => index);
+    const width = Number(config.concurrency);
+    const deliveries = list((state.deliveries ??= []));
+    const missingDeliveries = list((state.missingDeliveries ??= []));
+
+    while (deliveries.length + missingDeliveries.length < tasks.length) {
+      const taskId = tasks[deliveries.length + missingDeliveries.length];
+      await ctx.session.run('task', async () => {
+        async function evaluate(step: string, candidateRef: JsonValue) {
+          const { measurementRef } = await call(ctx, step, 'evaluator', {
+            candidateRef,
+            taskIds: [taskId],
+          });
+          return { candidateRef, measurementRef };
+        }
+        const base = await mapSlots(slots, width, () =>
+          evaluate('execute_base', parent),
+        );
+        const probe = (arm: string, binding: string, goal: string) =>
+          mapSlots(base, width, async ({ measurementRef }) => {
+            const proposal = await call(ctx, `propose_${arm}`, binding, {
+              parent,
+              goal,
+              evidenceRefs: [measurementRef],
+            });
+            return evaluate(`execute_${arm}`, proposal.candidateRef);
+          });
+        const probes = await Promise.all([
+          probe(
+            'inv',
+            'invariantProposer',
+            'Improve general execution, tool use, and completion checks.',
+          ),
+          probe(
+            'dom',
+            'domainProposer',
+            'Improve task-family analysis and deliverable generation using authorized evidence.',
+          ),
+        ]);
+        const candidates = await mapSlots(
+          base,
+          width,
+          async ({ measurementRef }) => {
+            const proposal = await call(ctx, 'compose_candidate', 'composer', {
+              parent,
+              goal: 'Compose supported, compatible improvements while preserving a complete, runnable application.',
+              sources: probes.flat(),
+              evidenceRefs: [measurementRef],
+            });
+            return evaluate('execute_composed', proposal.candidateRef);
+          },
+        );
+        try {
+          deliveries.push(
+            await call(ctx, 'select', 'selector', {
+              candidates,
+              rubric:
+                'Select the final deliverable based on the user request, completeness, correctness, and observable usability.',
+            }),
+          );
+        } catch (error) {
+          if (
+            !(
+              error instanceof Error &&
+              error.name === 'AgentDeliveryIncompleteError'
+            )
+          )
+            throw error;
+          missingDeliveries.push({ taskId, reason: error.message });
+        }
+        ctx.reportProgress({
+          name: 'tasks',
+          current: deliveries.length + missingDeliveries.length,
+          total: tasks.length,
+        });
+      });
+    }
+    return { baseline: parent, deliveries, missingDeliveries };
+  },
+});

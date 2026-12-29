@@ -1,6 +1,3 @@
+trigger: { on: session-completed, every: 3 }
 evidence: { view: execution }
-targets:
-  include:
-    invariantProposer: '*'
-    domainProposer: '*'
 budget: { timeoutSeconds: 3600 }

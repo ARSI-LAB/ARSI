@@ -1,0 +1,83 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
+import { call, initialCandidate, list } from '../shared.js';
+
+// The baseline can be expensive. Save its reference independently of selection.
+export async function baseline(ctx: PolicyContext): Promise<string> {
+  const { state } = ctx;
+  const candidateRef = initialCandidate(ctx);
+  if (!state.baselineMeasurement) {
+    const result = await call(ctx, 'baseline', 'evaluator', { candidateRef });
+    state.baselineMeasurement = result.measurementRef;
+    await ctx.checkpoint('baseline');
+  }
+  if (state.baselineFeasible === undefined) {
+    const choice = await call(ctx, 'baseline_feasibility', 'selector', {
+      incumbentMeasurementRef: state.baselineMeasurement,
+      candidateMeasurementRef: state.baselineMeasurement,
+    });
+    state.baselineFeasible = choice.candidateFeasible;
+    state.bestCandidate = choice.candidateFeasible ? candidateRef : null;
+    state.bestMeasurement = choice.candidateFeasible
+      ? state.baselineMeasurement
+      : null;
+    state.bestParameters = null;
+    state.history = [];
+  }
+  return candidateRef;
+}
+
+export async function trial(
+  ctx: PolicyContext,
+  candidateRef: JsonValue,
+  parameters: JsonValue,
+): Promise<JsonObject> {
+  const { state } = ctx;
+  const measurementRef =
+    candidateRef === initialCandidate(ctx)
+      ? state.baselineMeasurement
+      : (await call(ctx, 'evaluate_candidate', 'evaluator', { candidateRef }))
+          .measurementRef;
+  const selection = await call(ctx, 'select', 'selector', {
+    incumbentMeasurementRef: state.bestMeasurement ?? state.baselineMeasurement,
+    candidateMeasurementRef: measurementRef,
+  });
+  list(state.history).push(measurementRef);
+  if (
+    selection.candidateFeasible &&
+    (state.bestMeasurement === null || selection.accepted)
+  ) {
+    state.bestCandidate = candidateRef;
+    state.bestMeasurement = measurementRef;
+    state.bestParameters = parameters;
+  }
+  return { measurementRef, decisionRef: selection.decisionRef };
+}
+
+export function result(ctx: PolicyContext, stopReason: JsonValue): JsonObject {
+  const { state } = ctx;
+  return {
+    status:
+      state.bestCandidate === null ? 'no-feasible-configuration' : 'selected',
+    stopReason,
+    baselineCandidateRef: initialCandidate(ctx),
+    baselineMeasurementRef: state.baselineMeasurement,
+    candidateRef: state.bestCandidate,
+    measurementRef: state.bestMeasurement,
+    parameters: state.bestParameters,
+    measurementRefs: state.history,
+  };
+}

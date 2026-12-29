@@ -33,8 +33,9 @@ test('static search compiles with the independent proposer and summarizer contra
   registry.registerOperation(metricSelectorDefinition);
   try {
     const policy = await Policy.load(
-      resolve('src/policies/operator-search/policy.yaml'),
+      resolve('src/policies/operator-search'),
       registry,
+      { trust: 'strategy' },
     );
     assert.deepEqual(Object.keys(policy.requirements).sort(), [
       'agent',

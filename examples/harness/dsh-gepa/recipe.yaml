@@ -3,6 +3,7 @@ id: gepa-office-prompt
 description: GEPA v2 reflective prompt optimization of the sole Office
   discipline prompt using ten WorkBuddy Office training tasks and five disjoint
   validation tasks.
+policyExecution: { trust: strategy }
 reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.harness
@@ -13,8 +14,6 @@ application:
       directory: ./baseline
 policy:
   id: policy.gepa
-  input:
-    candidateRef: ${{ application.initialCandidate }}
   config:
     dataset:
       trainTaskIds:

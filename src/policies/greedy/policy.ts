@@ -1,0 +1,70 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { definePolicy } from 'arsi/policy';
+import { call, initialCandidate } from '../shared.js';
+
+export default definePolicy({
+  id: 'policy.greedy',
+  async run(ctx) {
+    const { state, config } = ctx;
+    const taskIds = config.unitIds;
+    const limit = Number(config.maxRounds);
+    if (!state.measurement) {
+      state.incumbent = initialCandidate(ctx);
+      const baseline = await call(ctx, 'baseline', 'evaluator', {
+        candidateRef: state.incumbent,
+        taskIds,
+      });
+      state.measurement = baseline.measurementRef;
+      state.round = 0;
+      state.lastCandidate = null;
+      await ctx.checkpoint('baseline');
+    }
+
+    while (Number(state.round) < limit) {
+      await ctx.session.run('search', async () => {
+        const proposal = await call(ctx, 'propose', 'proposer', {
+          parent: state.incumbent,
+          goal: config.goal,
+          evidenceRefs: [state.measurement],
+        });
+        if (proposal.status !== 'no-change') {
+          const result = await call(ctx, 'measure', 'evaluator', {
+            candidateRef: proposal.candidateRef,
+            taskIds,
+          });
+          const choice = await call(ctx, 'select', 'selector', {
+            incumbentMeasurementRef: state.measurement,
+            candidateMeasurementRef: result.measurementRef,
+          });
+          state.lastCandidate = proposal.candidateRef;
+          state.incumbent = choice.selectedCandidateRef;
+          state.measurement = choice.measurementRef;
+        }
+        state.round = Number(state.round) + 1;
+        ctx.reportProgress({
+          name: 'rounds',
+          current: state.round,
+          total: limit,
+        });
+      });
+    }
+    return {
+      candidateRef: state.incumbent,
+      measurementRef: state.measurement,
+      lastCandidateRef: state.lastCandidate,
+    };
+  },
+});

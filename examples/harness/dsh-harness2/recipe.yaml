@@ -1,5 +1,6 @@
 schemaVersion: rsi.recipe/v1
 id: dsh-harness2
+policyExecution: { trust: strategy }
 reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.harness
@@ -8,8 +9,6 @@ application:
     baseline: { directory: ./baseline }
 policy:
   id: policy.harness2
-  input:
-    candidateRef: ${{ application.initialCandidate }}
   config:
     k: 1
     concurrency: 1

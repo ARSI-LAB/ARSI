@@ -6,7 +6,9 @@ This guide covers three ways to provide skills: to a coding Agent, to the evalua
 
 ## Give a coding Agent the ARSI skill
 
-Install the `arsi` CLI and put the complete [ARSI skill directory](../../../skills/arsi/SKILL.md) in your Agent's skill location. Keep `SKILL.md`, `references/` and `assets/` together. The project needs no ARSI checkout. Use a CLI and Skill from the same build.
+Install the `arsi` CLI and put the complete [ARSI skill directory](../../../skills/arsi/SKILL.md) in your Agent's skill location. Keep `SKILL.md`, `references/`, `assets/` and `scripts/` together. The project needs no ARSI checkout. Use a CLI and Skill from the same build.
+
+When GitHub access is already allowed, the Agent can [check for a newer ARSI release](../../../skills/arsi/scripts/check-update.mjs) at handoff. It skips offline tasks and scheduled checks. The script caches public release metadata for 24 hours in `~/.cache/arsi/update-check.json`. A notice compares the latest release with the Skill's release baseline. The installed CLI may differ. Updates require your approval.
 
 Start with a symptom, such as “Our support staff keep reassigning tickets. Can we try a better way using last week's tickets?” The Agent can inspect authorized examples and ask whether tickets go to the wrong team or stay unassigned. Agree on the outcome, unacceptable regressions and editable copies.
 

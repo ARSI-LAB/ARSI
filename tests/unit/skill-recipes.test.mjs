@@ -17,6 +17,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { parse } from 'yaml';
+import { checkPolicyCases } from '../../src/entries/cli/policy-cases.js';
 import { pathToFileURL } from 'node:url';
 import { compileTypescript } from '../../src/runtime/policy/typescript-compiler.js';
 import { createRuntime, Recipe } from '../../src/index.js';
@@ -138,6 +140,114 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
         await t.test(recipe, async () => {
           await Recipe.load(join(dir, recipe), runtime.registry);
         });
+      if (name === 'minimal') {
+        await t.test(
+          'scripted replies must agree with the actual selector rules and references',
+          async () => {
+            const file = join(dir, 'recipe-ts.yaml');
+            const cases = join(dir, 'policy-cases.yaml');
+            const signal = new AbortController().signal;
+            const recipe = await Recipe.load(file, runtime.registry);
+            const reports = await checkPolicyCases(recipe, cases, signal);
+            assert.equal(reports.length, 3);
+            const winner = parse(await readFile(cases, 'utf8')).cases[1];
+            const temp = join(dir, 'invalid.yaml');
+            const check = async (settings, reply, expected) => {
+              const data = parse(await readFile(file, 'utf8'));
+              Object.assign(data.bindings.selector.config, settings);
+              const config = join(dir, 'scenario.yaml');
+              await writeFile(config, JSON.stringify(data));
+              const selected = await Recipe.load(config, runtime.registry);
+              const sample = structuredClone(winner);
+              Object.assign(
+                sample.calls.find((c) => c.binding === 'selector').output,
+                reply,
+              );
+              await writeFile(temp, JSON.stringify({ cases: [sample] }));
+              await assert.rejects(
+                checkPolicyCases(selected, temp, signal),
+                (e) => expected.test(e.cause?.message),
+              );
+            };
+            await check(
+              {},
+              { selectedCandidateRef: 'original' },
+              /selected pair/,
+            );
+            await check(
+              { minRelativeImprovement: 0.1 },
+              {
+                incumbentValue: 0.5,
+                candidateValue: 0.55,
+                selectedValue: 0.55,
+              },
+              /threshold/,
+            );
+            await check(
+              {
+                constraints: [
+                  { metric: 'checkPhrase', max: 1, exclusiveMax: true },
+                ],
+              },
+              {},
+              /feasibility/,
+            );
+          },
+        );
+        const file = join(dir, 'recipe-ts.yaml');
+        const signal = new AbortController().signal;
+        await t.test(
+          'a case cannot bless a development baseline for a reserved result',
+          async () => {
+            const testPolicy = join(dir, 'mixed.ts');
+            await writeFile(
+              testPolicy,
+              `import {definePolicy} from 'arsi/policy';
+export default definePolicy({
+  id:'policy.mixed', require:{evaluator:'contract.agentbench'},
+  async run(ctx){
+    const candidateRef = ctx.application.initialCandidate;
+    const dev = await ctx.invoke('evaluator',{candidateRef,taskIds:['dev']});
+    const final = await ctx.invoke('evaluator',{candidateRef,taskIds:['reserved']});
+    return {candidateRef,measurementRef:final.measurementRef,baselineMeasurementRef:dev.measurementRef};
+  }
+});`,
+            );
+            const data = parse(await readFile(file, 'utf8'));
+            data.policy = { file: './mixed.ts' };
+            data.bindings = { evaluator: data.bindings.evaluator };
+            const config = join(dir, 'mixed.yaml');
+            await writeFile(config, JSON.stringify(data));
+            const recipe = await Recipe.load(config, runtime.registry);
+            const temp = join(dir, 'mixed-cases.yaml');
+            await writeFile(
+              temp,
+              JSON.stringify({
+                cases: [
+                  {
+                    name: 'mixed',
+                    initialCandidate: 'base',
+                    calls: ['dev', 'reserved'].map((id) => ({
+                      binding: 'evaluator',
+                      input: { candidateRef: 'base', taskIds: [id] },
+                      output: { measurementRef: id },
+                    })),
+                    expect: {
+                      candidateRef: 'base',
+                      measurementRef: 'reserved',
+                      baselineMeasurementRef: 'dev',
+                    },
+                  },
+                ],
+              }),
+            );
+            await assert.rejects(
+              checkPolicyCases(recipe, temp, signal),
+              (error) => /different taskIds/.test(error.cause?.message),
+            );
+          },
+        );
+      }
     } finally {
       await runtime.dispose();
     }

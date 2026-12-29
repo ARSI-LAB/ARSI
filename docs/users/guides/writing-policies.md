@@ -106,6 +106,18 @@ arsi policy check policy.ts --recipe recipe.yaml
 
 The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
 
+To check decision branches before dispatch, run a trusted TypeScript Policy with scripted replies.
+
+```sh
+arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
+```
+
+Start from the [three runnable cases](../../../skills/arsi/assets/minimal/policy-cases.yaml). Give each case a `name`, an `initialCandidate`, ordered `calls` with exact `binding`, `input` and `output`, and an `expect` object containing the top-level result fields to compare. Set `checkpoints` to the number of returned checkpoints, default zero. Use independent expectations for ties, threshold equality, a failed confirmation and no feasible candidate. Two correct algorithms can call plugins in different orders. Adjust the script to the intended order.
+
+The check runs Policy code and validates plugin contracts without dispatching business operations or starting an experiment. For single-pair `selector.metric` it also checks the reported scores, observable constraints, direction, tie rule and selected references. Group statistics and metrics absent from replies still require real evidence. Scripted evaluations can catch mismatched task lists or concurrency. Only a run verifies the committed measurements, producing attempts and comparison keys.
+
+For a required comparison, add `delivery: { candidateRef: /candidateRef, measurementRef: /measurementRef, baselineMeasurementRef: /baselineMeasurementRef }` to the Recipe. Return the original's measurement on the same workload as the delivered result. A retained original may use the same measurement twice. If the Policy can legitimately return no recommendation with null references, omit the required delivery and test that branch explicitly. A verified pair alone establishes no gain.
+
 ## What a YAML Policy file contains
 
 Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:

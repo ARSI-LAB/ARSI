@@ -1,0 +1,141 @@
+cases:
+  - name: no edit keeps the original measurement
+    initialCandidate: original
+    checkpoints: 0
+    calls:
+      - binding: evaluator
+        input: { candidateRef: original, taskIds: [prompt-check] }
+        output: { measurementRef: before }
+      - binding: proposer
+        input:
+          parent: original
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [before]
+        output:
+          {
+            status: no-change,
+            candidateRef: original,
+            diffRef: null,
+            rationale: unchanged,
+          }
+    expect:
+      {
+        candidateRef: original,
+        measurementRef: before,
+        baselineMeasurementRef: before,
+      }
+
+  - name: improvement becomes the next parent and wins
+    initialCandidate: original
+    checkpoints: 0
+    calls:
+      - binding: evaluator
+        input: { candidateRef: original, taskIds: [prompt-check] }
+        output: { measurementRef: before }
+      - binding: proposer
+        input:
+          parent: original
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [before]
+        output:
+          {
+            status: created,
+            candidateRef: edited,
+            diffRef: edit,
+            rationale: improved,
+          }
+      - binding: evaluator
+        input: { candidateRef: edited, taskIds: [prompt-check] }
+        output: { measurementRef: after }
+      - binding: selector
+        input:
+          { incumbentMeasurementRef: before, candidateMeasurementRef: after }
+        output:
+          accepted: true
+          candidateFeasible: true
+          selectedCandidateRef: edited
+          reason: improved
+          decisionRef: accepted-edit
+          measurementRef: after
+          metric: checkPhrase
+          incumbentValue: 0
+          candidateValue: 1
+          selectedValue: 1
+      - binding: proposer
+        input:
+          parent: edited
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [after]
+        output:
+          {
+            status: no-change,
+            candidateRef: edited,
+            diffRef: null,
+            rationale: unchanged,
+          }
+    expect:
+      {
+        candidateRef: edited,
+        measurementRef: after,
+        baselineMeasurementRef: before,
+      }
+
+  - name: tied scores keep the original
+    initialCandidate: original
+    checkpoints: 0
+    calls:
+      - binding: evaluator
+        input: { candidateRef: original, taskIds: [prompt-check] }
+        output: { measurementRef: before }
+      - binding: proposer
+        input:
+          parent: original
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [before]
+        output:
+          {
+            status: created,
+            candidateRef: edited,
+            diffRef: edit,
+            rationale: changed,
+          }
+      - binding: evaluator
+        input: { candidateRef: edited, taskIds: [prompt-check] }
+        output: { measurementRef: after }
+      - binding: selector
+        input:
+          { incumbentMeasurementRef: before, candidateMeasurementRef: after }
+        output:
+          accepted: false
+          candidateFeasible: true
+          selectedCandidateRef: original
+          reason: tied
+          decisionRef: tied-edit
+          measurementRef: before
+          metric: checkPhrase
+          incumbentValue: 0
+          candidateValue: 0
+          selectedValue: 0
+      - binding: proposer
+        input:
+          parent: original
+          goal: Include the instruction Check the answer in the prompt.
+          maxCandidates: 1
+          evidenceRefs: [before]
+        output:
+          {
+            status: no-change,
+            candidateRef: original,
+            diffRef: null,
+            rationale: unchanged,
+          }
+    expect:
+      {
+        candidateRef: original,
+        measurementRef: before,
+        baselineMeasurementRef: before,
+      }

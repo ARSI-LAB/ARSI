@@ -23,6 +23,7 @@ import {
   RuntimeContext,
   OperationRejectedError,
   agentContract,
+  gridProposerContract,
   type OperationDefinition,
   type JsonObject,
 } from '../../src/contracts/index.js';
@@ -395,6 +396,33 @@ test('TS checkpoints can trigger evolution but cannot filter evidence by step', 
   }
 });
 
+test('grid calls use the typed cursor contract and reject Recipe settings before launch', () => {
+  const compile = (typescript: string) =>
+    new Policy(
+      { typescript },
+      { contracts: { contract: () => gridProposerContract } },
+    );
+  const grid = `import { definePolicy } from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.grid', require: { grid: 'contract.proposer-grid' },
+  async run(ctx) {
+    const parent = ctx.application.initialCandidate;
+    const point = await ctx.invoke('grid', { parent, cursor: 0 });
+    return { ref: point.status === 'candidate' ? point.candidateRef : parent };
+  },
+});`;
+  compile(grid);
+  for (const extra of ["path: 'tuning.json'", 'searchSpace: []'])
+    assert.throws(
+      () => compile(grid.replace('cursor: 0', 'cursor: 0, ' + extra)),
+      /path|searchSpace/,
+    );
+  assert.throws(
+    () => compile(grid.replace("=== 'candidate'", "=== 'exhausted'")),
+    /candidateRef/,
+  );
+});
+
 test('static checks reject type errors, undeclared calls and incompatible revisions', async (t) => {
   const f = await managerFixture(async () => ({}), {
     plugins: [editor(async () => {})],
@@ -628,6 +656,71 @@ test('policy check validates the selected file without running it and missing se
     command('policy', 'check', other, '--recipe', path),
     /different Policy/,
   );
+  const cases = join(root, 'cases.yaml');
+  const args = ['policy', 'check', output, '--recipe', path, '--cases', cases];
+  const example = {
+    name: 'select trial',
+    initialCandidate: 'base',
+    checkpoints: 1,
+    calls: [
+      {
+        binding: 'driver',
+        input: { action: 'propose' },
+        output: { candidateRef: 'trial' },
+      },
+      {
+        binding: 'driver',
+        input: { action: 'evaluate', candidate: { candidateRef: 'trial' } },
+        output: {
+          candidateRef: 'trial',
+          measurementRef: 'winner',
+          baselineMeasurementRef: 'original',
+        },
+      },
+    ],
+    expect: {
+      candidateRef: 'trial',
+      measurementRef: 'winner',
+      baselineMeasurementRef: 'original',
+    },
+  };
+  await writeFile(cases, JSON.stringify({ cases: [example] }));
+  assert.deepEqual(JSON.parse((await command(...args)).stdout ?? '').cases, [
+    { name: example.name, calls: 2, checkpoints: 1 },
+  ]);
+  await assert.rejects(
+    command('policy', 'check', output, '--cases', cases),
+    /requires --recipe/,
+  );
+  for (const [patch, message] of [
+    [
+      { expect: { ...example.expect, baselineMeasurementRef: 'development' } },
+      /baselineMeasurementRef/,
+    ],
+    [{ calls: example.calls.slice(0, 1) }, /Unexpected call 2/],
+    [{ calls: [...example.calls, example.calls[0]] }, /Missing call 3/],
+    [
+      { calls: [{ ...example.calls[0], input: { action: 'wrong' } }] },
+      /unexpected input/,
+    ],
+    [{ checkpoints: 0 }, /Unexpected checkpoint/],
+    [{ checkpoints: 2 }, /Expected 2 checkpoints/],
+  ] as const) {
+    await writeFile(
+      cases,
+      JSON.stringify({ cases: [{ ...example, ...patch }] }),
+    );
+    await assert.rejects(
+      command(...args),
+      (error: unknown) =>
+        error instanceof Error &&
+        /select trial/.test(error.message) &&
+        error.cause instanceof Error &&
+        message.test(error.cause.message),
+    );
+  }
+  await writeFile(cases, JSON.stringify({ cases: [] }));
+  await assert.rejects(command(...args), /policy cases/);
   await writeFile(path, JSON.stringify({ ...recipe, policy: undefined }));
   await assert.rejects(f.run(), /policy/);
   assert.equal(called, 0);

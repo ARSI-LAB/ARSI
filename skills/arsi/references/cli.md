@@ -49,7 +49,7 @@ arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 
-Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
+Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. Add `--cases policy-cases.yaml` with `--recipe` to run trusted TS decision branches with scripted replies. See [TypeScript Policy authoring](typescript-policy.md).
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 

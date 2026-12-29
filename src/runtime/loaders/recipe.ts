@@ -233,6 +233,7 @@ export class Recipe {
     if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
+    const delivery = data.delivery && object(data.delivery, 'recipe.delivery');
     const runtime =
       options.runtimeDirectory ??
       resolve(options.rootDirectory ?? directory, '.rsi');
@@ -528,11 +529,14 @@ export class Recipe {
       policyInput,
       bindings,
       budget,
-      ...(data.delivery
+      ...(delivery
         ? {
             delivery: {
-              candidateRef: string(object(data.delivery).candidateRef),
-              measurementRef: string(object(data.delivery).measurementRef),
+              candidateRef: string(delivery.candidateRef),
+              measurementRef: string(delivery.measurementRef),
+              ...(delivery.baselineMeasurementRef !== undefined && {
+                baselineMeasurementRef: string(delivery.baselineMeasurementRef),
+              }),
             },
           }
         : {}),

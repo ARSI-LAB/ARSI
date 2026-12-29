@@ -24,7 +24,7 @@ In a new working directory, inspect the installed capabilities and export into a
 arsi list recipes
 arsi recipe schema
 arsi recipe export recipe.skill-search --to demo
-arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
+arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension --cases demo/policy-cases.yaml
 arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
 arsi run demo/recipe-ts.yaml --plugin-dir demo/extension --id demo-01
@@ -34,7 +34,7 @@ arsi measurements demo-01
 
 The catalog gives each starter's description, Policy input and output schemas, budget and plugin directories. For other starters use the returned Recipe path and repeat `--plugin-dir` for each returned directory. Review unchecked diagnostics. The offline example measures a text predicate going from 0 to 1. It demonstrates execution only.
 
-`arsi recipe inspect` loads and validates the Recipe, showing resolved bindings, Policy ID and digest, budgets, Watchdog mode and enabled evolution modules. It omits plugin configuration and input data. Review local files for model, data scope and concurrency. Inspection skips diagnostics and evaluations. Load only trusted extensions because loading can execute code. Full `doctor` checks may start native tools, probe networks or prepare images. Verify authorization first.
+The [scripted cases](writing-policies.md#author-with-your-agent-and-check-the-result) exercise the no-change, improvement and tie branches before the local evaluation. `arsi recipe inspect` loads and validates the Recipe, showing resolved bindings, Policy ID and digest, budgets, Watchdog mode and enabled evolution modules. It omits plugin configuration and input data. Review local files for model, data scope and concurrency. Inspection skips diagnostics and evaluations. Load only trusted extensions because loading can execute code. Full `doctor` checks may start native tools, probe networks or prepare images. Verify authorization first.
 
 ### Check progress from a conversation
 

@@ -106,6 +106,18 @@ arsi policy check policy.ts --recipe recipe.yaml
 
 第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
 
+要在正式调用前检查决策分支，可以给可信的 TypeScript Policy 提供预设回包。
+
+```sh
+arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
+```
+
+参考[三个可运行用例](../../../skills/arsi/assets/minimal/policy-cases.yaml)。每个用例填写 `name`、`initialCandidate`、按顺序排列的 `calls` 和 `expect`。每次调用要写出准确的 `binding`、`input` 和 `output`。在 `expect` 中只列需要比对的顶层结果字段。`checkpoints` 是返回检查点的次数，默认零次。独立给出平局、正好达到阈值、复核失败、无可行候选等分支的预期。不同的正确算法也可能采用不同的调用顺序，用例应匹配预定流程。
+
+检查会执行 Policy 代码并校验插件契约，跳过业务插件调用和实验启动。对单对测量的 `selector.metric`，还会核对回包里的分数、可观察的约束、方向、平局规则和选中引用。分组统计和未出现在回包中的指标仍需实际证据。预设测量可以发现任务列表或并发度不一致。实际运行时才会核验已提交的测量、产生测量的调用尝试和比较键。
+
+要求交付同条件对照时，在 Recipe 中添加 `delivery: { candidateRef: /candidateRef, measurementRef: /measurementRef, baselineMeasurementRef: /baselineMeasurementRef }`。返回与最终结果使用同一负载的初始版测量。保留初始版时两者可以引用同一条测量。若允许无推荐且返回空引用，应省略强制交付要求，单独测试该分支。核验通过本身不能证明有收益。
+
 ## YAML Policy 文件包含什么
 
 Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。主要字段如下：

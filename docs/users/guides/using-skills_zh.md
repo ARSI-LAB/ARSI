@@ -24,7 +24,7 @@
 arsi list recipes
 arsi recipe schema
 arsi recipe export recipe.skill-search --to demo
-arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
+arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension --cases demo/policy-cases.yaml
 arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
 arsi run demo/recipe-ts.yaml --plugin-dir demo/extension --id demo-01
@@ -34,7 +34,7 @@ arsi measurements demo-01
 
 目录会列出各模板的用途、Policy 输入输出 Schema、预算和插件目录。其他模板使用导出结果中的 Recipe 路径，每个插件目录分别传一次 `--plugin-dir`。留意未检查的诊断项。离线示例中的文本匹配得分从 0 变为 1，只能说明执行流程有效。
 
-`arsi recipe inspect` 加载并校验 Recipe，显示实际绑定、Policy 标识和摘要值、预算、Watchdog 模式以及启用的演化模块。它省略插件配置和输入数据。具体模型、数据范围和并发仍需结合本地文件核对。该命令不运行诊断或评测，但加载扩展本身可执行代码。只加载可信扩展。完整的 `doctor` 可能启动原生工具、探测网络或准备镜像，需先确认这些操作在授权范围内。
+本地评测前，[脚本用例](writing-policies_zh.md#用自己的-agent-编写并检查) 会先验证无改动、改进、平局三个分支。`arsi recipe inspect` 加载并校验 Recipe，显示实际绑定、Policy 标识和摘要值、预算、Watchdog 模式以及启用的演化模块。它省略插件配置和输入数据。具体模型、数据范围和并发仍需结合本地文件核对。该命令不运行诊断或评测，但加载扩展本身可执行代码。只加载可信扩展。完整的 `doctor` 可能启动原生工具、探测网络或准备镜像，需先确认这些操作在授权范围内。
 
 ### 通过对话查询进度
 

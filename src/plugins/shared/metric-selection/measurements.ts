@@ -19,7 +19,10 @@ import {
 } from '../../../contracts/models/measurement.js';
 import { object, string } from '../../../shared/json.js';
 import { validate } from '../../../shared/schema.js';
-import type { MetricConstraint } from './schema.js';
+import type {
+  MetricConstraint,
+  ResolvedMetricSelectorConfig,
+} from './schema.js';
 export function assertComparable(
   before: JsonObject,
   after: JsonObject,
@@ -108,6 +111,41 @@ export type MetricCheck = JsonObject & {
   max: number | null;
   passed: boolean;
 };
+/** The selector and scripted Policy cases must agree at strict cutoffs. */
+export function metricPreference(
+  config: ResolvedMetricSelectorConfig,
+  before: number,
+  after: number | null,
+): { improved: boolean; preferTie: boolean } {
+  if (config.minRelativeImprovement > 0 && before <= 0)
+    throw new Error('Relative improvement requires a positive incumbent value');
+  const required = before * config.minRelativeImprovement;
+  return {
+    improved:
+      after !== null &&
+      (config.direction === 'minimize'
+        ? after < before - required
+        : after > before + required),
+    preferTie:
+      config.tieBreak === 'prefer-candidate' &&
+      config.minRelativeImprovement === 0 &&
+      after === before,
+  };
+}
+
+export function satisfiesMetricConstraint(
+  value: number,
+  constraint: MetricConstraint,
+): boolean {
+  return (
+    (constraint.min === undefined || value >= constraint.min) &&
+    (constraint.max === undefined ||
+      (constraint.exclusiveMax
+        ? value < constraint.max
+        : value <= constraint.max))
+  );
+}
+
 export async function metricChecks(
   services: RuntimeContext,
   before: JsonObject,
@@ -135,10 +173,7 @@ export async function metricChecks(
       exclusiveMax: constraint.exclusiveMax ?? false,
       incumbentValue: values.before,
       candidateValue: values.after,
-      passed:
-        (min === null || values.after >= min) &&
-        (max === null ||
-          (constraint.exclusiveMax ? values.after < max : values.after <= max)),
+      passed: satisfiesMetricConstraint(values.after, constraint),
     });
   }
   return checks;

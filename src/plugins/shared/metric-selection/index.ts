@@ -33,6 +33,7 @@ import {
   scope,
   comparableValues,
   metricChecks,
+  metricPreference,
   type MetricCheck,
 } from './measurements.js';
 import { selectRepeated } from './repeated.js';
@@ -226,38 +227,26 @@ export async function createMetricSelection(
         );
         objective = { ...incumbent, after: null };
       }
-      if (config.minRelativeImprovement > 0 && objective.before <= 0)
-        throw new Error(
-          'Relative improvement requires a positive incumbent value',
-        );
+      const preference = metricPreference(
+        config,
+        objective.before,
+        objective.after,
+      );
       const ordinaryChecks = eligible
         ? await metricChecks(services, a, b, ordinaryConstraints)
         : [];
       const feasible =
         eligible && ordinaryChecks.every((check) => check.passed);
-      const requiredImprovement =
-        objective.before * config.minRelativeImprovement;
-      // Compare the cutoff directly to avoid subtraction noise at equal thresholds.
-      const improved =
-        objective.after !== null &&
-        (config.direction === 'minimize'
-          ? objective.after < objective.before - requiredImprovement
-          : objective.after > objective.before + requiredImprovement);
       const selection = decide({
         eligible,
         feasible,
-        improved,
+        improved: preference.improved,
         incumbentValue: objective.before,
         candidateValue: objective.after,
         constraints: [...prerequisiteChecks, ...ordinaryChecks],
         minRelativeImprovement: config.minRelativeImprovement,
       });
-      const preferTie =
-        !selection.accepted &&
-        feasible &&
-        config.tieBreak === 'prefer-candidate' &&
-        config.minRelativeImprovement === 0 &&
-        objective.after === objective.before;
+      const preferTie = !selection.accepted && feasible && preference.preferTie;
       const accepted = selection.accepted || preferTie;
       const reason = preferTie
         ? 'Equal metrics satisfy the delivery threshold'

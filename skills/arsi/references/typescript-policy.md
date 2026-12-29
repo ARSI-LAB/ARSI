@@ -17,24 +17,15 @@ policyExecution: { trust: cooperative }
 
 4. Run `arsi policy check policy.ts --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml` in the same workspace. Repeat each `--plugin-dir` on both commands and on launch. Compare `digest` and `policyDigest`. For compiler diagnostics alone run `arsi policy check policy.ts`. Static checks do not execute the decision branches or establish service readiness. Correct errors in the saved files and recheck after edits.
 
+5. For decisions that depend on results, write a small `policy-cases.yaml` using the [starter cases](../assets/minimal/policy-cases.yaml). Derive expectations from the user's rule. Exercise no improvement, an exact cutoff, the first feasible point, exhaustion, and a failed confirmation as applicable. List exact calls in planned order, expected output fields and the number of returned checkpoints. Run `arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml` with the same trusted extensions. This executes trusted Policy code using scripted replies. It does not run business plugins. Keep synthetic decisions separate from real measurements.
+6. For mandatory comparisons, specify `delivery: { candidateRef: /candidateRef, measurementRef: /measurementRef, baselineMeasurementRef: /baselineMeasurementRef }`. Deliver the original's measurement on the same split as the winner. If no feasible option means no recommendation, omit mandatory delivery and test the null result explicitly.
+
 ## Compose the calls
 
 Inspect the chosen operation's `input_schema` and `output_schema`. Pass only the declared fields. Configuration belongs in the Recipe. The Policy can invoke bindings and work with their returned data. It cannot read files, use the Manager or invoke another registered Policy.
 
 - Measure `ctx.application.initialCandidate` first. `contract.agentbench` needs a `candidateRef` and `taskIds`. `contract.inferencebench` needs a `candidateRef`. Both return a `measurementRef`. Use comparable workloads and keep each candidate paired with its measurement.
-- For fixed JSON settings use `proposer.grid` with `contract.proposer-grid`. Start with `{ parent: ctx.application.initialCandidate, cursor: 0 }`, advance to `nextCursor`, stop at `exhausted` or the agreed cap. Reuse an identical baseline reference on the same workload. The SDK may type a result as `JsonValue`. Narrow it before reading fields, for example:
-
-```ts
-const point = await ctx.invoke('grid', { parent, cursor });
-if (!point || typeof point !== 'object' || Array.isArray(point))
-  throw new Error('Expected a grid result');
-if (point.status === 'exhausted') break;
-if (point.status !== 'candidate' || typeof point.candidateRef !== 'string' ||
-    typeof point.nextCursor !== 'number' || point.nextCursor <= cursor)
-  throw new Error('Invalid grid candidate');
-cursor = point.nextCursor;
-```
-
+- For fixed JSON settings use `proposer.grid` with `contract.proposer-grid`. Start with `{ parent: ctx.application.initialCandidate, cursor: 0 }`, advance to `nextCursor`, stop at `exhausted` or the agreed cap. Reuse an identical baseline reference on the same workload. The typed call takes only `parent` and `cursor`. Configure `path` and `searchSpace` on the Recipe binding. Only the `candidate` branch exposes `candidateRef` and `parameters`. Stop on `exhausted` even if the previous trial missed the constraint.
 - For edits via `contract.proposer`, supply `parent`, `goal` and `evidenceRefs`. Handle `created`, `no-change` and any requested `batch`. Bound the number of evaluations including every candidate in a batch.
 - With `selector.metric`, pass `incumbentMeasurementRef` and `candidateMeasurementRef`. For hard constraints compare the baseline to itself to check `candidateFeasible`. If it fails, keep the best feasible pair empty. The first feasible candidate can win even if its objective trails an infeasible baseline. Thereafter require `accepted`. If none qualify, return an explicit outcome with null winning references. Keep rollback to a known baseline separate from recommending it.
 - For held-out confirmation, freeze the finalist, measure it and the original on the same reserved set, then apply the agreed release rule. Keep development and confirmation scores separate. Return top-level `candidateRef` and `measurementRef` for the actual winner, the baseline references and a useful decision reason. Retain the measurement matching the returned candidate even after a veto or tie.

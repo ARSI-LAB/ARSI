@@ -61,6 +61,14 @@ const excluded = new Set([
   'node_modules',
   'dist',
   '.npmrc',
+  '.git-credentials',
+  '.pypirc',
+  '.envrc',
+  'id_rsa',
+  'id_ed25519',
+  'id_ecdsa',
+  '.kube',
+  '.docker',
   '.netrc',
   '.pnpmfile.cjs',
   '.ssh',
@@ -96,11 +104,31 @@ export async function exists(file: string): Promise<boolean> {
   }
 }
 
+function checkOverrides(value: unknown): void {
+  if (!value || typeof value !== 'object') return;
+  for (const [key, child] of Object.entries(value)) {
+    if (
+      /^(?:api[-_]?key|(?:access|auth)[-_]?token|password|client[-_]?secret|authorization)$/i.test(
+        key,
+      ) &&
+      typeof child === 'string' &&
+      child &&
+      !/\$\{[A-Za-z_][A-Za-z0-9_]*\}/.test(child)
+    )
+      throw new Error(
+        'Strategy credential must be an environment reference: ' + key,
+      );
+    checkOverrides(child);
+  }
+}
+
 function checkContent(
   name: string,
   bytes: Buffer,
   secrets: readonly string[],
 ): void {
+  if (/(?:^|\/)strategy\.bindings\.json$/.test(name))
+    checkOverrides(JSON.parse(bytes.toString('utf8')));
   if (
     secrets.some((s) => bytes.includes(s)) ||
     /https?:\/\/[^\s/:@]+:[^\s/@]+@/.test(bytes.toString('utf8')) ||
@@ -121,6 +149,20 @@ export function strategyFile(
   return { path, mode, base64: bytes.toString('base64') };
 }
 
+/** Discovery and execution must use the same entry for shared-source exports. */
+export async function strategyEntry(directory: string): Promise<string> {
+  const layout = join(directory, layoutFile);
+  if (!(await exists(layout))) return join(directory, 'policy.ts');
+  if (!(await lstat(layout)).isFile())
+    throw new Error('Invalid Strategy layout');
+  const data = object(JSON.parse(await readFile(layout, 'utf8')));
+  const entry = string(data.entry);
+  validateFileTreePath(entry, new Set());
+  if (!/(?:^|\/)policy\.ts$/.test(entry) || entry.split('/').some(privateFile))
+    throw new Error('Strategy layout must select a public policy.ts');
+  return resolve(directory, entry);
+}
+
 /** Include only explicitly selected source roots and keep their relative layout. */
 export async function readStrategyFiles(
   path: string,
@@ -134,7 +176,7 @@ export async function readStrategyFiles(
   )
     throw new Error('policy.path must be a directory without symbolic links');
   const layout = join(directory, layoutFile);
-  let entry = join(directory, 'policy.ts');
+  const entry = await strategyEntry(directory);
   const roots = [directory, ...include.map((name) => resolve(directory, name))];
   const builtin = child(builtins, directory);
   if (builtin) {
@@ -149,13 +191,6 @@ export async function readStrategyFiles(
       const source = resolve(builtins, item);
       if (await exists(source)) roots.push(source);
     }
-  } else if (await exists(layout)) {
-    if (!(await lstat(layout)).isFile())
-      throw new Error('Invalid Strategy layout');
-    const raw = object(JSON.parse(await readFile(layout, 'utf8')));
-    const name = string(raw.entry);
-    validateFileTreePath(name, new Set());
-    entry = resolve(directory, name);
   }
   let base = directory;
   for (const root of roots) {

@@ -26,15 +26,14 @@ arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 
 Use `doctor agents` for registered Agents and local executable discovery before creating a Recipe. Codex supports `doctor agent codex --model [id]` for visible catalog IDs or an exact ID check. Neither check proves login, quota or inference access.
 
-Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
+Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, inspect evidence and export the active Strategy into a new directory. Review its source before loading it.
 
 ```sh
 arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
 arsi memory export <file> [--library <name>]
 arsi memory import <file> [--library <name>] [--replace]
-arsi reflection list [experiment-id]
-arsi reflection show <revisionID> [--to <directory>]
-arsi reflection apply <revisionID> [--to <directory>]
+arsi reflection evidence <experiment-id>
+arsi reflection export <experiment-id> --to <new-directory>
 ```
 
 `arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
@@ -76,13 +75,13 @@ If the summary omits tokens, check [reported Agent usage](web.md#check-reported-
 
 ## Inspect a checkpoint result
 
-After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run directory. A Policy may return `partialOutput` with the original failure status. For operator search, use its `bestCandidateRef` and `bestMeasurementRef` together. A null final measurement or decision means that step has no committed result. Pass the candidate through the caller's acceptance checks before reporting deployment or speedup. If the process stopped before publishing its terminal record, `arsi show <experiment-id> --checkpoint` projects the committed journal read-only for Policies that declared a checkpoint output.
+After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run directory. A Policy may return `partialOutput` with the original failure status. For operator search, use its `bestCandidateRef` and `bestMeasurementRef` together. A null final measurement or decision means that step has no committed result. Pass the candidate through the caller's acceptance checks before reporting deployment or speedup. If the process stopped before publishing its terminal record, `arsi show <experiment-id> --checkpoint` reads the latest committed Strategy checkpoint. A Policy can publish a partial result by saving `ctx.state.partialOutput` before a checkpoint.
 
 ## Resume an existing experiment
 
 Use `--resume --id <experiment-id>` from the original working directory. Keep the same Recipe and execution trust. The Runtime resumes the active Strategy and committed state. Calls after the last checkpoint can repeat and existing charges remain.
 
-Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. TS Policy replay stops if the outcome of a recorded operation is unknown. Investigate the operation before retrying. Other resume paths can retry calls with unknown outcomes and archive unresolved cleanup from the previous attempt.
+Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. Runtime calls `run(ctx)` again with saved state. New samples and branches may differ. If an Agent delivery has an uncertain outcome, reconcile it before retrying. Use `--resume --replace-strategy ./reviewed-strategy` only to request a checked replacement for an unfinished experiment with explicit Strategy trust.
 
 After abrupt process death, the experiment lock may remain temporarily. The Runtime refreshes it every 10 seconds and considers it stale after 60 seconds. Confirm the previous owner has exited, allow the stale interval to pass with a small margin, then retry. A lock error before execution may leave the persisted experiment status as `running`. Inspect the error and new execution evidence.
 

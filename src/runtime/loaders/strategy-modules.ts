@@ -16,7 +16,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { isBuiltin } from 'node:module';
-import { dirname, join, relative, isAbsolute, sep } from 'node:path';
+import { dirname, join, relative, isAbsolute, sep, posix } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
@@ -40,12 +40,12 @@ const dependencyFields = [
   'optionalDependencies',
   'peerDependencies',
 ];
-function packages(text: string): Map<string, string> {
+function packages(text: string): [string, string][] {
   const manifest = object(JSON.parse(text), 'Strategy package.json');
-  const packages = new Map<string, string>();
+  const packages: [string, string][] = [];
   for (const group of dependencyFields)
     for (const [name, spec] of Object.entries(object(manifest[group] ?? {}))) {
-      packages.set(name, string(spec, 'dependency ' + name));
+      packages.push([name, string(spec, 'dependency ' + name)]);
     }
   return packages;
 }
@@ -62,31 +62,55 @@ export function checkDependencyEdit(
   entry: string,
   permission: StrategyDependencyPermission,
   prior?: FileTreeArtifact,
-): void {
+): { frozen: boolean } {
   const manifest = packageFile(tree, entry, 'package.json');
   const lock = packageFile(tree, entry, 'pnpm-lock.yaml');
-  if (permission === 'locked' && prior) {
-    for (const name of ['package.json', 'pnpm-lock.yaml']) {
-      if (
+  const changed =
+    prior &&
+    ['package.json', 'pnpm-lock.yaml'].find(
+      (name) =>
         packageFile(tree, entry, name)?.base64 !==
-        packageFile(prior, entry, name)?.base64
-      )
-        throw new Error(
-          'permissions.dependencies: locked cannot change ' + name,
-        );
-    }
-  }
-  if (!manifest) return;
+        packageFile(prior, entry, name)?.base64,
+    );
+  if (permission === 'locked' && changed)
+    throw new Error(
+      'permissions.dependencies: locked cannot change ' + changed,
+    );
+  const frozen = permission === 'locked' || !!(prior && !changed && lock);
+  if (!manifest) return { frozen };
+  if (
+    permission !== 'unrestricted' &&
+    packageFile(tree, entry, 'pnpm-workspace.yaml')
+  )
+    throw new Error(
+      'permissions.dependencies: pnpm-workspace.yaml requires unrestricted installation',
+    );
   const deps = packages(
     Buffer.from(manifest.base64, 'base64').toString('utf8'),
   );
-  if (deps.size && permission === 'locked' && !lock)
+  if (deps.length && permission === 'locked' && !lock)
     throw new Error('permissions.dependencies: locked requires pnpm-lock.yaml');
+  if (permission === 'locked') {
+    for (const [name, spec] of deps) {
+      if (!/^(?:file|link):/.test(spec)) continue;
+      const file = spec.slice(spec.indexOf(':') + 1).replaceAll('\\', '/');
+      const path = posix.join(posix.dirname(entry), file);
+      if (
+        isAbsolute(file) ||
+        path === '..' ||
+        path.startsWith('../') ||
+        !tree.files.some(
+          (f) => f.path === path || f.path.startsWith(path + '/'),
+        )
+      )
+        throw new Error('Locked dependency outside the Strategy: ' + name);
+    }
+  }
   if (permission === 'registry') {
     const declared = object(
       JSON.parse(Buffer.from(manifest.base64, 'base64').toString('utf8')),
     );
-    if (declared.pnpm || declared.resolutions)
+    if (declared.pnpm || declared.resolutions || declared.devEngines)
       throw new Error(
         'permissions.dependencies: registry cannot override package resolution',
       );
@@ -109,6 +133,7 @@ export function checkDependencyEdit(
         'permissions.dependencies: registry cannot use an external package source',
       );
   }
+  return { frozen };
 }
 
 export async function installStrategyPackages(
@@ -122,7 +147,7 @@ export async function installStrategyPackages(
   const manifest = packageFile(tree, entry, 'package.json');
   if (!manifest) return;
   if (
-    !packages(Buffer.from(manifest.base64, 'base64').toString('utf8')).size &&
+    !packages(Buffer.from(manifest.base64, 'base64').toString('utf8')).length &&
     !packageFile(tree, entry, 'pnpm-lock.yaml')
   )
     return;
@@ -263,7 +288,7 @@ export async function bundleStrategy(
   const hasBindings = await exists(join(directory, 'bindings.ts'));
   const manifest = join(directory, 'package.json');
   const declared = (await exists(manifest))
-    ? packages(await readFile(manifest, 'utf8'))
+    ? new Map(packages(await readFile(manifest, 'utf8')))
     : new Map<string, string>();
   const result = await build({
     absWorkingDir: directory,

@@ -21,7 +21,7 @@ import {
   rename,
   rm,
 } from 'node:fs/promises';
-import { basename, dirname, join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve, sep } from 'node:path';
 import type { JsonObject, JsonSchema } from '../../contracts/json.js';
 import type { StrategyPermissionsDeclaration } from '../../contracts/recipe.js';
 import { digest, object, string, freezeSnapshot } from '../../shared/json.js';
@@ -191,7 +191,7 @@ async function loadDefinition(
   const configFile = join(directory, 'definition.yaml');
   const origins = new Map<string, string>();
   const metadata = (await exists(configFile))
-    ? object(await readPolicyDocument(configFile, [], origins))
+    ? object(await readPolicyDocument(configFile, [], origins, root))
     : {};
   if (metadata.steps !== undefined || metadata.output !== undefined)
     throw new Error('definition.yaml may contain static metadata only');
@@ -214,6 +214,26 @@ async function loadDefinition(
   const saved = (await exists(effectiveFile))
     ? object(JSON.parse(await readFile(effectiveFile, 'utf8')))
     : {};
+  // Explicit module and exported overrides originate at the entry, even when
+  // a static default came from a nested schema document.
+  const refreshOrigins = (value: JsonObject, path: string): void => {
+    for (const [name, part] of Object.entries(value)) {
+      const key = path + '/' + name.replaceAll('~', '~0').replaceAll('/', '~1');
+      if (part && typeof part === 'object' && !Array.isArray(part))
+        refreshOrigins(part, key);
+      else
+        for (const origin of origins.keys())
+          if (origin === key || origin.startsWith(key + '/'))
+            origins.delete(origin);
+    }
+  };
+  if (
+    policy.bindings !== undefined ||
+    fields(policy.defaults ?? {}, 'Policy defaults').bindings !== undefined
+  )
+    refreshOrigins(inline, '/defaults/bindings');
+  refreshOrigins(bindings, '/defaults/bindings');
+  refreshOrigins(object(saved.bindings ?? {}), '/defaults/bindings');
   const selected = mergeBindings(
     mergeBindings(inline, bindings),
     object(saved.bindings ?? {}),
@@ -239,7 +259,12 @@ async function loadDefinition(
       registry,
       origins,
     ),
-    config: object(saved.config ?? {}),
+    config: mergeDeclarations(
+      object(policy.config ?? {}),
+      object(saved.config ?? {}),
+      directory,
+      directory,
+    ).value,
   };
 }
 
@@ -277,9 +302,14 @@ export async function loadStrategyDirectory(
   const parent = options.parent ? strategyLayout(options.parent) : undefined;
   if (parent && parent.entry !== entry)
     throw new Error('Revision cannot change the Strategy source root');
-  checkDependencyEdit(tree, entry, permission, parent?.tree);
+  const dependencies = checkDependencyEdit(
+    tree,
+    entry,
+    permission,
+    parent?.tree,
+  );
   const runtime = resolve(options.runtimeDirectory ?? '.rsi', 'strategies');
-  const frozen = !!options.locked || permission === 'locked';
+  const frozen = !!options.locked || dependencies.frozen;
   const identify = () => join(runtime, digest({ entry, tree, permission }));
   let root = identify();
   if (!frozen || !(await exists(root))) {
@@ -415,7 +445,15 @@ export async function recordStrategyOverrides(
       if (!(await exists(original))) continue;
       if (
         (await realpath(original)) !== original ||
-        privateFile(basename(original))
+        privateFile(basename(original)) ||
+        original
+          .split(sep)
+          .some((name) =>
+            ['.ssh', '.aws', '.kube', '.docker', '.gnupg'].includes(name),
+          ) ||
+        /(?:^|[\\/])\.rsi[\\/](?:experiments|workspaces|artifacts)(?:[\\/]|$)/.test(
+          original,
+        )
       )
         throw new Error('Invalid Strategy resource ' + name + field.pointer);
       const stat = await lstat(original);

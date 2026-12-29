@@ -41,6 +41,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 
 `arsi reflection export review --to ./review-strategy` exports the active revision, excluding any pending proposal. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
 
+A shared-source export includes `strategy.layout.json`. Supply the top-level directory to `arsi policy check` and `policy.path` so relative imports and static metadata resolve together. Keep schema references inside the selected sources. Store credential references in the Recipe and supply their values through the environment. The default managed installer requires a frozen lock and local dependencies included in the snapshot. Workspace-level package manager configuration requires explicit `unrestricted` permission.
+
 For optional Strategy tests, put Node test modules under `tests/**/*.test.ts` beside `policy.ts`. After `checkStrategy` succeeds, Reflection can explicitly request `testStrategy` for that exact draft. It runs the checked files with frozen dependencies in a temporary directory, with a 30-second suite deadline. The tool reports missing tests and identifies the first failing file. Test output stays private and package scripts are skipped. Only authorize trusted code since the temporary directory does not restrict access to the host.
 
 ### Interactive CLI

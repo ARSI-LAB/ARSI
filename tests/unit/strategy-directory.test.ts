@@ -514,3 +514,158 @@ test('Strategy tests propagate cancellation and remove the temporary workspace',
     controller.abort();
   }
 });
+
+test('catalog discovery honors exported layouts and excludes external and private metadata references', async (t) => {
+  const { root, directory, registry, load } = await setup(t);
+  const { describeCatalog } = await import('../../src/entries/cli/catalog.js');
+  await mkdir(join(directory, 'nested'));
+  await writeFile(
+    join(directory, 'strategy.layout.json'),
+    JSON.stringify({ entry: 'nested/policy.ts' }),
+  );
+  await writeFile(
+    join(directory, 'nested/policy.ts'),
+    "export default {id:'policy.test', async run(){return {}}};",
+  );
+  const meta = join(directory, 'nested/definition.yaml');
+  await writeFile(
+    meta,
+    'id: policy.test\ndescription: Shared files\ninputSchema: { $ref: ../input.yaml }\n',
+  );
+  await writeFile(
+    join(directory, 'input.yaml'),
+    'type: object\nrequired: [n]\n',
+  );
+  registry.registerPolicy('policy.test', directory);
+  const catalog = await describeCatalog(registry);
+  assert.equal(catalog.policies[0]!.description, 'Shared files');
+  assert.deepEqual(catalog.policies[0]!.input_schema, {
+    type: 'object',
+    required: ['n'],
+  });
+  await writeFile(join(root, 'outside.yaml'), 'description: external\n');
+  await writeFile(meta, '$ref: ../../outside.yaml\n');
+  await assert.rejects(describeCatalog(registry), /outside.*Strategy/i);
+  await assert.rejects(load(), /outside.*Strategy/i);
+  await writeFile(
+    join(directory, 'credentials.yaml'),
+    'description: private\n',
+  );
+  await writeFile(meta, '$ref: ../credentials.yaml\n');
+  await assert.rejects(describeCatalog(registry), /private.*Strategy/i);
+  await writeFile(
+    join(directory, 'strategy.layout.json'),
+    JSON.stringify({ entry: 'nested/other.ts' }),
+  );
+  await assert.rejects(load(), /layout.*policy.ts/);
+});
+
+test('Strategy defaults survive explicit schemas and exported overrides retain resource origins', async (t) => {
+  const { directory, root, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+ export default {id:'policy.test',config:{solver:{limit:3,precision:'fast'}},
+  configSchema:{type:'object',properties:{solver:{type:'object'}}},async run(){return {}}};
+ `,
+  );
+  await mkdir(join(directory, 'metadata'));
+  await writeFile(
+    join(directory, 'definition.yaml'),
+    'defaults:\n  bindings:\n    first:\n      config: { $ref: ./metadata/config.yaml }\n',
+  );
+  await writeFile(
+    join(directory, 'metadata/config.yaml'),
+    'prompt: ./base.md\n',
+  );
+  await writeFile(join(directory, 'metadata/base.md'), 'base');
+  await writeFile(
+    join(directory, 'bindings.ts'),
+    `
+ export default {first:{plugin:{
+  id:'worker',configSchema:{type:'object',properties:{prompt:{type:'string','x-rsi-path':'file'}}},
+  async execute(input){return input}
+ }}};
+ `,
+  );
+  await writeFile(join(root, 'override.md'), 'replacement');
+  const source = await load({
+    policy: { path: './search', config: { solver: { limit: 8 } } },
+    bindings: { first: { config: { prompt: 'override.md' } } },
+  });
+  assert.deepEqual(source.policyConfig.solver, { limit: 8, precision: 'fast' });
+  const { exportStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const exported = await exportStrategyDirectory(
+    source.strategySource!,
+    join(root, 'export'),
+  );
+  await rm(join(root, 'override.md'));
+  const copy = await load({ policy: { path: exported.directory } });
+  assert.deepEqual(copy.policyConfig, source.policyConfig);
+  assert.equal(
+    await readFile(String(copy.bindings.first.config.prompt), 'utf8'),
+    'replacement',
+  );
+});
+
+test('private paths and credential literals cannot become portable Recipe overrides', async (t) => {
+  const { directory, root, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+ export default {id:'policy.test',configSchema:{type:'object',properties:{prompt:{type:'string','x-rsi-path':'file'}}},async run(){return {}}};
+ `,
+  );
+  await mkdir(join(root, '.ssh'));
+  await writeFile(join(root, '.ssh', 'id_rsa'), 'must not be captured');
+  await assert.rejects(
+    load({ policy: { path: './search', config: { prompt: '.ssh/id_rsa' } } }),
+    /Invalid Strategy resource/,
+  );
+  await assert.rejects(
+    load({ policy: { path: './search', config: { password: 'private' } } }),
+    /credential/,
+  );
+  await load({
+    policy: { path: './search', config: { password: '${SECRET_REF}' } },
+  });
+});
+
+test('managed package manager settings cannot enable scripts or redirect a locked local dependency', async (t) => {
+  const { directory, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'policy.test',async run(){return {}}};",
+  );
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({
+      name: 'sample',
+      dependencies: { sample: 'file:../outside' },
+      devDependencies: { sample: '1.0.0' },
+    }),
+  );
+  await writeFile(
+    join(directory, 'pnpm-lock.yaml'),
+    'lockfileVersion: "9.0"\n',
+  );
+  await assert.rejects(load(), /dependency outside the Strategy/);
+  await assert.rejects(
+    load({ permissions: { dependencies: 'registry' } }),
+    /registry cannot install/,
+  );
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({ name: 'sample' }),
+  );
+  await writeFile(
+    join(directory, 'pnpm-workspace.yaml'),
+    'dangerouslyAllowAllBuilds: true\n',
+  );
+  await assert.rejects(
+    load({ permissions: { dependencies: 'registry' } }),
+    /pnpm-workspace/,
+  );
+});

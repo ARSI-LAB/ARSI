@@ -96,6 +96,11 @@ test('Strategy loading authorizes execution before running policy or bindings mo
     load({ policyExecution: { trust: 'cooperative' }, reflection: true }),
     /policyExecution/,
   );
+  const { Policy } = await import('../../src/runtime/policy/policy.js');
+  await assert.rejects(
+    Policy.load(directory, registry, JSON.parse('{"trust":true}')),
+    /Explicit Strategy trust/,
+  );
   await assert.rejects(access(probe), { code: 'ENOENT' });
   const recipe = await load();
   assert.equal(recipe.policy.id, 'policy.test');
@@ -667,5 +672,38 @@ test('managed package manager settings cannot enable scripts or redirect a locke
   await assert.rejects(
     load({ permissions: { dependencies: 'registry' } }),
     /pnpm-workspace/,
+  );
+});
+
+test('the same source cannot silently re-evaluate its binding factory with different configuration on activation', async (t) => {
+  const { registry, directory, runtimeDirectory, root } = await setup(t);
+  const settings = join(root, 'mutable.txt');
+  await writeFile(settings, 'one');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'factory',async run(){return {}}};",
+  );
+  await writeFile(
+    join(directory, 'bindings.ts'),
+    `import {readFileSync} from 'node:fs';
+ export default ()=>({worker:{plugin:{id:'local',async execute(){return {}}},config:{model:readFileSync(${JSON.stringify(settings)},'utf8')}}})`,
+  );
+  const { loadStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const first = await loadStrategyDirectory(directory, registry, {
+    trust: 'strategy',
+    runtimeDirectory,
+    check: true,
+  });
+  t.after(() => first.registry.dispose());
+  await writeFile(settings, 'two');
+  await assert.rejects(
+    loadStrategyDirectory(directory, registry, {
+      trust: 'strategy',
+      runtimeDirectory,
+      locked: first.source,
+    }),
+    /declarations changed/,
   );
 });

@@ -16,6 +16,8 @@ reflection: true
 
 这项授权允许受信任的代码及生成的修订在实验工作进程内使用宿主权限。请在隔离环境中处理不可信代码。依赖安装器默认使用 `permissions.dependencies: locked`。放宽安装权限需要在 Recipe 中另行显式授权。详见[配置指南](configuration_zh.md)。
 
+业务绑定可以复用启动时已授权的受管服务。Runtime 在检查、激活和恢复版本时一并核对服务地址与凭据引用。对于已锁定的版本，绑定工厂必须返回一致的声明。这些检查只覆盖受管调用，原生 Node.js 访问仍拥有宿主权限。
+
 ## 限制修改范围或调整触发时机
 
 在 Recipe 中使用 `reflection: { configFile: ./reflection.yaml }` 替换 Policy 预设。相对路径从声明它的文件所在目录解析。下例假设已有 `proposer` 和 `evaluator` 两个绑定。

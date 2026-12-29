@@ -46,6 +46,7 @@ import type {
 import type { PreparedRevision } from '../policy/strategy-runner.js';
 import type { Registry } from '../registry/index.js';
 import { strategyMigration } from '../registry/strategy-plugin.js';
+import { assertServiceAuthority } from './strategy-services.js';
 import type { RuntimeEvolutionActivation } from './activation.js';
 
 export type StrategyLimits = {
@@ -124,6 +125,7 @@ export class StrategyRevisions {
       );
       bindings[name] = binding.toJSON();
     }
+    assertServiceAuthority(this.recipe, bindings, registry);
     const value = structuredClone(loaded.config);
     validate(policy.configSchema, value, 'policy.config');
     validate(

@@ -185,7 +185,7 @@ async function loadDefinition(
   registry: Registry,
   content: string,
   options: StrategyDirectoryOptions,
-): Promise<{ policy: Policy; config: JsonObject }> {
+): Promise<{ policy: Policy; config: JsonObject; declarationDigest: string }> {
   const path = join(root, entry);
   const directory = dirname(path);
   const configFile = join(directory, 'definition.yaml');
@@ -234,10 +234,19 @@ async function loadDefinition(
     refreshOrigins(inline, '/defaults/bindings');
   refreshOrigins(bindings, '/defaults/bindings');
   refreshOrigins(object(saved.bindings ?? {}), '/defaults/bindings');
-  const selected = mergeBindings(
-    mergeBindings(inline, bindings),
-    object(saved.bindings ?? {}),
+  // A locked source may include additional Recipe overrides. Check the module's
+  // evaluated declarations separately so they cannot drift on the next import.
+  const evaluated = mergeBindings(inline, bindings);
+  const {
+    bindings: _inline,
+    run: _run,
+    migrateState: _migrate,
+    ...values
+  } = policy;
+  const declarationDigest = digest(
+    object({ ...values, defaults: { ...defaults, bindings: evaluated } }),
   );
+  const selected = mergeBindings(evaluated, object(saved.bindings ?? {}));
   const required = object(policy.require ?? metadata.require ?? {});
   for (const [name, raw] of Object.entries(selected)) {
     const binding = object(raw);
@@ -248,6 +257,7 @@ async function loadDefinition(
   }
   const { bindings: _bindings, ...definition } = policy;
   return {
+    declarationDigest,
     policy: Policy.fromStrategy(
       {
         ...metadata,
@@ -359,14 +369,22 @@ export async function loadStrategyDirectory(
           !f.path.split('/').includes('recipe-resources'),
       ),
     );
-    const { policy, config } = await loadDefinition(
+    const { policy, config, declarationDigest } = await loadDefinition(
       root,
       entry,
       view,
       implementation,
       options,
     );
+    if (
+      options.locked &&
+      options.locked.manifest.declarationDigest !== declarationDigest
+    )
+      throw new Error(
+        'Strategy declarations changed since the revision was locked',
+      );
     const body = {
+      declarationDigest,
       schemaVersion: directoryStrategyFormat,
       entry,
       tree,

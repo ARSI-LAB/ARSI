@@ -314,7 +314,7 @@ export class Policy {
       if (!(registry instanceof RuntimeRegistry))
         throw new Error('Strategy requires Runtime registry');
       if (
-        !options &&
+        options?.trust !== 'strategy' &&
         !registry
           .catalog()
           .policies.some((id) => resolve(registry.policy(id)) === resolve(path))

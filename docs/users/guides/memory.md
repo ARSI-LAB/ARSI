@@ -176,7 +176,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Preview `sources` and the selected Agent before running. Actual backfill can make model calls and publish a new version. It uses the saved configuration or built-in defaults if Memory was disabled. `--config` replaces the settings. Use `--call` for a scoped review.
+Preview `sources` and the selected Agent before running. Actual backfill can make model calls and publish a new version. It uses the saved Memory configuration and the Agent locked at initialization, even if a later revision changed the business Agent. It can restore the Agent’s files from saved artifacts without the original Recipe, Strategy directory or Harness executable. If Memory was disabled, backfill uses built-in defaults. `--config` replaces the Memory settings. Use `--call` for a scoped review.
 
 ## Enable sharing
 

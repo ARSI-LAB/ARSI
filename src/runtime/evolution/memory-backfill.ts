@@ -17,7 +17,7 @@ import { resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { digest } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { validateResolved } from '../../shared/schema.js';
 import type { Manager } from '../manager/index.js';
 import { callIdentity } from '../manager/calls.js';
 import {
@@ -28,7 +28,6 @@ import { experimentBindings } from './bindings.js';
 import { memoryConstraints, remember } from './memory.js';
 import { MemoryHistory } from './memory-history.js';
 import { cycleInvoker } from './runner.js';
-import { parseLockedConfig } from './schema.js';
 import { validateRuntimeEvolution } from './validation.js';
 
 export interface MemoryBackfillOptions {
@@ -45,21 +44,22 @@ export function backfillMemory(
   options: MemoryBackfillOptions = {},
 ): Promise<JsonObject> {
   return manager.withSavedExperiment(id, options.signal, async (experiment) => {
-    const { definition, recipe, registry, context } = experiment;
+    const { recipe, registry, context } = experiment;
     const file =
       options.config === undefined ? undefined : resolve(options.config);
-    const original = file === undefined ? definition.memory : undefined;
-    const config = original
-      ? parseLockedConfig('memory', original)
-      : await validateRuntimeEvolution('memory', {
-          policy: recipe.policy,
-          bindings: recipe.bindings,
-          registry,
-          recipeDirectory: process.cwd(),
-          backfill: true,
-          memoryEnabled: false,
-          override: file ? { configFile: file } : true,
-        });
+    const original = file === undefined ? recipe.memory : undefined;
+    const config =
+      original ??
+      (await validateRuntimeEvolution('memory', {
+        policy: recipe.policy,
+        bindings: recipe.bindings,
+        registry,
+        recipeDirectory: process.cwd(),
+        runtimeDirectory: manager.directory,
+        backfill: true,
+        memoryEnabled: false,
+        override: file ? { configFile: file } : true,
+      }));
     if (!config) throw new Error('Backfill requires a Memory configuration.');
     const bindings = experimentBindings(recipe, { memory: config });
     registry.assertContract(
@@ -67,7 +67,7 @@ export function backfillMemory(
       config.plugin,
       'memory',
     );
-    validate(
+    validateResolved(
       registry.get(config.plugin).configSchema,
       config.config,
       'memory.implementation.config',

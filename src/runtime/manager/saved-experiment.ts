@@ -13,19 +13,20 @@
 // limitations under the License.
 
 import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
 import type {
   Binding,
   JsonObject,
   RuntimeContext,
 } from '../../contracts/index.js';
-import { string } from '../../shared/json.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
-import { Recipe } from '../loaders/recipe.js';
+import type { Recipe } from '../loaders/recipe.js';
 import type { Registry } from '../registry/index.js';
 import { ExperimentRecords } from '../storage/experiment-records.js';
 import { BudgetLedger } from './budget.js';
 import type { CallExecutor } from './calls.js';
-import { assertDefinitionLock, readLockedStrategy } from './definition-lock.js';
+import { assertDefinitionLock } from './definition-lock.js';
+import { restoreDefinition } from './restore-definition.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
 import { CleanupDeadlineExceeded, CleanupLifecycle } from './cleanup.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
@@ -66,17 +67,19 @@ export async function withSavedExperiment(
   const baseRegistry = manager.options.registry;
   const definition = await records.definition();
   assertDefinitionLock(definition);
-  const lockedStrategy = await readLockedStrategy(
+  // Memory uses the original control Agent, even after an activated revision
+  // has changed or removed the corresponding business binding.
+  const { recipe } = await restoreDefinition(
     definition,
+    undefined,
+    undefined,
+    baseRegistry,
     manager.artifactsFor(id),
+    manager.directory,
+    join(manager.directory, 'experiments', id, 'resources'),
+    undefined,
+    signal,
   );
-  if (!lockedStrategy) throw new Error('Legacy experiments are read-only');
-  const recipe = await Recipe.fromJSON(definition.recipe, baseRegistry, {
-    sourcePath: string(definition.recipeSourcePath),
-    runtimeDirectory: manager.directory,
-    lockedStrategy,
-    lockedEvolution: true,
-  });
   const registry = recipe.localRegistry ?? baseRegistry;
   const base = manager.experimentContext(id).extend({ signal });
   try {

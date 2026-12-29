@@ -63,6 +63,7 @@ function resumeBudget(locked: JsonObject, proposed?: JsonObject) {
   return object(proposed.budget ?? {});
 }
 
+/** Without a retry, inspect the sealed definition without starting a Harness or recording an attempt. */
 export async function restoreDefinition(
   locked: JsonObject,
   active: StrategySnapshot | undefined,
@@ -71,18 +72,18 @@ export async function restoreDefinition(
   artifacts: ArtifactStore,
   runtimeDirectory: string,
   resources: string,
-  retry: JsonObject,
+  retry: JsonObject | undefined,
   signal: AbortSignal,
 ): Promise<{ recipe: Recipe; definition: JsonObject }> {
   const budget = resumeBudget(locked, proposed);
   const initial = object(locked.recipe);
-  const origin = object(locked.strategyOrigin);
   const source = await readLockedStrategy(locked, artifacts, active);
   if (!source?.manifest.plugins)
     throw new Error(
       'Legacy experiments without a sealed Strategy configuration are read-only',
     );
-  const isInitial = source.manifest.revision === origin.revision;
+  const isInitial =
+    source.manifest.revision === object(locked.strategyOrigin).revision;
   const trust = object(initial.policyExecution ?? {}).trust;
   if ((!isInitial || locked.reflection) && trust !== 'strategy')
     throw new Error('Missing locked Strategy trust');
@@ -109,7 +110,7 @@ export async function restoreDefinition(
   const sourcePath = string(locked.recipeSourcePath);
   // The SDK owns verification and restoration of its opaque program lock.
   let runtimeLock: JsonObject | undefined;
-  if (locked.runtimeLock || locked.program) {
+  if (retry && (locked.runtimeLock || locked.program)) {
     runtimeLock = await lockHarnessRuntime(
       structuredClone(initial),
       join(resources, string(retry.ref)),
@@ -169,6 +170,7 @@ export async function restoreDefinition(
       throw new Error(
         'Retry cannot change the locked experiment trust boundary',
       );
+    if (!retry) return { recipe, definition: locked };
     const { digest: _digest, program: _program, ...body } = locked;
     const next = {
       ...body,

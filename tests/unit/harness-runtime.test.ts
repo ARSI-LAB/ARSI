@@ -712,6 +712,15 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   assert.equal('program' in migrated.definition, false);
   await writeFile(saved, 'changed');
   await assert.rejects(evaluate(true), /digest mismatch/);
+  // Memory inspects saved calls independently of the executable needed by a retry.
+  await rm(saved);
+  const { backfillMemory } = await import(
+    '../../src/runtime/evolution/memory-backfill.js'
+  );
+  const current = await readDefinition();
+  const preview = await backfillMemory(rt.manager, id, { dryRun: true });
+  assert.equal(preview.origin, id);
+  assert.deepEqual(await readDefinition(), current);
 });
 
 test('an archived executable survives migration and a second restore without the original path', async (t) => {

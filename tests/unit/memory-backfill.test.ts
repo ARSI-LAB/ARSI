@@ -70,7 +70,6 @@ async function setup(
         agents++;
         const data = messageData(request.message);
         await beforeAgent?.(ctx, data);
-        assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
         assert.ok(!('memory' in request));
         if (data.overview)
@@ -409,6 +408,72 @@ test('backfill reads the locked definition after source removal, and --config re
   assert.equal(report.library, 'default');
   assert.equal(report.shared, null);
   assert.equal(counts().reviews, 3);
+});
+
+test('backfill restores the sealed control Agent and its resources without applying defaults again', async (t) => {
+  let unregister!: () => void;
+  const prompts: string[] = [];
+  const agent = scriptedAgent(async (_request, ctx, config) => {
+    assert.equal(config.model, undefined);
+    prompts.push(await readFile(string(config.prompt), 'utf8'));
+    return submit(ctx, { tasks: [], findings: [] });
+  });
+  agent.configSchema = {
+    type: 'object',
+    properties: {
+      prompt: { type: 'string', 'x-rsi-path': 'file' },
+      model: { type: 'string', default: 'unused' },
+    },
+  };
+  const fixture = await managerFixture(async () => ({ observed: true }), {
+    register(registry) {
+      registerMemory(registry);
+      unregister = registry.registerOperation(agent);
+    },
+    bindings: { backend: { plugin: agent.id, config: {} } },
+    policy: { defaults: { memory: { dreaming: false } } },
+  });
+  t.after(fixture.dispose);
+  const { manager } = fixture;
+  const root = manager.rootDirectory;
+  await writeFile(join(root, 'instructions.md'), 'Initial agent prompt');
+  await writeFile(
+    join(root, 'config.json'),
+    JSON.stringify({
+      policy: {},
+      bindings: {
+        driver: { plugin: 'test.driver', config: {} },
+        backend: { plugin: agent.id, config: { prompt: './instructions.md' } },
+      },
+    }),
+  );
+  const result = await fixture.run();
+  const facts = manager.records('test');
+  const definition = await facts.read('definitions', 'test');
+  for (const file of [
+    'recipe.yaml',
+    'policy.ts',
+    'config.json',
+    'instructions.md',
+  ])
+    await rm(join(root, file));
+  await rm(join(manager.directory, 'experiments', 'test', 'resources'), {
+    recursive: true,
+  });
+  const review = await backfillMemory(manager, 'test');
+  assert.equal(review.status, 'no-change', JSON.stringify(review));
+  assert.deepEqual(prompts, ['Initial agent prompt']);
+  assert.deepEqual(await manager.get('test'), result);
+  assert.deepEqual(await facts.read('definitions', 'test'), definition);
+  unregister();
+  manager.options.registry.registerOperation({
+    ...agent,
+    implementationDigest: 'replacement',
+  });
+  await assert.rejects(
+    backfillMemory(manager, 'test', { dryRun: true }),
+    /Locked plugin implementation changed: test.backend/,
+  );
 });
 
 for (const interrupt of ['deadline', 'Ctrl+C'])

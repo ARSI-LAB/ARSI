@@ -176,7 +176,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-先预览 `sources` 和使用的 Agent。实际补录可以调用模型并发布新版本。默认沿用实验保存的配置，原实验关闭 Memory 时使用内置设置。`--config` 替换配置，`--call` 限定复核范围。
+先预览 `sources` 和使用的 Agent。实际补录可以调用模型并发布新版本。默认沿用实验保存的 Memory 配置和初始化时锁定的 Agent，后续修订更换业务 Agent 不影响补录。补录可从已保存的制品还原 Agent 文件，无需原始 Recipe、Strategy 目录或 Harness 可执行文件。原实验关闭 Memory 时使用内置设置。`--config` 替换 Memory 配置，`--call` 限定复核范围。
 
 ## 开启共享
 

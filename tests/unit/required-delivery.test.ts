@@ -137,9 +137,9 @@ for (const mode of [
   );
 }
 
-test('TS comparisons without required delivery check the baseline only when a winner is returned', async (t) => {
+test('TS comparisons check the same pair with and without final delivery pointers', async (t) => {
   let mode = 'development';
-  const f = await managerFixture(async (ctx) => {
+  const f = await managerFixture(async (ctx): Promise<JsonObject> => {
     const initial = (await ctx.applicationMetadata()).initialCandidateRef;
     const sample = await measurementFixture(ctx);
     const baselineMeasurementRef = await ctx.recordMeasurement({
@@ -162,6 +162,7 @@ test('TS comparisons without required delivery check the baseline only when a wi
       candidateRef,
       comparisonKey: 'heldout',
     });
+    if (mode === 'final-only') return { candidateRef, measurementRef };
     return { candidateRef, measurementRef, baselineMeasurementRef };
   });
   t.after(f.dispose);
@@ -184,4 +185,19 @@ export default definePolicy({
     const result = await f.manager.run(file, { id: mode });
     assert.equal(result.status, 'succeeded');
   }
+  recipe.delivery = {
+    candidateRef: '/candidateRef',
+    measurementRef: '/measurementRef',
+  };
+  await writeFile(file, stringify(recipe));
+  mode = 'development';
+  await assert.rejects(
+    f.manager.run(file, { id: 'mixed' }),
+    /same nonempty comparisonKey/,
+  );
+  mode = 'final-only';
+  assert.equal(
+    (await f.manager.run(file, { id: 'single' })).finalMeasurement,
+    'verified',
+  );
 });

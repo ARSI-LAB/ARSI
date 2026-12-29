@@ -186,6 +186,23 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
   } = await readYaml(file);
   sample.calls.pop();
   const recipe = await readYaml(recipePath);
+  // Identical evaluator settings may have different binding names.
+  recipe.bindings.control = structuredClone(recipe.bindings.evaluator);
+  const policy = join(root, 'policy.ts');
+  await writeFile(
+    policy,
+    (await readFile(policy, 'utf8'))
+      .replace(
+        "evaluator: 'contract.agentbench',",
+        "control: 'contract.agentbench', evaluator: 'contract.agentbench',",
+      )
+      .replace(
+        'const baseline = await measure(ctx.application.initialCandidate);',
+        "const baseline = {candidateRef:ctx.application.initialCandidate, ...await ctx.invoke('control',{candidateRef:ctx.application.initialCandidate, taskIds:['prompt-check']})};",
+      ),
+  );
+  sample.calls[0].binding = 'control';
+
   recipe.policy.config.maxRounds = 1;
   const config = {
     metric: 'recall',
@@ -205,6 +222,7 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
     example.name = name;
     example.calls[0].metrics = { precision: 1, recall: 0.5 };
     example.calls[2].metrics = { precision, recall };
+    example.calls.reverse();
     if (!wins)
       example.expect = { candidateRef: 'original', measurementRef: 'before' };
     return example;
@@ -221,7 +239,24 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
     await writeFile(recipePath, JSON.stringify(recipe));
     await assert.rejects(check(), new RegExp(failing));
   }
-  cases[0].calls[3].output = { accepted: true };
+  config.metric = 'recall';
+  await writeFile(recipePath, JSON.stringify(recipe));
+  const unused = structuredClone(sample.calls[0]);
+  unused.input.candidateRef = 'untried';
+  cases[0].calls.push(unused);
+  await writeFile(file, JSON.stringify({ cases }));
+  await assert.rejects(check(), (error) =>
+    /Missing required measurement/.test(error.cause?.message),
+  );
+  cases[0].calls.pop();
+  cases[0].calls.push({
+    binding: 'selector',
+    input: {
+      incumbentMeasurementRef: 'before',
+      candidateMeasurementRef: 'after',
+    },
+    output: { accepted: true },
+  });
   await writeFile(file, JSON.stringify({ cases }));
   await assert.rejects(check(), (error) =>
     /Omit selector replies/.test(error.cause?.message),

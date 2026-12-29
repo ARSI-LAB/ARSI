@@ -214,6 +214,23 @@ test('diagnosis correlates the exact parent and instance without exposing call p
     },
     { callId: 'missing', unavailable: true },
   ]);
+  const [incomplete] = await incidentReceipts(
+    index,
+    {
+      async read() {
+        throw new Error('Missing committed measurements record');
+      },
+    },
+    'test',
+    ['acquire'],
+    (s) => s,
+  );
+  assert.partialDeepStrictEqual(incomplete, {
+    unavailable: true,
+    status: 'failed',
+    parent: { status: 'succeeded', measurement: { unavailable: true } },
+    release: { status: 'succeeded' },
+  });
   assert.deepEqual(
     await incidentReceipts(index, store, 'other', ['acquire'], (s) => s),
     [{ callId: 'acquire', unavailable: true }],

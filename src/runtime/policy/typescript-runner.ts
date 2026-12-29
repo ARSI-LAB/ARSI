@@ -282,15 +282,14 @@ export async function runSegments(
       );
       if (unconsumed.size)
         throw new Error('TS Policy replay omitted a recorded operation');
-      // An exhausted grid keeps its cursor. Returning the same checkpoint
-      // here would spend the remaining budget requesting that cursor again.
+      // A terminal reply and identical state would repeat the same operation.
       if (
-        operations.exhaustedGridOnly &&
+        operations.onlyCallExhausted &&
         resume &&
         isDeepStrictEqual(result.checkpoint, resume)
       )
         throw new Error(
-          'TS Policy returned an exhausted grid to an unchanged checkpoint',
+          'TS Policy returned an unchanged checkpoint after its only operation was exhausted',
         );
       entry = { version, protocol: 2, count: operations.count, ...result };
     } else {

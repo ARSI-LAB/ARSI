@@ -1431,7 +1431,12 @@ export class Manager {
       const checkDelivery =
         requirement || (policy.isTypescript && !official)
           ? (output: JsonValue) =>
-              verifyFinalMeasurement(requirement, output, root)
+              verifyFinalMeasurement(
+                requirement,
+                output,
+                root,
+                policy.isTypescript,
+              )
           : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
         ...(recipe.trust &&

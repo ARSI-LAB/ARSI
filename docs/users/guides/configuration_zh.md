@@ -152,7 +152,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
 | `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
 
-若未配置 `delivery` 和 `evaluationProtocol`，TypeScript Policy 在顶层返回非空字符串 `candidateRef`、`measurementRef` 和 `baselineMeasurementRef` 时也会触发上述基线校验。空推荐不触发校验。
+TypeScript Policy 在顶层返回非空字符串 `candidateRef`、`measurementRef` 和 `baselineMeasurementRef` 时，无论是否声明前两个标准交付指针，都会校验基线。自定义指针和必填项仍由 `delivery` 指定。
 
 仅在信任代码可与 Runtime 共享进程时启用[动态插件](writing-plugins_zh.md#runtime-进程内的动态插件)。下例没有为新增插件授予服务权限。`workerTimeoutSeconds` 限制异步等待时间，无法中断阻塞循环。要求 `separateProcess` 或更强隔离的 Recipe 会在启动前被拒绝。旧检查点需要保留原执行后端。
 

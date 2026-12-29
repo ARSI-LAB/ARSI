@@ -459,7 +459,7 @@ export default definePolicy({
       async checkpoint() {},
     });
   }
-  await assert.rejects(run(typescript), /exhausted grid.*unchanged checkpoint/);
+  await assert.rejects(run(typescript), /unchanged checkpoint.*exhausted/);
   calls = 0;
   assert.deepEqual(
     await run(
@@ -470,6 +470,44 @@ export default definePolicy({
     ),
     { reached: false },
   );
+});
+
+test('an unrelated contract can poll across unchanged checkpoints', async () => {
+  const contract = {
+    id: 'contract.poll',
+    input_schema: true,
+    output_schema: true,
+  };
+  const policy = new Policy(
+    {
+      typescript: `import {definePolicy} from 'arsi/policy';
+export default definePolicy({
+  id: 'policy.poll', require: { poll: 'contract.poll' },
+  async run(ctx, state?: { waiting: boolean }) {
+    if (!state) return ctx.checkpoint({waiting:true});
+    const value = await ctx.invoke('poll', {});
+    if (value && typeof value === 'object' && !Array.isArray(value) && value.status === 'ready')
+      return {ready:true};
+    return ctx.checkpoint(state);
+  },
+});`,
+    },
+    { contracts: { contract: () => contract } },
+  );
+  let calls = 0;
+  const result = await policy.execute({
+    policyExecution: trust,
+    application: { initialCandidate: 'original' },
+    context: new RuntimeContext().extend({
+      signal: new AbortController().signal,
+    }),
+    async invoke() {
+      return { status: ++calls === 1 ? 'exhausted' : 'ready' };
+    },
+    async checkpoint() {},
+  });
+  assert.deepEqual(result, { ready: true });
+  assert.equal(calls, 2);
 });
 
 test('an older TS snapshot retains its implicit Memory opt-out across retry and revision', async (t) => {
@@ -729,7 +767,6 @@ test('policy check only exercises branches for --cases and never dispatches scri
   const example = {
     name: 'second step confirms the proposal',
     initialCandidate: 'original',
-    checkpoints: 1,
     calls: [
       {
         binding: 'driver',

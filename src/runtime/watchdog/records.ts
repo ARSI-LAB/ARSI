@@ -52,35 +52,19 @@ export async function interruptedCalls(
  * Use the original parent attempt even if that call has since been retried. */
 export async function incidentReceipts(
   index: HistoryIndex,
-  facts: FactStore,
+  facts: Pick<FactStore, 'read'>,
   experimentId: string,
   ids: string[],
   redact: (text: string) => string,
 ): Promise<JsonObject[]> {
-  const releases = new Map<string, JsonObject>();
-  for (const [key, call] of index.attempts) {
+  function field(value: JsonObject[string] | undefined, name: string) {
     if (
-      call.experimentId !== experimentId ||
-      call.bindingId !== '_application' ||
-      call.path !== 'release' ||
-      isPrivateRecord(call)
+      value &&
+      typeof value === 'object' &&
+      !Array.isArray(value) &&
+      typeof value[name] === 'string'
     )
-      continue;
-    const parent = index.parents.get(key);
-    const instance = instanceId(call);
-    if (parent && instance)
-      releases.set(JSON.stringify([parent, instance]), call);
-  }
-
-  function instanceId(call: JsonObject): string | undefined {
-    const input = call.input;
-    if (
-      input &&
-      typeof input === 'object' &&
-      !Array.isArray(input) &&
-      typeof input.instanceId === 'string'
-    )
-      return input.instanceId;
+      return value[name];
   }
 
   function summary(call: JsonObject): JsonObject {
@@ -97,6 +81,7 @@ export async function incidentReceipts(
   }
 
   const results: JsonObject[] = [];
+  const acquisitions = new Map<string, JsonObject>();
   for (const callId of new Set(ids)) {
     const call = index.calls.get(callId);
     if (!call || call.experimentId !== experimentId || isPrivateRecord(call)) {
@@ -104,49 +89,61 @@ export async function incidentReceipts(
       continue;
     }
     const result = summary(call);
+    results.push(result);
+    const acquire =
+      call.bindingId === '_application' && call.path === 'acquire';
+    if (acquire) result.release = null;
     const key = index.parents.get(attemptKey(call));
     const parent = key && index.attempts.get(key);
     if (
-      parent &&
-      parent.experimentId === experimentId &&
-      !isPrivateRecord(parent)
+      !parent ||
+      parent.experimentId !== experimentId ||
+      isPrivateRecord(parent)
+    )
+      continue;
+    const owner = summary(parent);
+    result.parent = owner;
+    if (!acquire) continue;
+
+    const instance = field(call.input, 'instanceId');
+    if (instance) acquisitions.set(JSON.stringify([key, instance]), result);
+    const ref = field(parent.output ?? parent.outputLinks, 'measurementRef');
+    if (!ref) continue;
+    // Keep the other receipts available even if the published file is unreadable.
+    const published = index.objects.get('measurements')?.get(ref);
+    const measurement =
+      published?.attemptId === key
+        ? await facts.read('measurements', ref).catch(() => undefined)
+        : undefined;
+    if (
+      !measurement ||
+      measurement.experimentId !== experimentId ||
+      measurement.callId !== parent.callId ||
+      isPrivateRecord(measurement)
     ) {
-      const parentSummary = summary(parent);
-      result.parent = parentSummary;
-      const output = parent.output ?? parent.outputLinks;
-      if (
-        output &&
-        typeof output === 'object' &&
-        !Array.isArray(output) &&
-        typeof output.measurementRef === 'string'
-      ) {
-        const ref = output.measurementRef;
-        const publication = index.objects.get('measurements')?.get(ref);
-        if (publication?.attemptId === key) {
-          const m = await facts.read('measurements', ref);
-          if (
-            m.experimentId === experimentId &&
-            m.callId === parent.callId &&
-            !isPrivateRecord(m)
-          )
-            parentSummary.measurement = {
-              ref,
-              status: m.status ?? null,
-              coverage: m.coverage ?? null,
-            };
-        }
-      }
-      const instance = instanceId(call);
-      if (
-        call.bindingId === '_application' &&
-        call.path === 'acquire' &&
-        instance
-      ) {
-        const release = releases.get(JSON.stringify([key, instance]));
-        result.release = release ? summary(release) : null;
-      }
+      owner.measurement = { unavailable: true };
+      result.unavailable = true;
+    } else {
+      owner.measurement = {
+        ref,
+        status: measurement.status ?? null,
+        coverage: measurement.coverage ?? null,
+      };
     }
-    results.push(result);
+  }
+  if (!acquisitions.size) return results;
+  for (const [key, call] of index.attempts) {
+    if (
+      call.bindingId !== '_application' ||
+      call.path !== 'release' ||
+      call.experimentId !== experimentId ||
+      isPrivateRecord(call)
+    )
+      continue;
+    const match = acquisitions.get(
+      JSON.stringify([index.parents.get(key), field(call.input, 'instanceId')]),
+    );
+    if (match) match.release = summary(call);
   }
   return results;
 }

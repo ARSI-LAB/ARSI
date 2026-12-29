@@ -49,68 +49,67 @@ async function verifiedMeasurement(
   throw new Error(label);
 }
 
-// An ordinary TypeScript Policy can return a comparison directly, without
-// requiring a measured winner on branches that make no recommendation.
 export function deliveryReferences(
-  delivery: RecipeDeclaration['delivery'],
+  delivery: NonNullable<RecipeDeclaration['delivery']>,
   output: JsonValue,
-):
-  | {
-      candidateRef: string;
-      measurementRef: string;
-      baselineMeasurementRef?: string;
-    }
-  | undefined {
-  if (!delivery) {
-    if (!output || typeof output !== 'object' || Array.isArray(output)) return;
-    const { candidateRef, measurementRef, baselineMeasurementRef } = output;
-    if (
-      typeof candidateRef === 'string' &&
-      candidateRef &&
-      typeof measurementRef === 'string' &&
-      measurementRef &&
-      typeof baselineMeasurementRef === 'string' &&
-      baselineMeasurementRef
-    )
-      return { candidateRef, measurementRef, baselineMeasurementRef };
-    return;
-  }
-  let candidateRef: string, measurementRef: string;
+): {
+  candidateRef: string;
+  measurementRef: string;
+  baselineMeasurementRef?: string;
+} {
+  let label = 'final';
   try {
     const value = object(output);
-    candidateRef = string(pointerValue(value, delivery.candidateRef));
-    measurementRef = string(pointerValue(value, delivery.measurementRef));
+    const candidateRef = string(pointerValue(value, delivery.candidateRef));
+    const measurementRef = string(pointerValue(value, delivery.measurementRef));
+    if (!delivery.baselineMeasurementRef)
+      return { candidateRef, measurementRef };
+    label = 'baseline';
+    const baselineMeasurementRef = string(
+      pointerValue(value, delivery.baselineMeasurementRef),
+    );
+    return { candidateRef, measurementRef, baselineMeasurementRef };
   } catch {
     throw new Error(
-      'Required final measurement is missing from the Policy output',
+      'Required ' + label + ' measurement is missing from the Policy output',
     );
   }
-  if (!delivery.baselineMeasurementRef) return { candidateRef, measurementRef };
-  let baselineRef: string;
-  try {
-    baselineRef = string(
-      pointerValue(object(output), delivery.baselineMeasurementRef),
-    );
-  } catch {
-    throw new Error(
-      'Required baseline measurement is missing from the Policy output',
-    );
-  }
-  return { candidateRef, measurementRef, baselineMeasurementRef: baselineRef };
 }
+
+const standardPair = {
+  candidateRef: '/candidateRef',
+  measurementRef: '/measurementRef',
+  baselineMeasurementRef: '/baselineMeasurementRef',
+};
 
 export async function verifyFinalMeasurement(
   delivery: RecipeDeclaration['delivery'],
   output: JsonValue,
   context: RuntimeContext,
+  isTypescript: boolean,
 ): Promise<void> {
-  const refs = deliveryReferences(delivery, output);
-  if (!refs) return;
+  // The two standard final pointers must not disable a top-level TS comparison.
+  // Custom pointers and explicitly required baselines keep their own meaning.
+  const paths = delivery ?? standardPair;
+  if (
+    isTypescript &&
+    paths.candidateRef === standardPair.candidateRef &&
+    paths.measurementRef === standardPair.measurementRef &&
+    !delivery?.baselineMeasurementRef &&
+    output &&
+    typeof output === 'object' &&
+    !Array.isArray(output) &&
+    Object.keys(standardPair).every(
+      (key) => typeof output[key] === 'string' && output[key],
+    )
+  )
+    delivery = standardPair;
+  if (!delivery) return;
   const {
     candidateRef,
     measurementRef,
     baselineMeasurementRef: baselineRef,
-  } = refs;
+  } = deliveryReferences(delivery, output);
   const winner = await verifiedMeasurement(
     context,
     candidateRef,

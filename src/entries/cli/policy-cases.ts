@@ -15,79 +15,31 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import type { JsonObject } from '../../contracts/json.js';
 import {
-  recordSchema,
   typedArtifact,
   type Measurement,
 } from '../../contracts/models/measurement.js';
+import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { Recipe } from '../../runtime/loaders/recipe.js';
 import { deliveryReferences } from '../../runtime/manager/delivery.js';
 import { FileArtifacts } from '../../runtime/storage/index.js';
-import { digest, object, string } from '../../shared/json.js';
-import { parseConfig } from '../../shared/schema.js';
+import { object, string, unknownKeys } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
 
-type Call = {
-  binding: string;
-  input: JsonValue;
-  output?: JsonValue;
-  metrics?: Record<string, number>;
-};
-type PolicyCase = {
-  name: string;
-  initialCandidate: string;
-  calls: Call[];
-  checkpoints: number;
-  expect: JsonObject;
-};
-
-const text = { type: 'string', minLength: 1 };
-const schema = recordSchema({
-  cases: {
-    type: 'array',
-    minItems: 1,
-    items: recordSchema(
-      {
-        name: text,
-        initialCandidate: text,
-        checkpoints: { type: 'integer', minimum: 0, default: 0 },
-        calls: {
-          type: 'array',
-          items: recordSchema(
-            {
-              binding: text,
-              input: {},
-              output: {},
-              metrics: {
-                type: 'object',
-                minProperties: 1,
-                additionalProperties: { type: 'number' },
-              },
-            },
-            ['binding', 'input'],
-          ),
-        },
-        expect: { type: 'object', minProperties: 1 },
-      },
-      ['name', 'initialCandidate', 'calls', 'expect'],
-    ),
-  },
-});
-
-// Build scalar evidence for selector.metric so the fixture cannot supply its own verdict.
-async function measurement(
-  call: Call,
+// The selector consumes real metric definitions. Workload identity comes from
+// the test data, never from a binding name or a guess about evaluator settings.
+async function scalarFixture(
+  call: JsonObject,
   pluginId: string,
-  context: RuntimeContext,
+  artifacts: FileArtifacts,
 ): Promise<Measurement> {
-  const input = object(call.input);
   const ref = string(object(call.output).measurementRef);
-  const candidateRef = string(input.candidateRef);
-  const values = object(call.metrics, 'Expected scalar metrics for ' + ref);
-  const artifactRef = await context.artifacts.putJson(values);
+  const values = object(call.metrics, 'metrics');
+  const artifactRef = await artifacts.putJson(values);
   const metadata = typedArtifact(
     'policy.case/v1',
     { type: 'object' },
@@ -95,8 +47,10 @@ async function measurement(
   );
   const metrics: JsonObject = {};
   for (const [id, value] of Object.entries(values)) {
+    if (typeof value !== 'number')
+      throw new Error('Expected a scalar for ' + id);
     metrics[id] = {
-      definitionRef: await context.artifacts.putJson({
+      definitionRef: await artifacts.putJson({
         id,
         description: id,
         unit: 'fixture',
@@ -113,19 +67,15 @@ async function measurement(
   return {
     schemaVersion: 'rsi.measurement/v1',
     ref,
-    candidateRef,
-    experimentId: context.experimentId,
+    candidateRef: string(object(call.input).candidateRef),
+    experimentId: 'policy-case',
     callId: ref,
     evaluator: { pluginId, implementationDigest: 'fixture' },
     startedAt: '2000-01-01T00:00:00Z',
     finishedAt: '2000-01-01T00:00:01Z',
     status: 'succeeded',
     coverage: 'complete',
-    comparisonKey: digest([
-      call.binding,
-      input.taskIds ?? null,
-      input.concurrency ?? null,
-    ]),
+    comparisonKey: string(call.comparisonKey, 'comparisonKey'),
     metrics,
     conditions: metadata,
     provenance: metadata,
@@ -137,54 +87,65 @@ async function measurement(
   };
 }
 
-async function runCase(
+async function checkCase(
   recipe: Recipe,
-  example: PolicyCase,
+  example: JsonObject,
   artifacts: FileArtifacts,
   signal: AbortSignal,
 ): Promise<JsonObject> {
-  let index = 0,
-    checkpoints = 0;
+  unknownKeys(
+    example,
+    ['name', 'initialCandidate', 'calls', 'expect'],
+    'policy case',
+  );
+  const expect = object(example.expect, 'expect');
+  if (!Array.isArray(example.calls) || !Object.keys(expect).length)
+    throw new Error('Expected calls and nonempty expect');
+  const replies = example.calls.map((value) => {
+    const call = object(value, 'call');
+    unknownKeys(
+      call,
+      ['binding', 'input', 'output', 'metrics', 'comparisonKey'],
+      'call',
+    );
+    const binding = recipe.bindings[string(call.binding)];
+    if (!binding) throw new Error('Unknown binding ' + call.binding);
+    if (binding.definition.contract.id === metricSelectorContract.id)
+      throw new Error(
+        'Omit selector replies. The configured selector computes the decision',
+      );
+    return call;
+  });
   const measurements = new Map<string, Measurement>();
   const context = new RuntimeContext().extend({
-    signal,
+    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
     experimentId: 'policy-case',
     artifacts,
     async readMeasurement(ref: string) {
-      const value = measurements.get(ref);
-      if (!value) throw new Error('Unknown case measurement ' + ref);
-      return value;
+      const row = measurements.get(ref);
+      if (!row) throw new Error('Missing scalar fixture for ' + ref);
+      return row;
     },
   });
+  let calls = 0,
+    checkpoints = 0;
   const result = object(
     await recipe.policy.execute({
-      application: { initialCandidate: example.initialCandidate },
+      application: { initialCandidate: string(example.initialCandidate) },
       input: recipe.policyInput,
       config: recipe.policyConfig,
       policyExecution: recipe.policyExecution,
       context,
       async invoke(name, input) {
-        const call = example.calls[index++];
-        if (
-          !call ||
-          call.binding !== name ||
-          !isDeepStrictEqual(call.input, input)
-        )
-          throw new Error(
-            'Unexpected call or input at call ' + index + ' to ' + name,
-          );
+        calls++;
         const { definition, config, pluginId } = recipe.bindings[name]!;
-        if (definition.contract.id === 'contract.selector-metrics') {
+        if (definition.contract.id === metricSelectorContract.id) {
           if (
             pluginId !== 'selector.metric' ||
             'incumbentMeasurementRefs' in object(input)
           )
             throw new Error(
               'Cases support single comparisons with selector.metric',
-            );
-          if (call.output !== undefined || call.metrics)
-            throw new Error(
-              'Omit selector replies. The configured selector.metric computes the decision',
             );
           const selector = await definition.create(config, context);
           try {
@@ -193,70 +154,45 @@ async function runCase(
             await selector.dispose();
           }
         }
+        const i = replies.findIndex(
+          (c) => c.binding === name && isDeepStrictEqual(c.input, input),
+        );
+        if (i < 0) throw new Error('No matching reply for ' + name);
+        const call = replies.splice(i, 1)[0]!;
+        if (call.metrics !== undefined) {
+          const fixture = await scalarFixture(call, pluginId, artifacts);
+          if (measurements.has(fixture.ref))
+            throw new Error('Duplicate measurement ' + fixture.ref);
+          measurements.set(fixture.ref, fixture);
+        }
         if (call.output === undefined)
-          throw new Error('Missing output at call ' + index);
-        if (
-          ['contract.agentbench', 'contract.inferencebench'].includes(
-            definition.contract.id,
-          )
-        ) {
-          const value = await measurement(call, pluginId, context);
-          if (measurements.has(value.ref))
-            throw new Error('Duplicate measurement ' + value.ref);
-          measurements.set(value.ref, value);
-        } else if (call.metrics)
-          throw new Error(
-            'Scalar metrics require an AgentBench or InferenceBench call',
-          );
+          throw new Error('Missing reply for ' + name);
         return call.output;
       },
       incrementalCheckpoint: {
         async append(change) {
           if (
             change.kind === 'boundary' &&
-            change.path !== 'policy-completed' &&
-            ++checkpoints > example.checkpoints
-          )
-            throw new Error('Unexpected checkpoint ' + checkpoints);
+            change.path !== 'policy-completed'
+          ) {
+            checkpoints++;
+            await setImmediate();
+          }
         },
       },
     }),
     'Policy result',
   );
-  if (index !== example.calls.length)
-    throw new Error(
-      'Missing call ' + (index + 1) + ' to ' + example.calls[index]!.binding,
-    );
-  if (checkpoints !== example.checkpoints)
-    throw new Error(
-      'Expected ' + example.checkpoints + ' checkpoints, got ' + checkpoints,
-    );
-  const pair = deliveryReferences(recipe.delivery, result);
-  if (pair) {
-    const winner = await context.readMeasurement(pair.measurementRef);
-    if (winner.candidateRef !== pair.candidateRef)
-      throw new Error('Final measurement belongs to another candidate');
-    if (pair.baselineMeasurementRef) {
-      const baseline = await context.readMeasurement(
-        pair.baselineMeasurementRef,
-      );
-      if (
-        baseline.candidateRef !== example.initialCandidate ||
-        baseline.comparisonKey !== winner.comparisonKey
-      )
-        throw new Error(
-          'Baseline must measure the original on the final workload',
-        );
-    }
+  // A correct fallback can still have skipped required evaluations.
+  if (replies.some((call) => call.metrics !== undefined))
+    throw new Error('Missing required measurement');
+  // Only check required output pointers here. The Manager verifies actual facts.
+  if (recipe.delivery) deliveryReferences(recipe.delivery, result);
+  for (const [field, value] of Object.entries(expect)) {
+    if (!isDeepStrictEqual(result[field], value))
+      throw new Error('Unexpected result field ' + field);
   }
-  for (const [key, expected] of Object.entries(example.expect)) {
-    if (
-      !Object.hasOwn(result, key) ||
-      !isDeepStrictEqual(result[key], expected)
-    )
-      throw new Error('Unexpected result field ' + key);
-  }
-  return { name: example.name, calls: index, checkpoints };
+  return { name: example.name!, calls, checkpoints };
 }
 
 export async function checkPolicyCases(
@@ -266,23 +202,21 @@ export async function checkPolicyCases(
 ): Promise<JsonObject[]> {
   if (!recipe.policy.isTypescript)
     throw new Error('--cases requires a TypeScript Policy');
-  const { cases } = parseConfig<{ cases: PolicyCase[] }>(
-    schema,
-    await readYaml(file),
-    'policy cases',
-  );
+  const { cases } = await readYaml(file);
+  if (!Array.isArray(cases) || !cases.length)
+    throw new Error('Expected nonempty policy cases');
   const directory = await mkdtemp(join(tmpdir(), 'arsi-cases-'));
   try {
     const artifacts = new FileArtifacts(directory);
     const results = [];
-    for (const example of cases) {
+    for (const value of cases) {
+      const example = object(value, 'policy case');
+      const name = string(example.name);
       try {
-        results.push(await runCase(recipe, example, artifacts, signal));
+        results.push(await checkCase(recipe, example, artifacts, signal));
       } catch (error) {
         signal.throwIfAborted();
-        throw new Error('Policy case ' + example.name + ' failed', {
-          cause: error,
-        });
+        throw new Error('Policy case ' + name + ' failed', { cause: error });
       }
     }
     return results;

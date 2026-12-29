@@ -5,6 +5,7 @@ cases:
       - binding: evaluator
         input: { candidateRef: original, taskIds: [prompt-check] }
         output: { measurementRef: before }
+        comparisonKey: prompt-check
         metrics: { checkPhrase: 0 }
       - binding: proposer
         input:
@@ -16,9 +17,8 @@ cases:
       - binding: evaluator
         input: { candidateRef: edited, taskIds: [prompt-check] }
         output: { measurementRef: after }
+        comparisonKey: prompt-check
         metrics: { checkPhrase: 1 }
-      - binding: selector
-        input: { incumbentMeasurementRef: before, candidateMeasurementRef: after }
       - binding: proposer
         input:
           parent: edited

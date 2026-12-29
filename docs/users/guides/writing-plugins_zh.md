@@ -35,27 +35,31 @@ export default defineBindings({ rank });
 
 当本地分析插件向 Proposer 传递 `trainingAnalysis` 时，请通过 `ctx.facts` 读取引用的训练测量，在 `sourceCallId` 中填写 `ctx.callId`，并让 `observe` 保留 `trainingAnalysis`。Runtime 核对当前提案的父候选、证据、读取记录和分析来源。
 
-只运行可信的 Strategy。代码与 Runtime 同进程，文件系统和环境变量对它可见。独立注册的公共插件还需要遵守以下契约和生命周期要求。
+加载本地 Strategy 或启用 Reflection 前，在 Recipe 中显式设置 `policyExecution: { trust: strategy }`。授权范围涵盖 Strategy 和后续生成版本的模块初始化、检查、迁移与执行。代码与 Runtime 同进程，拥有宿主的文件系统、网络、子进程和环境变量访问权限。运行不可信代码时，请在宿主环境中隔离。
+
+业务插件可以在实验预算内使用已配置的业务绑定和受管服务，无需逐项授权。`inject` 提供具名句柄，插件也可以通过 `ctx.invoke` 动态调用其他业务绑定。以 `_` 开头的名称由 Runtime 保留。安装器默认使用 `permissions.dependencies: locked`，该设置仅控制依赖安装。
+
+独立注册的公共插件还需要遵守以下契约和生命周期要求。
 
 ## 选择公共契约
 
 根据插件要完成的工作选择契约。契约规定调用的输入和输出，插件负责具体实现及其配置。已有契约符合需求时，直接复用对应的契约对象和类型：
 
-| 契约与字段定义                                                                           | 用途                                         | 公共契约对象                |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------- |
-| [contract.application](../../../src/contracts/plugin-types/application.ts)               | 管理优化目标、提交候选、获取和释放运行实例。 | `applicationContract`       |
-| [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | 执行模型请求与工具调用。                     | `agentContract`             |
-| [contract.proposer](../../../src/contracts/plugin-types/proposer.ts)                     | 根据目标和证据生成候选。                     | `proposerContract`          |
-| [contract.proposer-operator](../../../src/contracts/plugin-types/proposer-operator.ts)   | 生成并修复算子候选。                         | `operatorProposerContract`  |
-| [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | 按任务列表评测候选。                         | `agentbenchContract`        |
-| [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | 评测推理应用候选。                           | `inferencebenchContract`    |
-| [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。 | `operatorbenchContract`     |
-| [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                     | `metricSelectorContract`    |
-| [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。           | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | 根据 Session 概览和材料快照整理经验，返回状态、原因、任务数、发现数和经验库版本。Runtime 校验发布内容。 | `memoryContract` |
-| [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | 根据执行证据提出插件修订。                   | `reflectionContract`        |
-| [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
-| [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
+| 契约与字段定义                                                                           | 用途                                                                                                    | 公共契约对象                |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------- |
+| [contract.application](../../../src/contracts/plugin-types/application.ts)               | 管理优化目标、提交候选、获取和释放运行实例。                                                            | `applicationContract`       |
+| [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | 执行模型请求与工具调用。                                                                                | `agentContract`             |
+| [contract.proposer](../../../src/contracts/plugin-types/proposer.ts)                     | 根据目标和证据生成候选。                                                                                | `proposerContract`          |
+| [contract.proposer-operator](../../../src/contracts/plugin-types/proposer-operator.ts)   | 生成并修复算子候选。                                                                                    | `operatorProposerContract`  |
+| [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | 按任务列表评测候选。                                                                                    | `agentbenchContract`        |
+| [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | 评测推理应用候选。                                                                                      | `inferencebenchContract`    |
+| [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。                                                            | `operatorbenchContract`     |
+| [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                                                                                | `metricSelectorContract`    |
+| [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。                                                                      | `artifactSelectorContract`  |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | 根据 Session 概览和材料快照整理经验，返回状态、原因、任务数、发现数和经验库版本。Runtime 校验发布内容。 | `memoryContract`            |
+| [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | 根据执行证据提出插件修订。                                                                              | `reflectionContract`        |
+| [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                                                                            | `gridProposerContract`      |
+| [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。                                                                    | `iterativeProposerContract` |
 
 每个插件实现一个公共契约。所有插件统一通过 `registry.registerOperation(definition)` 注册。
 
@@ -83,12 +87,18 @@ import {
 
 type Config = { baseline: string };
 
-const application: OperationDefinition<ApplicationInput, ApplicationOutput, Config> = {
+const application: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput,
+  Config
+> = {
   id: 'application.baseline',
   contract: applicationContract,
   configSchema: {
     type: 'object',
-    properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
+    properties: {
+      baseline: { type: 'string', 'x-rsi-path': 'local-directory' },
+    },
     required: ['baseline'],
     additionalProperties: false,
   },
@@ -100,15 +110,27 @@ const application: OperationDefinition<ApplicationInput, ApplicationOutput, Conf
           case 'initialize': {
             const ref = await ctx.artifacts.capture(config.baseline);
             const initialCandidateRef = await ctx.recordCandidate(ref, null);
-            return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+            return {
+              action,
+              initialCandidateRef,
+              target: {},
+              capabilities: ['artifact'],
+            };
           }
           case 'validate':
           case 'commit':
-            throw new OperationRejectedError('This Application accepts only its baseline.');
+            throw new OperationRejectedError(
+              'This Application accepts only its baseline.',
+            );
           case 'acquire': {
-            if (input.capability !== 'artifact') throw new Error('Expected artifact capability.');
+            if (input.capability !== 'artifact')
+              throw new Error('Expected artifact capability.');
             const { artifactRef } = await ctx.readCandidate(input.candidateRef);
-            return { action, instanceId: input.instanceId, execution: { artifactRef } };
+            return {
+              action,
+              instanceId: input.instanceId,
+              execution: { artifactRef },
+            };
           }
           case 'release':
             return { action, instanceId: input.instanceId, status: 'released' };
@@ -158,22 +180,22 @@ export function register(registry: Registry): void {
 
 下表列出编写 `configSchema` 时常用的规则字段；
 
-| Schema 字段                          | 含义                                       | 写法示例                                                              |
-| ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------- |
-| `type`                               | 指定值的类型。                             | `type: 'object'`；允许空值时可用 `type: ['string', 'null']`。         |
-| `properties`                         | 定义对象有哪些字段及其类型。               | `properties: { reason: { type: 'string' } }`。                        |
-| `required`                           | 指定必须提供的字段。                       | `required: ['reason']`；仅写在 `properties` 中不会使字段必填。        |
-| `additionalProperties`               | 控制是否允许未声明的字段。                 | 通常填 `false`，使拼错或未知的字段在校验时报错。                      |
-| `default`                            | 在省略字段时补默认值。                     | `default: 1`；值须符合该字段的类型。                                  |
-| `enum` / `const`                     | 限定可选值或固定值。                       | `enum: ['maximize', 'minimize']` / `const: 'retain-incumbent'`。      |
-| `minimum` / `maximum`                | 限定数值范围。                             | `type: 'integer', minimum: 1`。                                       |
-| `minLength` / `pattern`              | 限定字符串长度或格式。                     | `type: 'string', minLength: 1`。                                      |
-| `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。 | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。         |
-| `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
-| `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
-| `x-rsi-tunable` | 将配置标记为 Recipe 开启 Reflection 后的可调字段。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
-| `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
-| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
+| Schema 字段                          | 含义                                                                                                                    | 写法示例                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `type`                               | 指定值的类型。                                                                                                          | `type: 'object'`；允许空值时可用 `type: ['string', 'null']`。               |
+| `properties`                         | 定义对象有哪些字段及其类型。                                                                                            | `properties: { reason: { type: 'string' } }`。                              |
+| `required`                           | 指定必须提供的字段。                                                                                                    | `required: ['reason']`；仅写在 `properties` 中不会使字段必填。              |
+| `additionalProperties`               | 控制是否允许未声明的字段。                                                                                              | 通常填 `false`，使拼错或未知的字段在校验时报错。                            |
+| `default`                            | 在省略字段时补默认值。                                                                                                  | `default: 1`；值须符合该字段的类型。                                        |
+| `enum` / `const`                     | 限定可选值或固定值。                                                                                                    | `enum: ['maximize', 'minimize']` / `const: 'retain-incumbent'`。            |
+| `minimum` / `maximum`                | 限定数值范围。                                                                                                          | `type: 'integer', minimum: 1`。                                             |
+| `minLength` / `pattern`              | 限定字符串长度或格式。                                                                                                  | `type: 'string', minLength: 1`。                                            |
+| `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。                                                                              | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。               |
+| `oneOf`                              | 定义只能满足其中一种的结构。                                                                                            | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                        |
+| `x-rsi-path`                         | 标记配置中的文件或目录路径。                                                                                            | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。                |
+| `x-rsi-tunable`                      | 将配置标记为 Recipe 开启 Reflection 后的可调字段。                                                                      | `{ type: 'boolean', 'x-rsi-tunable': true }`                                |
+| `x-rsi-binding`                      | 声明绑定引用所需的契约。                                                                                                | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。       |
+| `x-rsi-agent-timeout`                | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
@@ -460,7 +482,8 @@ const choice = await invokeAgentWithResult(
   'agent',
   {
     cwd,
-    message: 'Select fast or compact and submit the choice using submit_result.',
+    message:
+      'Select fast or compact and submit the choice using submit_result.',
   },
   {
     description: 'Submit the chosen candidate.',
@@ -469,17 +492,25 @@ const choice = await invokeAgentWithResult(
       required: ['id'],
       additionalProperties: false,
       properties: {
-        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+        id: {
+          type: 'string',
+          description: 'Candidate ID from the supplied list.',
+        },
       },
     },
     parse(input) {
       const { id } = input;
-      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+      if (
+        Object.keys(input).length !== 1 ||
+        typeof id !== 'string' ||
+        !id.trim()
+      )
         throw new Error('Supply one candidate ID.');
       return id;
     },
     validateResult(id) {
-      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+      if (!candidateIds.has(id))
+        throw new Error('Choose an ID from the supplied list.');
     },
     maxSupplements: 1,
   },

@@ -108,7 +108,6 @@ export interface CallExecutorOptions {
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
-  grantedFields?(binding: string): string[];
   sources?: ReadonlyMap<string, CallSources>;
   /** Keep the call's logical identity while leasing the selected live binding. */
   aliases?: ReadonlyMap<string, string>;
@@ -770,17 +769,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           return { durationMs, duration: formatDuration(durationMs) };
         };
         let committed = false;
-        const reported = new Set<string>();
-        const granted =
-          revisionRef && !evolutionCall
-            ? options.grantedFields?.(bindingId)
-            : undefined;
-        ctx = ctx.extend({
-          reportRevisionUse(...pointers: string[]) {
-            for (const pointer of pointers)
-              if (granted?.includes(pointer)) reported.add(pointer);
-          },
-        });
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
         const commit = (value: CallOutcome): Promise<boolean> => {
@@ -791,7 +779,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
-              ...(reported.size ? { usedRevisionFields: [...reported] } : {}),
               ...(toolMetadata
                 ? {
                     metadata: {

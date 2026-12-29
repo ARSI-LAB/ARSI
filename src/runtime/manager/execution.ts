@@ -91,7 +91,6 @@ type DispatchOptions = Pick<
     | 'protocolDigest'
     | 'trainingScope'
     | 'policyRevision'
-    | 'grantedFields'
     | 'context'
     | 'binding'
   >;

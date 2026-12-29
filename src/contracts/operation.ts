@@ -48,7 +48,6 @@ export interface OperationDefinition<
   id: string;
   description?: string;
   implementationDigest?: string;
-  capabilities?: import('./plugin-evolution.js').PluginCapabilities;
   concurrency?: { maxInFlight: number };
   contract: PluginContract;
   configSchema: JsonSchema;

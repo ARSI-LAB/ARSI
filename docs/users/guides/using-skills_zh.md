@@ -6,9 +6,7 @@
 
 ## 为编程 Agent 接入 ARSI Skill
 
-安装 `arsi` CLI，将完整的 [ARSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中。保留 `SKILL.md`、`references/`、`assets/` 和 `scripts/`。项目中无需 ARSI 源码。建议使用同一次构建的 CLI 和 Skill。
-
-已获准访问 GitHub 时，Agent 可以在交付结果时[检查 ARSI 是否发布了新版本](../../../skills/arsi/scripts/check-update.mjs)。离线任务和定时巡检会跳过检查。脚本会将公开的发布信息缓存在 `~/.cache/arsi/update-check.json` 中，有效期为 24 小时。提醒依据是最新正式版与 Skill 发布基线的比较结果，本机 CLI 版本可能不同。更新前需要你明确同意。
+安装 `arsi` CLI，将完整的 [ARSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中。保留 `SKILL.md`、`references/` 和 `assets/`。项目中无需 ARSI 源码。建议使用同一次构建的 CLI 和 Skill。
 
 可以直接描述痛点，例如“客服同事经常要重新分派工单，能拿上周的单子试试有没有更好的办法吗？”助手可以查看获准使用的样例，追问是派错了组，还是系统没能自动派单。双方确定目标、不能接受的退化和可修改的副本。
 

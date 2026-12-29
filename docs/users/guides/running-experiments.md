@@ -206,7 +206,7 @@ node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
 - `proposals` and `repairs` count logical actions and how many created candidates.
 - `agentCalls` groups calls by generation, repair, diagnosis, summarization, Memory and Reflection. Each stage reports calls, distinct backend session IDs, calls without a session ID and the sum of known durations.
 - `profiles` reports device profiling calls and their recorded durations.
-- `metricsRounds` counts top-level Policy calls per round, including how many have timing, and sums their recorded durations. The script checks the saved output or checkpoint to determine whether each round was committed. A null duration or commitment value indicates missing evidence.
+- `metricsRounds` counts top-level Policy calls per round, including how many have timing, and sums their recorded durations. The script reads `input.round` from metrics calls. Calls without a round number inherit the Session's round only when it is unambiguous. A retry of the same round in another Session contributes to the same total. The script checks the saved output or checkpoint to determine whether each round was committed. A null duration or commitment value indicates missing evidence.
 
 Durations exclude idle gaps between runs. Stages can overlap, and evolution calls are counted separately. The script uses the current receipt for each logical call, excluding superseded attempts and internal model requests that the Agent did not record.
 

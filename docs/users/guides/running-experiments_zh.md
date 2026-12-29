@@ -206,7 +206,7 @@ node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
 - `proposals` 和 `repairs` 分别统计逻辑提案、修复次数以及其中实际创建候选的次数。
 - `agentCalls` 按生成、修复、诊断、总结、Memory 和 Reflection 分组。每个阶段列出调用次数、后端返回的不同会话 ID 数、未返回会话 ID 的调用次数及已知耗时之和。
 - `profiles` 记录设备采样的调用次数和耗时。
-- `metricsRounds` 逐轮统计顶层 Policy 调用总数、有计时记录的调用数及其耗时之和。脚本根据已保存的输出或检查点判断每轮是否已提交。耗时或提交状态为 null 表示缺少相应的记录。
+- `metricsRounds` 逐轮统计顶层 Policy 调用总数、有计时记录的调用数及其耗时之和。脚本从指标阶段的调用中读取 `input.round`。未标记轮次的调用只在所属 Session 对应唯一轮次时计入该轮。在其他 Session 中重试同一轮的调用也会合并统计。脚本根据已保存的输出或检查点判断每轮是否已提交。耗时或提交状态为 null 表示缺少相应的记录。
 
 耗时排除续跑之间的等待时间。各阶段可能重叠，演进调用单独统计。脚本使用每个逻辑调用当前保存的回执，排除已被替换的重试记录和 Agent 未记录的内部模型请求。
 

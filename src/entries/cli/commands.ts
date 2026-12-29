@@ -198,28 +198,17 @@ export async function runCommand(
             throw new Error(
               'Checking a Strategy runs trusted code. Use --trust-strategy or --recipe with policyExecution.trust: strategy.',
             );
-          const { loadStrategyDirectory } = await import(
+          const { checkStrategyDirectory } = await import(
             '../../runtime/loaders/strategy-directory.js'
           );
-          const loaded = await loadStrategyDirectory(
-            directory,
-            runtime.registry,
-            {
+          return {
+            valid: true,
+            ...(await checkStrategyDirectory(directory, runtime.registry, {
               trust: 'strategy',
               runtimeDirectory: runtime.manager.directory,
-              check: true,
               signal: context.signal,
-            },
-          );
-          try {
-            return {
-              valid: true,
-              id: loaded.policy.id,
-              digest: loaded.policy.digest,
-            };
-          } finally {
-            await loaded.registry.dispose();
-          }
+            })),
+          };
         }),
     );
 

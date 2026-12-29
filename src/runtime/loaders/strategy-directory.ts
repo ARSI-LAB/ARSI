@@ -21,7 +21,11 @@ import { readPolicyDocument } from './document.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { mergeDeclarations } from './binding.js';
-import { readStrategyConfig } from './strategy-config.js';
+import {
+  readStrategyConfig,
+  resolveStrategyConfig,
+  sealStrategy,
+} from './strategy-config.js';
 import {
   checkDependencyEdit,
   checkStrategyTypes,
@@ -411,6 +415,36 @@ export async function loadStrategyDirectory(
   } catch (error) {
     await view.dispose();
     throw error;
+  }
+}
+
+/** Check a self-contained directory without Recipe overrides or changes to its sources. */
+export async function checkStrategyDirectory(
+  directory: string,
+  registry: Registry,
+  options: Pick<
+    StrategyDirectoryOptions,
+    'trust' | 'runtimeDirectory' | 'signal'
+  >,
+): Promise<{ id: string; digest: string }> {
+  const loaded = await loadStrategyDirectory(directory, registry, {
+    ...options,
+    check: true,
+  });
+  const { policy, registry: view, source, config, resolved } = loaded;
+  try {
+    const { policyConfig, bindings } = resolveStrategyConfig(
+      policy,
+      view,
+      config,
+      resolved,
+    );
+    // Check all resource paths against the actual snapshot, including defaults
+    // in a new directory. External Recipe resources cannot supply missing files.
+    await sealStrategy(source, policy, view, policyConfig, bindings, false);
+    return { id: policy.id, digest: policy.digest };
+  } finally {
+    await view.dispose();
   }
 }
 

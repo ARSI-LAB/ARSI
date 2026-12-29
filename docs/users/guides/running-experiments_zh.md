@@ -15,7 +15,7 @@
 | `arsi catalog`                         | 列出已注册插件和 Policy ID。                                                                  |
 | `arsi list plugins`                    | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                             |
 | `arsi list policies`                   | 查看 Policy 描述、Schema、依赖和兼容插件。                                                    |
-| `arsi policy check <directory> --trust-strategy` | 仅在信任整个目录时使用。执行类型检查并加载入口。 |
+| `arsi policy check <directory> --trust-strategy` | 仅在信任整个目录时使用。检查类型、绑定、配置和本地资源。 |
 | `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]` | 检查 Recipe 指定的同一目录，按需使用脚本化输入测试分支。 |
 | `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
 | `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
@@ -40,6 +40,8 @@
 `arsi list policies` 只读取静态元数据。没有 `definition.yaml` 的策略仍可按注册 ID 发现。用 `arsi recipe inspect <recipe.yaml>` 查看实际绑定。加载本地目录前，先检查所有源码和依赖，再在 Recipe 中设置 `policyExecution: { trust: strategy }`。检查、诊断和运行都可能执行模块初始化代码，参见[信任与依赖配置](configuration_zh.md)。
 
 `arsi reflection export review --to ./review-strategy` 默认导出当前生效版本。要导出初始版本、待激活提案等其他版本，用 `--revision` 指定 `arsi reflection list review` 中的 Strategy `revisionID`。导出不会改变生效版本。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
+
+用 `--trust-strategy` 检查可独立使用的目录。如果存在 `config.json`，检查时严格使用其中的配置。没有该文件时，仅在内存中应用初始默认值。如果所需的绑定、配置或资源由 Recipe 提供，请使用 `--recipe`。
 
 共享源码的导出目录包含 `strategy.layout.json`。向 `arsi policy check` 和 `policy.path` 传入顶层目录，让相对导入和静态元数据使用同一份源码。Schema 引用须位于选中的源码范围内。Recipe 只写凭据引用，实际值通过环境变量提供。默认安装器要求锁定依赖图，本地依赖也要包含在快照内。使用工作区级包管理器配置需显式授予 `unrestricted` 权限。
 

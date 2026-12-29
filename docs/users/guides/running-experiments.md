@@ -15,7 +15,7 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi catalog`                         | List registered plugin and Policy IDs.                                                                                                    |
 | `arsi list plugins`                    | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                          |
 | `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
-| `arsi policy check <directory> --trust-strategy` | Type-check and load an explicitly trusted Strategy. |
+| `arsi policy check <directory> --trust-strategy` | Type-check a trusted Strategy and verify its bindings, configuration and local resources. |
 | `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]` | Check the directory selected by the Recipe and optionally exercise branches with scripted replies. |
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
@@ -40,6 +40,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 `arsi list policies` reads static metadata. A Strategy without `definition.yaml` is still discoverable by registered ID. Use `arsi recipe inspect <recipe.yaml>` to see effective bindings. Review local sources and dependencies before setting `policyExecution: { trust: strategy }` in the Recipe. Checking, diagnosis and execution can all run module initialization code. See [trust and dependency settings](configuration.md).
 
 `arsi reflection export review --to ./review-strategy` exports the active revision. To export another version, including the initial Strategy or a pending proposal, pass `--revision` with a Strategy `revisionID` from `arsi reflection list review`. Exporting leaves the active revision unchanged. Review and edit the exported source, set `policy: { path: ./review-strategy }` in a new Recipe and explicitly authorize execution. Supply the target and credentials separately.
+
+Use `--trust-strategy` to check a self-contained directory. If `config.json` exists, the check uses its settings exactly as written. Otherwise it applies the initial defaults in memory. Use `--recipe` when a Recipe supplies required bindings, settings or resources.
 
 A shared-source export includes `strategy.layout.json`. Supply the top-level directory to `arsi policy check` and `policy.path` so relative imports and static metadata resolve together. Keep schema references inside the selected sources. Store credential references in the Recipe and supply their values through the environment. The default managed installer requires a frozen lock and local dependencies included in the snapshot. Workspace-level package manager configuration requires explicit `unrestricted` permission.
 

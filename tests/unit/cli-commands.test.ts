@@ -495,3 +495,53 @@ test('catalog and unauthorized checks never evaluate a Strategy module', async (
   assert.equal(JSON.parse(checked.stdout!).id, 'test.local');
   assert.equal(await readFile(marker, 'utf8'), 'ran');
 });
+
+test('standalone Policy checks validate defaults once and require complete, self-contained revision settings', async (t) => {
+  const { context } = commandFixture(t);
+  const directory = await mkdtemp(join(home, 'policy-settings-'));
+  const check = () =>
+    runCommand(['policy', 'check', directory, '--trust-strategy'], context);
+  const settings = join(directory, 'config.json');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `export default {
+      id: 'test.settings',
+      configSchema: {
+        type: 'object', required: ['trials'],
+        properties: { trials: { type: 'integer', default: 3 } }
+      },
+      bindings: {
+        rank: {
+          id: 'ranker',
+          configSchema: {
+            type: 'object', required: ['prompt'],
+            properties: { prompt: { type: 'string', 'x-rsi-path': 'file', default: 'prompt.md' } }
+          },
+          async execute() { throw new Error('check must not execute plugins'); }
+        }
+      },
+      async run() { throw new Error('check must not run the Policy'); }
+    };`,
+  );
+  await assert.rejects(check(), /rank\/prompt: missing file prompt\.md/);
+  await writeFile(join(directory, 'prompt.md'), 'rank the candidates');
+  assert.equal(JSON.parse((await check()).stdout!).valid, true);
+  await assert.rejects(readFile(settings), { code: 'ENOENT' });
+
+  const save = (policy: object, config: object) =>
+    writeFile(
+      settings,
+      JSON.stringify({
+        policy,
+        bindings: { rank: { plugin: 'local.ranker', config } },
+      }),
+    );
+  await save({}, { prompt: 'prompt.md' });
+  await assert.rejects(check(), /policy\.config.*trials/);
+  await save({ trials: 5 }, {});
+  await assert.rejects(check(), /Binding rank\.config.*prompt/);
+  await save({ trials: 5 }, { prompt: 'missing.md' });
+  await assert.rejects(check(), /rank\/prompt: missing file missing\.md/);
+  await save({ trials: 5 }, { prompt: 'prompt.md' });
+  assert.equal(JSON.parse((await check()).stdout!).valid, true);
+});

@@ -20,7 +20,7 @@ Business bindings can reuse the managed services authorized at startup. Runtime 
 
 ## Configure timing and evidence
 
-Set `reflection: { configFile: ./reflection.yaml }` in the Recipe to replace the Policy preset. Paths are relative to the file declaring them. This example assumes bindings named `proposer` and `evaluator`.
+Set `reflection: { configFile: ./reflection.yaml }` in the Recipe to replace the Policy preset. Paths are relative to the file declaring them. Runtime excludes the Memory and Reflection files selected by the Recipe, their local plugin resources and the Reflection goal from drafts and exports, even when they share the Strategy directory. Keep business resources separate. This example assumes bindings named `proposer` and `evaluator`.
 
 ```yaml
 trigger: { on: session-completed, every: 2 }

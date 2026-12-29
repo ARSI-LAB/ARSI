@@ -63,7 +63,46 @@ interface Resolution {
   bindings: Readonly<Record<string, Binding>>;
   registry: Registry;
   memoryEnabled: boolean;
+  documents?: ReadonlyMap<string, JsonObject>;
 }
+const defaults = {
+  memory: 'memory.experience',
+  reflection: 'reflection.agent',
+};
+
+async function readEvolutionFile(kind: RuntimeEvolutionKind, file: string) {
+  try {
+    return await readYaml(file);
+  } catch (cause) {
+    throw new Error(kind + '.configFile ' + file + ': ' + String(cause), {
+      cause,
+    });
+  }
+}
+
+/** Use the same Recipe-owned document for source exclusion and module configuration. */
+export async function readEvolutionResources(
+  kind: RuntimeEvolutionKind,
+  file: string,
+  registry: Registry,
+): Promise<{ document: JsonObject; paths: string[] }> {
+  const document = await readEvolutionFile(kind, file);
+  const paths = [file];
+  const directory = dirname(file);
+  if (kind === 'reflection' && typeof document.goal === 'string')
+    paths.push(resolve(directory, document.goal));
+  if (document.implementation) {
+    const impl = object(document.implementation, kind + '.implementation');
+    const config = object(impl.config ?? {}, kind + '.implementation.config');
+    const definition = registry.get(string(impl.ref ?? defaults[kind]));
+    for (const field of configPathFields(definition.configSchema, config)) {
+      if (!isResourceUrl(field.reference))
+        paths.push(resolve(directory, field.reference));
+    }
+  }
+  return { document, paths };
+}
+
 async function regularResource(
   path: string,
   kind: 'file' | 'directory',
@@ -127,11 +166,7 @@ export async function validateRuntimeEvolution(
         );
   const inline = settings !== undefined && file === undefined;
   const raw = file
-    ? await readYaml(file).catch((cause: unknown) => {
-        throw new Error(kind + '.configFile ' + file + ': ' + String(cause), {
-          cause,
-        });
-      })
+    ? (source.documents?.get(file) ?? (await readEvolutionFile(kind, file)))
     : (settings ?? {});
   const fileSchema = runtimeEvolutionFileSchema(kind);
   const label = kind + (file ? ' ' + file : '');
@@ -222,9 +257,7 @@ export async function validateRuntimeEvolution(
     includeBaseline: true,
     includeCandidateDiffs: true,
   };
-  const plugin =
-    declaration.implementation?.ref ??
-    (kind === 'memory' ? 'memory.experience' : 'reflection.agent');
+  const plugin = declaration.implementation?.ref ?? defaults[kind];
   registry.assertContract(registry.contract('contract.' + kind), plugin, kind);
   const schema = registry.get(plugin).configSchema;
   const config = structuredClone(declaration.implementation?.config ?? {});

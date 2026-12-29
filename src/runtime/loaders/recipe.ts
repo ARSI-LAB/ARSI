@@ -47,6 +47,7 @@ import type { Policy } from '../policy/index.js';
 import type { Registry } from '../registry/index.js';
 import {
   validateRuntimeEvolution,
+  readEvolutionResources,
   evolutionAgentBinding,
   type MemoryConfig,
   type ReflectionConfig,
@@ -316,6 +317,7 @@ export class Recipe {
     // A Policy may share a directory with the Recipe. System inputs never belong
     // in the editable source tree handed to a Reflection agent or exported.
     const systemPaths = [sourcePath];
+    const documents = new Map<string, JsonObject>();
     for (const [section, field] of [
       ['watchdog', 'promptFile'],
       ['memory', 'configFile'],
@@ -324,8 +326,23 @@ export class Recipe {
       const item = data[section];
       if (item && typeof item === 'object') {
         const file = object(item)[field];
-        if (typeof file === 'string')
-          systemPaths.push(resolve(directory, file));
+        if (
+          typeof file !== 'string' ||
+          options.policy ||
+          options.lockedEvolution
+        )
+          continue;
+        const path = resolve(directory, file);
+        if (section === 'watchdog') systemPaths.push(path);
+        else {
+          const { document, paths } = await readEvolutionResources(
+            section,
+            path,
+            trustedRegistry,
+          );
+          documents.set(path, document);
+          systemPaths.push(...paths);
+        }
       }
     }
     for (const declaration of [
@@ -457,6 +474,7 @@ export class Recipe {
       const source = {
         policy,
         recipeDirectory: directory,
+        documents,
         bindings,
         registry,
         rootDirectory: options.rootDirectory,

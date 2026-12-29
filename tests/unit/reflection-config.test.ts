@@ -37,6 +37,7 @@ import {
 } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { configSchema as agentPiSchema } from '../../src/plugins/agent-pi/schema.js';
+import { strategyLayout } from '../../src/runtime/loaders/strategy-files.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { restoreDefinition } from '../../src/runtime/manager/restore-definition.js';
@@ -596,4 +597,42 @@ test('Reflection rejects obsolete component limits and accepts Session or coordi
       load(config),
       /reflection|trigger|additional|unknown/i,
     );
+});
+
+test('co-located system configuration, goals and plugin resources stay out of the editable Strategy', async (t) => {
+  const f = await fixture(t);
+  const memory = {
+    implementation: { ref: 'memory.test', config: { guide: './guide.md' } },
+  };
+  const reflection = {
+    goal: './goal.md',
+    implementation: {
+      ref: 'reflection.agent',
+      config: { prompt: './review.md' },
+    },
+  };
+  for (const [name, value] of Object.entries({
+    'memory.yaml': JSON.stringify(memory),
+    'reflection.yaml': JSON.stringify(reflection),
+    'guide.md': 'private guide',
+    'goal.md': 'fixed goal',
+    'review.md': 'private prompt',
+  }))
+    await writeFile(join(f.policyDir, name), value);
+  const recipe = await f.load({
+    memory: { configFile: '../policy/memory.yaml' },
+    reflection: { configFile: '../policy/reflection.yaml' },
+  });
+  t.after(() => recipe.localRegistry?.dispose());
+  assert.equal(recipe.reflection?.goal, 'fixed goal');
+  assert.equal(recipe.memory?.config.guide, join(f.policyDir, 'guide.md'));
+  const files = strategyLayout(recipe.strategySource!).tree.files.map(
+    (f) => f.path,
+  );
+  assert.deepEqual(files.sort(), [
+    'config.json',
+    'inherited.md',
+    'instructions/index.md',
+    'policy.ts',
+  ]);
 });

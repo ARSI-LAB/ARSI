@@ -20,7 +20,7 @@ reflection: true
 
 ## 配置触发时机与证据范围
 
-在 Recipe 中使用 `reflection: { configFile: ./reflection.yaml }` 替换 Policy 预设。相对路径从声明它的文件所在目录解析。下例假设已有 `proposer` 和 `evaluator` 两个绑定。
+在 Recipe 中使用 `reflection: { configFile: ./reflection.yaml }` 替换 Policy 预设。相对路径从声明它的文件所在目录解析。即使文件与 Strategy 位于同一目录，草稿和导出也会排除 Recipe 指定的 Memory 与 Reflection 配置文件、其中引用的本地插件资源以及 Reflection 目标文件。请单独存放业务资源。下例假设已有 `proposer` 和 `evaluator` 两个绑定。
 
 ```yaml
 trigger: { on: session-completed, every: 2 }

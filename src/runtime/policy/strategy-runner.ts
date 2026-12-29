@@ -25,6 +25,7 @@ import type {
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { freezeSnapshot, json, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { ExecutionScope } from './execution-scope.js';
 import type { Policy } from './policy.js';
 import type { PolicyExecutionOptions } from './executor.js';
 import {
@@ -92,7 +93,6 @@ export class StrategyExecution {
   }
 }
 
-const handoff = Symbol('Strategy handoff');
 function session(value: unknown): { id: string; name: string } | undefined {
   if (!value) return;
   const entry = object(value);
@@ -170,60 +170,11 @@ export async function runStrategy(
     const once = object((working.once ??= {}));
     let resume = session(working.session);
     let current: ReturnType<typeof session>;
-    let retired = false,
-      coordinating = false;
-    let fatal: unknown;
+    const scope = new ExecutionScope(signal, () => host?.drain?.());
     let replacement: PreparedRevision | undefined;
-    const inFlight = new Set<Promise<unknown>>();
+    let activeCalls = 0;
     const initialization = new Map<string, Promise<unknown>>();
-    const live = () => {
-      if (retired) throw new Error('Strategy execution has retired');
-      signal.throwIfAborted();
-      if (fatal) throw fatal;
-    };
-    function admit() {
-      live();
-      if (coordinating)
-        throw new Error('Cannot start new work during Strategy coordination');
-    }
-    async function managed<T>(start: () => Promise<T>): Promise<T> {
-      admit();
-      const task = start();
-      inFlight.add(task);
-      try {
-        const result = await task;
-        live();
-        return result;
-      } finally {
-        inFlight.delete(task);
-      }
-    }
-    // Coordination from inside nested callbacks must wait for siblings, never its own callers.
-    const stack = new AsyncLocalStorage<readonly Promise<void>[]>();
-    const callbacks = new Set<Promise<void>>();
     let initialized = false;
-    async function callback<T>(body: () => T | Promise<T>): Promise<T> {
-      let release!: () => void;
-      const done = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      callbacks.add(done);
-      try {
-        return await stack.run([...(stack.getStore() ?? []), done], body);
-      } finally {
-        callbacks.delete(done);
-        release();
-      }
-    }
-    async function drain() {
-      const ancestors = stack.getStore() ?? [];
-      await Promise.all(
-        [...callbacks].filter((task) => !ancestors.includes(task)),
-      );
-      while (inFlight.size) await Promise.allSettled([...inFlight]);
-      await host?.drain?.();
-      live();
-    }
     async function record(status: string) {
       if (current && execution.attempt)
         await host?.record?.(execution.attempt, {
@@ -233,11 +184,8 @@ export async function runStrategy(
           revision: working.revision,
         });
     }
-    async function coordinate(kind: Coordination, name?: string) {
-      admit();
-      coordinating = true;
-      try {
-        await drain();
+    function coordinate(kind: Coordination, name?: string) {
+      return scope.coordinate(async () => {
         const closed = kind === 'session-completed' ? current : undefined;
         if (closed) {
           working.completed++;
@@ -260,7 +208,7 @@ export async function runStrategy(
           current = undefined;
           execution.attempt = undefined;
         }
-        live();
+        scope.live();
         const latest = head.active!;
         if (
           info &&
@@ -273,16 +221,17 @@ export async function runStrategy(
             completedSessions: latest.completed,
             ...(closed ? { sessionId: closed.id } : {}),
           });
+          scope.live();
         }
         await host?.coordinate?.(kind, latest);
-        live();
+        scope.live();
         const pending = head.pending;
         if ((kind !== 'safe-point' && !closed) || !pending || !host?.prepare)
           return;
         try {
           replacement = await host.prepare(pending, latest);
         } catch (error) {
-          signal.throwIfAborted();
+          scope.live();
           await head.reject(
             pending.id,
             error instanceof Error
@@ -291,25 +240,17 @@ export async function runStrategy(
           );
           return;
         }
-        retired = true;
-        throw handoff;
-      } catch (error) {
-        if (error !== handoff) fatal = error;
-        throw error;
-      } finally {
-        coordinating = false;
-      }
+        scope.retire();
+      });
     }
     async function start(name: string, saved?: { id: string; name: string }) {
-      admit();
       if (current) throw new Error('Cannot nest Sessions');
-      coordinating = true;
-      try {
-        await drain();
-        current = saved ?? {
-          id: 'session-' + randomUUID(),
-          name: string(name, 'Session name'),
-        };
+      const next = saved ?? {
+        id: 'session-' + randomUUID(),
+        name: string(name, 'Session name'),
+      };
+      return scope.coordinate(async () => {
+        current = next;
         resume = undefined;
         execution.attempt = 'attempt-' + randomUUID();
         working.session = current;
@@ -319,9 +260,7 @@ export async function runStrategy(
           !!saved,
         );
         await record('running');
-      } finally {
-        coordinating = false;
-      }
+      });
     }
     async function interrupted(status: string) {
       if (!current) return;
@@ -331,41 +270,41 @@ export async function runStrategy(
       execution.attempt = undefined;
       delete working.session;
     }
-    async function invoke<T = JsonObject>(
+    function invoke<T = JsonObject>(
       binding: string,
       payload: unknown,
       opts?: { signal?: AbortSignal },
     ): Promise<T> {
-      admit();
-      opts?.signal?.throwIfAborted();
-      const parts = execution.stepPath().map(encodeURIComponent);
-      const path = ['steps', ...parts, 'call-' + randomUUID()].join('/');
-      options.traceSources?.(
-        path,
-        execution.completedPaths.filter((source) => source !== 'initialize'),
-      );
-      const request = async (): Promise<unknown> => {
-        if (host?.invoke) return host.invoke(binding, payload, path, opts);
-        json(payload);
-        return options.invoke(binding, payload, path, inFlight.size > 0);
-      };
-      const task = request();
-      inFlight.add(task);
-      try {
-        const value = await task;
-        live();
-        execution.completedPaths.push(path);
-        return value as T;
-      } catch (error) {
-        if (
-          !(error instanceof OperationRejectedError) &&
-          !opts?.signal?.aborted
-        )
-          fatal = error;
-        throw error;
-      } finally {
-        inFlight.delete(task);
-      }
+      return scope.run(async () => {
+        opts?.signal?.throwIfAborted();
+        const parts = execution.stepPath().map(encodeURIComponent);
+        const path = ['steps', ...parts, 'call-' + randomUUID()].join('/');
+        options.traceSources?.(
+          path,
+          execution.completedPaths.filter((source) => source !== 'initialize'),
+        );
+        const parallel = activeCalls++ > 0;
+        try {
+          let value: unknown;
+          if (host?.invoke)
+            value = await host.invoke(binding, payload, path, opts);
+          else {
+            json(payload);
+            value = await options.invoke(binding, payload, path, parallel);
+          }
+          execution.completedPaths.push(path);
+          return value as T;
+        } catch (error) {
+          if (
+            !(error instanceof OperationRejectedError) &&
+            !opts?.signal?.aborted
+          )
+            scope.fail(error);
+          throw error;
+        } finally {
+          activeCalls--;
+        }
+      });
     }
     const ctx: PolicyContext = {
       state,
@@ -376,18 +315,18 @@ export async function runStrategy(
       workspace: workspace ? join(workspace, 'policy') : '',
       sharedWorkspace: workspace ? join(workspace, 'shared') : '',
       get facts() {
-        live();
+        scope.live();
         if (!host?.view) throw new Error('Facts require a managed experiment');
         const { facts } = host.view;
         return {
-          get: (...args) => managed(() => facts.get(...args)),
-          list: (...args) => managed(() => facts.list(...args)),
+          get: (...args) => scope.run(() => facts.get(...args)),
+          list: (...args) => scope.run(() => facts.list(...args)),
           async *iterate(...args) {
-            admit();
+            scope.admit();
             const iterator = facts.iterate(...args)[Symbol.asyncIterator]();
             try {
               for (;;) {
-                const item = await managed(() => iterator.next());
+                const item = await scope.run(() => iterator.next());
                 if (item.done) return;
                 yield item.value;
               }
@@ -398,13 +337,13 @@ export async function runStrategy(
         } satisfies StrategyFacts;
       },
       get artifacts() {
-        live();
+        scope.live();
         if (!host?.view)
           throw new Error('Artifacts require a managed experiment');
         const { artifacts } = host.view;
         return {
-          put: (value) => managed(() => artifacts.put(value)),
-          read: (ref) => managed(() => artifacts.read(ref)),
+          put: (value) => scope.run(() => artifacts.put(value)),
+          read: (ref) => scope.run(() => artifacts.read(ref)),
         } satisfies StrategyArtifacts;
       },
       invoke,
@@ -428,22 +367,21 @@ export async function runStrategy(
         async run(name, body) {
           await start(name);
           try {
-            const result = await callback(body);
+            const result = await scope.run(body);
             await ctx.session.end();
             return result;
           } catch (error) {
-            if (!retired)
+            if (!scope.retired)
               await interrupted(signal.aborted ? 'cancelled' : 'failed');
             throw error;
           }
         },
       },
       step(name, body) {
-        admit();
-        return callback(() =>
+        return scope.run(() =>
           execution.step(name, async () => {
             const value = await body();
-            live();
+            scope.live();
             if (info)
               options.context.event.emit('rsi/policy-step-completed', {
                 ...info,
@@ -457,14 +395,14 @@ export async function runStrategy(
         key: string,
         init: () => T | Promise<T>,
       ): Promise<T> {
-        admit();
+        scope.admit();
         string(key, 'initialization key');
         if (Object.hasOwn(once, key)) return structuredClone(once[key]) as T;
         const existing = initialization.get(key);
         if (existing) return structuredClone(await existing) as T;
-        const work = callback(async () => {
+        const work = scope.run(async () => {
           const value = await init();
-          live();
+          scope.live();
           json(value);
           Object.defineProperty(once, key, {
             value: structuredClone(value),
@@ -478,7 +416,8 @@ export async function runStrategy(
         try {
           // Share the initialization, never the coordinator that drains its callers.
           const value = await work;
-          if (!coordinating) await coordinate('checkpoint', 'once/' + key);
+          if (!scope.coordinating)
+            await coordinate('checkpoint', 'once/' + key);
           return value;
         } finally {
           initialization.delete(key);
@@ -488,19 +427,19 @@ export async function runStrategy(
       yield: () => coordinate('yield'),
       safePoint: () => coordinate('safe-point'),
       reportProgress(progress) {
-        admit();
+        scope.admit();
         json(progress);
         host?.progress?.({ ...progress });
       },
       memory: {
         async write(note) {
-          admit();
+          scope.admit();
           const parsed = sessionCommand('@memory.write', {
             ...note,
             refs: [...(note.refs ?? [])],
           });
           if (parsed)
-            await managed(async () => {
+            await scope.run(async () => {
               try {
                 await sessions.apply(
                   parsed,
@@ -511,51 +450,47 @@ export async function runStrategy(
                   ),
                 );
               } catch (error) {
-                if (error instanceof SessionWriteUncertain) fatal = error;
+                if (error instanceof SessionWriteUncertain) scope.fail(error);
                 throw error;
               }
             });
         },
       },
     };
-    let result: unknown;
     try {
-      result = await program.run(ctx);
-      if (!retired) {
-        live();
+      try {
+        const result = await program.run(ctx);
+        // A losing Promise.race branch may already be coordinating.
+        if (scope.coordinating) await scope.coordinating;
+        scope.live();
         if (current) throw new Error('Policy returned with an open Session');
         json(result);
         validate(policy.outputSchema, result, 'policy.output');
         await coordinate('policy-completed');
         if (info) options.context.event.emit('rsi/policy-completed', info);
         return result;
+      } catch (error) {
+        if (error !== scope.retirement) throw error;
+      } finally {
+        await scope.close();
       }
-    } catch (error) {
-      if (!retired) {
-        await interrupted(signal.aborted ? 'cancelled' : 'failed');
-        throw error;
-      }
-      if (error !== handoff) {
-        await replacement?.dispose();
-        throw error;
-      }
-    } finally {
-      retired = true;
-    }
-    if (!replacement || !head.pending)
-      throw new Error('Missing handoff decision');
-    try {
+      if (!replacement || !head.pending)
+        throw new Error('Missing handoff decision');
+      await scope.drain();
       signal.throwIfAborted();
-      await host?.drain?.();
+      await interrupted('interrupted');
+      signal.throwIfAborted();
       await head.activate(head.pending.id, replacement.snapshot);
       await replacement.publish();
     } catch (error) {
-      await replacement.dispose();
+      try {
+        await replacement?.dispose();
+      } finally {
+        await interrupted(signal.aborted ? 'cancelled' : 'failed');
+      }
       throw error;
     }
     policy = replacement.policy;
     config = structuredClone(replacement.config ?? config);
-    sessions.current = 'default';
-    execution.attempt = undefined;
   }
 }

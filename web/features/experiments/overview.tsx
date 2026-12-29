@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useExperimentView, useRoundLabels } from './experiment-view';
+import { useExperimentView, useSessionLabels } from './experiment-view';
 import React from 'react';
 import { type ExperimentOverview } from '../../api/observation-client';
 import { recordedDuration } from './experiment-summary';
@@ -34,7 +34,7 @@ export function Overview({
   data: ExperimentOverview;
   children?: React.ReactNode;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const {
     page: { candidates, measurements, details },
   } = useExperimentView();
@@ -87,13 +87,13 @@ export function Overview({
         </div>
         <div>
           <span>
-            {labels.isHarness ? 'Evaluated rounds' : 'Candidate versions'}
+            {labels.isHarness ? 'Evaluated sessions' : 'Candidate versions'}
           </span>
           <strong>
             {labels.isHarness
               ? new Set(
                   measurements
-                    .map((item) => labels.harness(item.ref)?.round)
+                    .map((item) => labels.harness(item.ref)?.session)
                     .filter(Boolean),
                 ).size
               : candidates.length}

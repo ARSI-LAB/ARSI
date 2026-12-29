@@ -36,7 +36,7 @@ export interface RouteSelection {
   content?: string;
   display?: string;
   stage?: string;
-  round?: string;
+  session?: string;
   components?: string;
   call?: string;
   attempt?: string;
@@ -71,7 +71,7 @@ const textKeys = [
   'content',
   'display',
   'stage',
-  'round',
+  'session',
   'components',
   'call',
   'attempt',
@@ -149,7 +149,7 @@ export function viewRequest(
     'call',
     'candidate',
     'search',
-    'round',
+    'session',
     'stage',
     'components',
     'status',

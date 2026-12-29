@@ -33,13 +33,13 @@ export interface ViewFilters {
   candidate?: string;
   measurement?: string;
   search?: string;
-  round?: string;
+  session?: string;
   stage?: string;
   status?: string;
   components?: string;
 }
 export interface HarnessStage {
-  round: string;
+  session: string;
   variant: 'Base' | 'Invariant' | 'Domain' | 'Composed';
 }
 /** Only experiment-owned references. Retests and search winners are evidence, not implicit selections. */
@@ -61,7 +61,7 @@ export interface ViewPage extends ExperimentUpdates {
   total: number;
   offset: number;
   visible: string[];
-  rounds: string[];
+  sessions: string[];
   stages: string[];
   components: string[];
   statuses: string[];

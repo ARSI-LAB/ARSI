@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
+import { buildSessionLabels } from '../../src/entries/web/analysis/labels.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { roundLabel } from '../../src/shared/observation/round-label-model.js';
+import { sessionLabel } from '../../src/shared/observation/session-label-model.js';
 import type {
   CallSummary,
   MeasurementSummary,
 } from '../../src/contracts/observation.js';
-test('round labels use creation provenance and evaluation paths independently', () => {
+test('Session labels use creation provenance and evaluation paths independently', () => {
   const call = (
     callId: string,
     path: string,
@@ -47,7 +47,7 @@ test('round labels use creation provenance and evaluation paths independently', 
     finishedAt: null,
     metrics: [],
   });
-  const labels = buildRoundLabels(
+  const labels = buildSessionLabels(
     [
       { ref: 'base', parentRef: null, artifactRef: 'a' },
       {
@@ -66,7 +66,12 @@ test('round labels use creation provenance and evaluation paths independently', 
     ],
     [
       call('base-call', 'init/baseline'),
-      call('later', 'loop/7/train'),
+      { ...call('proposal', 'loop/0/propose'), sessionId: 'session-1' },
+      {
+        ...call('later', 'opaque'),
+        sessionId: 'session-8',
+        stepPath: ['train'],
+      },
       call('child', 'opaque', 'later'),
       call('nested', 'steps/outer/iteration-1/inner/iteration-2/validate'),
       call('nested-child', 'opaque', 'nested'),
@@ -78,7 +83,7 @@ test('round labels use creation provenance and evaluation paths independently', 
     ],
   );
   assert.equal(labels.candidate('base'), 'Baseline');
-  assert.match(labels.candidate('old'), /^Round 1 · \d$/);
+  assert.match(labels.candidate('old'), /^Session 1 · \d$/);
   assert.notEqual(labels.candidate('old'), labels.candidate('other'));
   assert.match(labels.candidate('unknown'), /^Candidate \d$/);
   assert.equal(labels.stage('m0', 'policy.wikiskill'), 'Validation set');
@@ -94,51 +99,12 @@ test('round labels use creation provenance and evaluation paths independently', 
   assert.equal(labels.stage('m0', 'policy.other'), 'Other');
   assert.equal(labels.stage('m8', 'policy.wikiskill'), 'Optimization set');
   assert.equal(labels.evaluation('m0'), 'Baseline evaluation');
-  assert.equal(labels.evaluation('m8'), 'Round 8 · Training');
-  assert.equal(
-    labels.evaluation('nested-measurement'),
-    'Round 2 / Round 3 · Validation',
-  );
-  assert.equal(roundLabel('call-x/loop/0/propose'), 'Round 1');
-  assert.equal(roundLabel('opaque'), null);
+  assert.equal(labels.evaluation('m8'), 'Session 8 · Training');
+  assert.equal(labels.evaluation('nested-measurement'), 'Validation');
+  assert.equal(sessionLabel('default'), null);
+  assert.equal(sessionLabel(undefined), null);
 });
-
-test('round labels decode current and historical iterations without interpreting opaque paths', () => {
-  for (const [path, expected] of [
-    [
-      'steps/explore_agent/then/exploration/iteration-0/evaluate_batch/iteration-1/evaluate',
-      'Round 1 · Candidate 2',
-    ],
-    ['steps/rounds/iteration-0/propose', 'Round 1'],
-    ['steps/search/iteration-7/train', 'Round 8'],
-    ['steps/outer/iteration-1/inner/iteration-2/propose', 'Round 2 / Round 3'],
-    ['loop/1/inner/loop/2/propose', 'Round 2 / Round 3'],
-    ['loop/1/loop/2/propose', 'Round 2 / Round 3'],
-    ['call-x/loop/0/propose', 'Round 1'],
-    ['steps/search/iteration-0', 'Round 1'],
-    ['steps/iteration-7', null],
-    ['steps/iteration-7/iteration-0/propose', 'Round 1'],
-    ['steps/outer/iteration-1/iteration-7', 'Round 2'],
-    ['steps/check/then/iteration-7', null],
-    ['steps/check/then/loop/iteration-2/propose', 'Round 3'],
-    ['steps/items/key-a/iteration-7/iteration-2/propose', 'Round 3'],
-    ['opaque/iteration-7', null],
-    ['loop/0', 'Round 1'],
-    ['opaque', null],
-    ['steps/search/iteration--1/propose', null],
-    ['steps/search/iteration-1x/propose', null],
-    ['loop/-1/propose', null],
-    ['loop/1x/propose', null],
-    ['steps/search/iteration-9007199254740992/propose', null],
-    ['loop/9007199254740992/propose', null],
-    [undefined, null],
-    [null, null],
-  ] as const) {
-    assert.equal(roundLabel(path), expected, String(path));
-  }
-});
-
-test('Harness2 distinguishes task rounds, branch variants, repeated attempts and reused baselines', () => {
+test('Harness2 distinguishes task Sessions, branch variants, repeated attempts and reused baselines', () => {
   const variants = ['base', 'invariant', 'domain', 'compose'];
   const steps = [
     'execute_base',
@@ -151,6 +117,9 @@ test('Harness2 distinguishes task rounds, branch variants, repeated attempts and
       callId: `r${round}-${variant}`,
       parentCallId: null,
       path: `loop/${round}/${variant}/key-a/${steps[index]}`,
+      sessionId: 'session-' + (round + 1),
+      sessionAttemptId: 'attempt-' + round,
+      stepPath: [steps[index]!],
       bindingId: 'evaluator',
       pluginId: 'evaluator.agentbench',
       status: 'succeeded',
@@ -209,10 +178,10 @@ test('Harness2 distinguishes task rounds, branch variants, repeated attempts and
     });
   calls.push(...proposerCalls);
   assert.equal(
-    buildRoundLabels([], calls, measurements, records).isHarness,
+    buildSessionLabels([], calls, measurements, records).isHarness,
     false,
   );
-  const labels = buildRoundLabels(
+  const labels = buildSessionLabels(
     [
       { ref: 'base', parentRef: null, artifactRef: 'a' },
       {
@@ -241,23 +210,23 @@ test('Harness2 distinguishes task rounds, branch variants, repeated attempts and
   );
   assert.equal(labels.isHarness, true);
   assert.equal(labels.candidate('base'), 'Baseline');
-  assert.equal(labels.candidate('candidate-1'), 'Round 1 · Invariant');
-  assert.equal(labels.candidate('candidate-2'), 'Round 1 · Domain');
-  assert.equal(labels.candidate('candidate-3'), 'Round 1 · Composed');
+  assert.equal(labels.candidate('candidate-1'), 'Session 1 · Invariant');
+  assert.equal(labels.candidate('candidate-2'), 'Session 1 · Domain');
+  assert.equal(labels.candidate('candidate-3'), 'Session 1 · Composed');
   assert.equal(labels.stage('m0'), 'Base');
-  assert.equal(labels.evaluation('m0'), 'Round 1 · Base');
-  assert.equal(labels.evaluation('m4'), 'Round 2 · Base');
-  assert.equal(labels.evaluation('m1'), 'Round 1 · Invariant · 1');
-  assert.equal(labels.evaluation('repeat'), 'Round 1 · Invariant · 2');
+  assert.equal(labels.evaluation('m0'), 'Session 1 · Base');
+  assert.equal(labels.evaluation('m4'), 'Session 2 · Base');
+  assert.equal(labels.evaluation('m1'), 'Session 1 · Invariant · 1');
+  assert.equal(labels.evaluation('repeat'), 'Session 1 · Invariant · 2');
   assert.equal(labels.task('m0'), 'workbuddy/task-one');
   assert.equal(
     labels.evaluationGroup(['m0', 'm1', 'm2', 'm3']),
-    'Round 1 · task-one',
+    'Session 1 · task-one',
   );
-  assert.equal(labels.evaluationGroup(['m4', 'm5']), 'Round 2 · task-two');
+  assert.equal(labels.evaluationGroup(['m4', 'm5']), 'Session 2 · task-two');
   assert.equal(labels.evaluationGroup(['missing']), null);
   assert.equal(labels.harness('missing'), null);
-  const ambiguous = buildRoundLabels([], calls, measurements, [
+  const ambiguous = buildSessionLabels([], calls, measurements, [
     ...records,
     {
       ...records[0]!,
@@ -282,7 +251,7 @@ test('comparison policy identity is explicit and malformed task associations fal
     assert.equal(comparisonFromRecipe(recipe('policy.harness2', ids)), null);
 });
 
-test('comparison mapping ignores step names and falls back for missing or ambiguous associations', async () => {
+test('historical comparison mapping ignores step names and falls back for missing or ambiguous associations', async () => {
   const { comparisonStages } = await import(
     '../../src/entries/web/analysis/policy-presentation.js'
   );
@@ -360,8 +329,8 @@ test('comparison mapping ignores step names and falls back for missing or ambigu
       calls,
       [measurement],
       records,
-    )?.candidates.get('new')?.round,
-    'Round 1',
+    )?.candidates.get('new')?.session,
+    'Task 1',
   );
   assert.equal(
     comparisonStages(null, candidates, calls, [measurement], records),

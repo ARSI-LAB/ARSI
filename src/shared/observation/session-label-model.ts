@@ -12,24 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { readIterationScopes } from '../iterations.js';
-export function roundLabel(path: string | null | undefined): string | null {
-  const scopes = readIterationScopes(path);
-  if (!scopes.length) return null;
-  return scopes
-    .map((scope, index) => {
-      const candidate =
-        index > 0 && scopes[index - 1]?.suffix[0] === 'evaluate_batch';
-      return `${candidate ? 'Candidate' : 'Round'} ${scope.index + 1}`;
-    })
-    .join(
-      scopes.some((scope) => scope.suffix[0] === 'evaluate_batch')
-        ? ' · '
-        : ' / ',
-    );
+export function sessionLabel(id: string | null | undefined): string | null {
+  if (!id || id === 'default') return null;
+  return (
+    'Session ' +
+    id.replace(/^session-/, '').replace(/^([a-f0-9]{8})-[a-f0-9-]{27}$/, '$1')
+  );
 }
-export function evaluationPathLabel(path: string): string | null {
-  const round = roundLabel(path);
+export function evaluationPathLabel(
+  path: string,
+  sessionId?: string,
+): string | null {
+  const session = sessionLabel(sessionId);
   const stage = /(?:^|\/)train(?:\/|$)/.test(path)
     ? 'Training'
     : /(?:^|\/)validate(?:\/|$)/.test(path)
@@ -37,8 +31,8 @@ export function evaluationPathLabel(path: string): string | null {
       : /(?:^|\/)(?:test|final_test)(?:\/|$)/.test(path)
         ? 'Final test'
         : null;
-  return round
-    ? `${round} · ${stage ?? 'Evaluation'}`
+  return session
+    ? `${session} · ${stage ?? 'Evaluation'}`
     : /(?:^|\/)baseline(?:\/|$)/.test(path)
       ? 'Baseline evaluation'
       : stage;
@@ -52,12 +46,12 @@ export function evaluationGroup(
   task: (ref: string) => string | null,
 ): string | null {
   if (!refs.length || refs.some((ref) => !harness(ref))) return null;
-  const rounds = [...new Set(refs.map((ref) => harness(ref)!.round))];
+  const sessions = [...new Set(refs.map((ref) => harness(ref)!.session))];
   const taskNames = [
     ...new Set(refs.map(task).filter((name): name is string => name !== null)),
   ];
   return (
-    rounds.join(' / ') +
+    sessions.join(' / ') +
     (taskNames.length === 1
       ? ` · ${taskNames[0]!.replace(/^workbuddy\//, '')}`
       : '')

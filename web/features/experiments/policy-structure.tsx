@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { sessionLabel } from '../../../src/shared/observation/session-label-model.js';
 import React, { useState } from 'react';
 import {
   parsePolicyStructure,
@@ -63,20 +64,12 @@ export function StrategyTrace({
   const [selected, setSelected] = useState('');
   const { completed, progress, attempts, reviews, decision } = model;
   const sessions = new Map(attempts.map((row) => [row.session, row.name]));
-  const ordinals = new Map<string, number>();
-  for (const row of model.calls)
-    if (row.session && row.session !== 'default' && !ordinals.has(row.session))
-      ordinals.set(row.session, ordinals.size + 1);
-  for (const id of sessions.keys())
-    if (!ordinals.has(id)) ordinals.set(id, ordinals.size + 1);
   const sessionName = (id: string | null) =>
     id === null
       ? 'Unrecorded'
       : id === 'default'
         ? 'Default'
-        : 'Session ' +
-          ordinals.get(id) +
-          (sessions.has(id) ? ' · ' + sessions.get(id) : '');
+        : sessionLabel(id) + (sessions.has(id) ? ' · ' + sessions.get(id) : '');
   const calls = selected
     ? model.calls.filter((row) => row.attempt === selected)
     : model.calls;

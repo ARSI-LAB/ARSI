@@ -216,6 +216,15 @@ function parseCall(raw: unknown): CallSummary {
           },
         }
       : {}),
+    ...(data.sessionId === undefined
+      ? {}
+      : { sessionId: text(data.sessionId) }),
+    ...(data.sessionAttemptId === undefined
+      ? {}
+      : { sessionAttemptId: text(data.sessionAttemptId) }),
+    ...(data.stepPath === undefined
+      ? {}
+      : { stepPath: array(data.stepPath, text) }),
     callId: text(data.callId),
     ...(data.attemptId === undefined
       ? {}
@@ -675,7 +684,7 @@ function parseStage(raw: unknown): HarnessStage | null {
     variant !== 'Composed'
   )
     throw new Error('Invalid version');
-  return { variant, round: text(data.round) };
+  return { variant, session: text(data.session) };
 }
 export function parseView(raw: unknown): ViewPage {
   const data = record(raw);
@@ -717,7 +726,7 @@ export function parseView(raw: unknown): ViewPage {
     offset: number(data.offset),
     visible: array(data.visible, text),
     components: array(data.components, text),
-    rounds: array(data.rounds, text),
+    sessions: array(data.sessions, text),
     statuses: array(data.statuses, text),
     stages: array(data.stages, text),
     isHarness: flag(data.isHarness),

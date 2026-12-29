@@ -86,7 +86,6 @@ import {
 import { validate } from '../../shared/schema.js';
 import { measurementItemsSchema } from '../../contracts/models/measurement.js';
 import { parseFileTree } from '../../contracts/models/file-tree.js';
-import { readIterationScopes } from '../../shared/iterations.js';
 import { readWatchdog } from '../watchdog/records.js';
 import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
@@ -1122,6 +1121,10 @@ export class ObservationQueries {
         for (const key of [
           'experimentId',
           'callId',
+          'strategyCall',
+          'sessionId',
+          'sessionAttemptId',
+          'stepPath',
           'attemptId',
           'parentCallId',
           'bindingId',
@@ -1190,6 +1193,19 @@ export class ObservationQueries {
         ? metadata.memory
         : undefined;
     return {
+      ...(typeof record.sessionId === 'string'
+        ? { sessionId: redactText(record.sessionId, secrets) }
+        : {}),
+      ...(typeof record.sessionAttemptId === 'string'
+        ? { sessionAttemptId: redactText(record.sessionAttemptId, secrets) }
+        : {}),
+      ...(Array.isArray(record.stepPath)
+        ? {
+            stepPath: record.stepPath.map((step) =>
+              redactText(string(step), secrets),
+            ),
+          }
+        : {}),
       callId: string(record.callId),
       ...(memory &&
       typeof memory === 'object' &&
@@ -1579,7 +1595,14 @@ export class ObservationQueries {
         const receipt = lineage.attempts.get(key);
         if (!receipt) break;
         const path = optionalText(receipt.path);
-        if (path && readIterationScopes(path).length) originPath ??= path;
+        if (
+          path &&
+          (receipt.parentCallId === 'root' || receipt.parentCallId == null) &&
+          (receipt.strategyCall === true ||
+            path.startsWith('steps/') ||
+            path.startsWith('loop/'))
+        )
+          originPath ??= path;
         const batch = object(
           receipt.outputLinks ?? candidateLinks(receipt.output),
         ).candidateRefs;

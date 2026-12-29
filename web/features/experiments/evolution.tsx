@@ -29,7 +29,6 @@ import { Card } from '../../components/ui/card';
 import { useObservation, useAllObservations } from './use-observation';
 import { CandidateTextDiff } from './candidate-text-diff';
 import { parseArtifactFiles } from './file-browser-model';
-import { roundLabel } from '../../../src/shared/observation/round-label-model.js';
 
 function bindingLabel(record: EvolutionRecord): string {
   if (record.binding) return record.binding;
@@ -416,7 +415,6 @@ function Detail({
             bindingLabel(record),
             record.triggerOn,
             duration(record),
-            roundLabel(record.path),
             record.triggerCount && record.triggerEvery
               ? `Match ${record.triggerCount} · Every ${record.triggerEvery}`
               : null,
@@ -794,9 +792,6 @@ export function Evolution({
               >
                 <div className="evolution-record-heading">
                   <strong>{title(item)}</strong>
-                  {item.kind !== 'initial' && roundLabel(item.path) ? (
-                    <span className="call-round">{roundLabel(item.path)}</span>
-                  ) : null}
                 </div>
                 <span>{bindingLabel(item)}</span>
                 {item.kind !== 'initial' ? (

@@ -80,6 +80,9 @@ export interface ExperimentOverview extends ExperimentSummary {
   limits: Record<string, number>;
 }
 export interface CallSummary {
+  sessionId?: string;
+  sessionAttemptId?: string;
+  stepPath?: string[];
   /** Full history key for the attempt currently represented by this row. */
   attemptId?: string;
   revisionRef?: string | null;

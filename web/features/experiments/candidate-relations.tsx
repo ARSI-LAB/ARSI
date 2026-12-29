@@ -17,7 +17,7 @@ import type { CandidateSummary } from '../../api/observation-client';
 import { Pagination } from '../../components/observation-feedback';
 import { metricLabel } from '../../../src/shared/observation/measurement-score.js';
 import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
-import { useRoundLabels, useExperimentView } from './experiment-view';
+import { useSessionLabels, useExperimentView } from './experiment-view';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import {
@@ -38,7 +38,7 @@ export function CandidateRelations({
   candidates: CandidateSummary[];
   selected?: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const { search } = useRoute();
   const { page } = useExperimentView();
   const { scoreGroup: group, total, offset: pageOffset } = page;

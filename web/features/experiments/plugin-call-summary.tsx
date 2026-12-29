@@ -19,7 +19,7 @@ import type {
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { Status } from '../../components/observation-feedback';
-import { useRoundLabels } from './experiment-view';
+import { useSessionLabels } from './experiment-view';
 import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 import {
   metricLabel,
@@ -48,7 +48,7 @@ export function PluginCallSummary({
   detail: CallDetail | undefined;
   measurements: MeasurementSummary[];
 }): React.JSX.Element | null {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const output = previewObject(detail?.output),
     input = previewObject(detail?.input);
   const candidate =

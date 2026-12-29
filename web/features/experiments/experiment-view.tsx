@@ -17,7 +17,7 @@ import type {
   DashboardView,
   ViewPage,
 } from '../../../src/contracts/dashboard.js';
-import { evaluationGroup } from '../../../src/shared/observation/round-label-model.js';
+import { evaluationGroup } from '../../../src/shared/observation/session-label-model.js';
 import { parseView, readObservation } from '../../api/observation-client';
 import { useRoute } from '../../app/use-route';
 import { viewRequest } from '../../app/routing';
@@ -65,7 +65,7 @@ export function useExperimentView(): Records {
   if (!value) throw new Error('An experiment view is required');
   return value;
 }
-export function useRoundLabels(): Records['labels'] {
+export function useSessionLabels(): Records['labels'] {
   return useExperimentView().labels;
 }
 

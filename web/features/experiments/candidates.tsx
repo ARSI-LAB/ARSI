@@ -14,7 +14,7 @@
 
 import { useRevealSelection } from '../../hooks/use-reveal-selection';
 import { HarnessCandidates } from './harness-candidates';
-import { useExperimentView, useRoundLabels } from './experiment-view';
+import { useExperimentView, useSessionLabels } from './experiment-view';
 import React from 'react';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
@@ -45,7 +45,7 @@ export function Candidates({
   file?: string;
   directory?: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const { page } = useExperimentView();
   const { measurements, candidates } = page;
   const location = useRoute();
@@ -82,7 +82,9 @@ export function Candidates({
     measurements
       .filter((item) => {
         const stage = labels.harness(item.ref);
-        return stage?.round === selectedCell?.[0] && stage?.variant === 'Base';
+        return (
+          stage?.session === selectedCell?.[0] && stage?.variant === 'Base'
+        );
       })
       .map((item) => item.candidateRef),
   );
@@ -96,7 +98,7 @@ export function Candidates({
     selectedCell?.[1] === 'Base' || (!selectedCell && !parent)
       ? 'Original — the baseline candidate.'
       : matchesBase
-        ? 'No change — contents match this round’s Base.'
+        ? 'No change — contents match this session’s Base.'
         : parent
           ? `Compared with ${labels.candidate(parent.ref)}`
           : 'Original — the baseline candidate.';

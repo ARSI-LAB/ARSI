@@ -75,7 +75,7 @@ export function registerObservationRoutes(
           properties: {
             offset: pagination.properties.offset,
             search: filter,
-            round: filter,
+            session: filter,
             stage: filter,
             status: filter,
             call: filter,

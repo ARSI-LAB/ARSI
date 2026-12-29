@@ -37,7 +37,7 @@ test('Web imports only contract types, observation types, and approved pure util
     'measurement-score',
     'metric-data',
     'call-labels',
-    'round-label-model',
+    'session-label-model',
     'record-identifiers',
   ].map((name) => resolve(root, 'src/shared/observation', name));
   const experience = resolve(root, 'src/shared/experience');

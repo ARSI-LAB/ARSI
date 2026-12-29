@@ -15,7 +15,7 @@
 import React from 'react';
 import type { ResultReference } from '../../api/observation-client';
 import { route } from '../../app/routing';
-import { useRoundLabels } from './experiment-view';
+import { useSessionLabels } from './experiment-view';
 
 export function ResultReferences({
   id,
@@ -24,7 +24,7 @@ export function ResultReferences({
   id: string;
   references: ResultReference[];
 }): React.JSX.Element | null {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   if (!references.length) return null;
   return (
     <details className="output-references">

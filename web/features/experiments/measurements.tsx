@@ -15,7 +15,7 @@
 import { measurementMetricValue } from './measurement-metrics';
 import { metricLabel } from '../../../src/shared/observation/measurement-score.js';
 import type { MetricObservation } from '../../api/observation-client';
-import { useExperimentView, useRoundLabels } from './experiment-view';
+import { useExperimentView, useSessionLabels } from './experiment-view';
 import React, { useState } from 'react';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import { route } from '../../app/routing';
@@ -44,9 +44,9 @@ export function Measurements({
   id: string;
   candidate?: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const [allMetrics, setAllMetrics] = useState(false);
-  const { round = '', stage = '' } = useRoute();
+  const { session = '', stage = '' } = useRoute();
   const setOffset = (offset: number): void => replaceRouteSelection({ offset });
   const { page } = useExperimentView();
   const columns = page.columns;
@@ -58,7 +58,7 @@ export function Measurements({
         ['tpotP90', 'ttftP90'].includes(m.name)),
   );
   const shown = allMetrics ? columns : summaryColumns;
-  const { rounds, stages, total, offset } = page;
+  const { sessions, stages, total, offset } = page;
   const byId = new Map(page.measurements.map((row) => [row.ref, row]));
   const visible = page.visible.map((ref) => byId.get(ref)!);
   return (
@@ -81,15 +81,15 @@ export function Measurements({
       ) : null}
       <div className="chart-controls measurement-filters">
         <label>
-          Round{' '}
+          Session{' '}
           <select
-            value={round}
+            value={session}
             onChange={(event) => {
-              replaceRouteSelection({ round: event.target.value, offset: 0 });
+              replaceRouteSelection({ session: event.target.value, offset: 0 });
             }}
           >
-            <option value="">All rounds</option>
-            {rounds.map((name) => (
+            <option value="">All sessions</option>
+            {sessions.map((name) => (
               <option key={name}>{name}</option>
             ))}
           </select>

@@ -23,11 +23,11 @@ import type {
   MetricRecord,
 } from '../../../contracts/observation.js';
 import {
-  roundLabel,
+  sessionLabel,
   evaluationPathLabel,
   evaluationGroup,
   type HarnessStage,
-} from '../../../shared/observation/round-label-model.js';
+} from '../../../shared/observation/session-label-model.js';
 import { evaluationOrdinals } from '../../../shared/observation/record-identifiers.js';
 
 export function taskLabels(
@@ -44,7 +44,7 @@ export function taskLabels(
   }
   return tasks;
 }
-export function buildRoundLabels(
+export function buildSessionLabels(
   candidates: CandidateSummary[],
   calls: CallSummary[],
   measurements: MeasurementSummary[],
@@ -67,6 +67,11 @@ export function buildRoundLabels(
     measurements,
     records,
   );
+  const sessions = new Map(
+    calls
+      .filter((call) => call.path)
+      .map((call) => [call.path, call.sessionId]),
+  );
   const names = new Map<string, string>();
   const fallback = new Map(
     [...candidates]
@@ -80,8 +85,8 @@ export function buildRoundLabels(
       candidate.parentRef === null
         ? 'Baseline'
         : origin
-          ? `${origin.round} · ${origin.variant}`
-          : roundLabel(candidate.originPath);
+          ? `${origin.session} · ${origin.variant}`
+          : sessionLabel(sessions.get(candidate.originPath ?? null));
     if (name && !origin && candidate.batchPosition !== undefined) {
       names.set(
         candidate.ref,
@@ -109,14 +114,14 @@ export function buildRoundLabels(
     const seen = new Set<string>();
     while (call && !seen.has(call.callId)) {
       seen.add(call.callId);
-      const path = call.path ?? '';
+      const path = call.stepPath?.join('/') ?? call.path ?? '';
       const phase = comparison?.evaluations.get(measurement.ref);
       if (phase) {
         harness.set(measurement.ref, phase);
-        evaluations.set(measurement.ref, `${phase.round} · ${phase.variant}`);
+        evaluations.set(measurement.ref, `${phase.session} · ${phase.variant}`);
         break;
       }
-      const label = evaluationPathLabel(path);
+      const label = evaluationPathLabel(path, call.sessionId);
       if (label) {
         evaluations.set(measurement.ref, label);
         const phase = path

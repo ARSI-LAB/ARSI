@@ -543,6 +543,47 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   );
 });
 
+test('inline Memory defaults preserve file semantics, paths and explicit overrides', async (t) => {
+  const f = await fixture(t);
+  const defaults = object(f.policy.defaults);
+  const settings = {
+    implementation: { ref: 'memory.test', config: { guide: './inherited.md' } },
+    evidence: { view: 'execution', excludeSteps: ['search'] },
+    targets: { include: ['proposer'] },
+  };
+  defaults.memory = settings;
+  const inline = await f.load({});
+  assert.equal(inline.memory?.config.guide, join(f.policyDir, 'inherited.md'));
+  assert.deepEqual(inline.memory?.consumers, ['proposer']);
+  assert.deepEqual(inline.memory?.observe.excludeSteps, ['steps/search']);
+  assert.equal(
+    (await f.load({ memory: true })).memory?.digest,
+    inline.memory?.digest,
+  );
+  assert.equal((await f.load({ memory: false })).memory, undefined);
+
+  await writeFile(join(f.recipeDir, 'custom.yaml'), 'library: separate\n');
+  const custom = await f.load({ memory: { configFile: './custom.yaml' } });
+  assert.equal(custom.memory?.library, 'separate');
+  assert.equal(custom.memory?.evidenceView, 'training');
+
+  const file = { configFile: './legacy.yaml' };
+  await writeFile(join(f.policyDir, 'legacy.yaml'), JSON.stringify(settings));
+  defaults.memory = file;
+  assert.equal((await f.load({})).memory?.digest, inline.memory?.digest);
+  const invalidSettings: JsonObject[] = [
+    { ...settings, ...file },
+    { targets: { unknown: [] } },
+    {},
+  ];
+  for (const invalid of invalidSettings) {
+    defaults.memory = invalid;
+    await assert.rejects(f.load({}), /defaults\.memory/);
+  }
+  defaults.memory = { targets: { include: ['missing'] } };
+  await assert.rejects(f.load({}), /memory\.targets\.include.*missing/);
+});
+
 test('Recipe toggles preserve or replace a Policy file and skip disabled configuration', async (t) => {
   const f = await fixture(t);
   object(f.policy.defaults).memory = { configFile: './memory.yaml' };

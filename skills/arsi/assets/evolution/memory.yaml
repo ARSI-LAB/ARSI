@@ -1,2 +1,0 @@
-library: skill-demo
-targets: { include: [proposer] }

@@ -21,7 +21,7 @@ memory: true
 reflection: true
 ```
 
-Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
 
 Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
 

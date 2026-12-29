@@ -35,7 +35,7 @@ import {
   selectAgentRef,
 } from '../loaders/agent-binding.js';
 import type { Binding } from '../loaders/binding.js';
-import { resolveConfig } from '../loaders/config.js';
+import { resolvePaths } from '../loaders/config.js';
 import { readYaml } from '../../shared/yaml.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
@@ -244,21 +244,25 @@ export async function validateRuntimeEvolution(
     if (!canQuery) return undefined;
   }
   const choice = override && typeof override === 'object' ? override : fallback;
-  const base =
-    choice === override && typeof override === 'object'
-      ? source.recipeDirectory
-      : policy.resourceDirectory('/defaults/' + kind + '/configFile');
+  const settings =
+    choice && typeof choice === 'object' ? object(choice) : undefined;
   const file =
-    choice && typeof choice === 'object'
-      ? resolve(base, string(object(choice).configFile))
-      : undefined;
+    settings?.configFile === undefined
+      ? undefined
+      : resolve(
+          choice === override
+            ? source.recipeDirectory
+            : policy.resourceDirectory('/defaults/' + kind + '/configFile'),
+          string(settings.configFile),
+        );
+  const inline = settings !== undefined && file === undefined;
   const raw = file
     ? await readYaml(file).catch((cause: unknown) => {
         throw new Error(kind + '.configFile ' + file + ': ' + String(cause), {
           cause,
         });
       })
-    : {};
+    : (settings ?? {});
   const fileSchema = runtimeEvolutionFileSchema(kind);
   const label = kind + (file ? ' ' + file : '');
   const parsed =
@@ -282,7 +286,11 @@ export async function validateRuntimeEvolution(
     delete parsed.declaration.session;
   }
   const { declaration } = parsed;
-  const directory = file ? dirname(file) : source.recipeDirectory;
+  const directory = file
+    ? dirname(file)
+    : inline
+      ? policy.resourceDirectory('/defaults/memory')
+      : source.recipeDirectory;
   const historical = source.importedTriggers?.[kind];
   if (
     declaration.trigger?.on === 'policy-completed' &&
@@ -384,7 +392,13 @@ export async function validateRuntimeEvolution(
       new URL('../../plugins/' + kind + '-agent/prompt.md', import.meta.url),
     );
   validate(schema, config, kind + '.implementation.config');
-  const resolvedConfig = resolveConfig(config, directory, schema);
+  const resolvedConfig = resolvePaths(config, schema, (pointer) =>
+    inline
+      ? policy.resourceDirectory(
+          '/defaults/memory/implementation/config' + pointer,
+        )
+      : directory,
+  );
   for (const f of configPathFields(schema, resolvedConfig)) {
     const path = string(pointerValue(resolvedConfig, f.pointer));
     if (!isResourceUrl(path))

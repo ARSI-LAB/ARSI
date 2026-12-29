@@ -21,6 +21,7 @@ import {
   managerFixture,
   measurementFixture,
 } from '../helpers/manager-fixture.js';
+import { runCommand } from '../../src/entries/cli/commands.js';
 import { GlobalReader } from '../../src/runtime/evolution/global-reader.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { memoryFixture } from '../helpers/memory-runtime.js';
@@ -232,6 +233,68 @@ test('Lead sees the experiment goal but receives no bulk Policy inputs or long d
   await f.run();
   const [run] = await f.manager.records('test').list('evolution-runs');
   assert.equal(run.status, 'no-change', String(run.reason));
+});
+
+test('memory init seeds one local index, preserves edits and only exposes authorized headings', async (t) => {
+  let index = '';
+  const f = await memoryFixture(
+    t,
+    business,
+    async (_input, ctx) => {
+      index = string(object(await ctx.callAgentTool('global_index', {})).index);
+      return { text: 'done' };
+    },
+    { dreaming: false, evidence: { view: 'execution' } },
+    1,
+  );
+  const { manager, lib } = f;
+  const init = async (...args: string[]) => {
+    const result = await runCommand(['memory', 'init', ...args], {
+      signal: t.signal,
+      async openRuntime() {
+        return {
+          manager,
+          registry: manager.options.registry,
+          context: manager.context,
+          dispose: f.dispose,
+        };
+      },
+      async releaseRuntime() {},
+    });
+    assert.equal(result.exitCode, 0);
+    return object(JSON.parse(string(result.stdout)));
+  };
+  await assert.rejects(init(), /--preset.*--category/);
+  await assert.rejects(
+    init('--category', 'A', '--category', 'A'),
+    /duplicate Memory category/,
+  );
+  assert.equal(lib.head().version, null);
+
+  const first = await init('--preset', 'harness', '--category', 'Local checks');
+  assert.equal(first.status, 'initialized');
+  assert.equal(first.library, 'default');
+  const initial = lib.snapshot();
+  assert.equal(initial.categories.length, 7);
+  assert.ok(initial.categories.includes('Troubleshooting & Recovery'));
+  assert.deepEqual(initial.topics, []);
+  lib.write((state) => {
+    state.categories = ['Local checks', 'Restricted heading'];
+  });
+  const edited = lib.head().version;
+  const repeat = await init('--preset', 'infra');
+  assert.equal(repeat.status, 'unchanged');
+  assert.equal(repeat.version, edited);
+  assert.deepEqual(lib.snapshot(string(first.version)), initial);
+  const separate = await init('--library', 'another', '--preset', 'infra');
+  assert.ok(
+    Array.isArray(separate.categories) &&
+      separate.categories.includes('Operator & Kernel'),
+  );
+  assert.equal(lib.head().version, edited);
+  assert.equal((await f.run()).status, 'succeeded');
+  assert.match(index, /Local checks/);
+  assert.doesNotMatch(index, /Restricted heading|Task Understanding/);
 });
 
 test('disabled Memory leaves a business tool with the same name and the task untouched', async (t) => {

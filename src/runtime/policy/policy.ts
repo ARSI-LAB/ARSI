@@ -33,7 +33,10 @@ import {
   freezeSnapshot,
 } from '../../shared/json.js';
 import { validate, validateSchemaDefinition } from '../../shared/schema.js';
-import { runtimeEvolutionDeclarationSchema } from '../../contracts/runtime-evolution.js';
+import {
+  runtimeEvolutionDeclarationSchema,
+  runtimeEvolutionFileSchema,
+} from '../../contracts/runtime-evolution.js';
 import { compileFlow } from '../compiler/flow.js';
 import { readPolicyDocument } from '../compiler/document.js';
 import { runPolicy, type PolicyExecutionOptions } from './executor.js';
@@ -54,6 +57,12 @@ export interface CompilePolicyOptions {
   sourcePath?: string;
   resourceDirectories?: ReadonlyMap<string, string>;
 }
+const policyMemorySchema = {
+  oneOf: [
+    runtimeEvolutionDeclarationSchema,
+    { ...runtimeEvolutionFileSchema('memory'), minProperties: 1 },
+  ],
+};
 const emptyObjectSchema: JsonObject = {
   type: 'object',
   additionalProperties: false,
@@ -235,7 +244,9 @@ export class Policy {
     for (const kind of ['memory', 'reflection'] as const)
       if (this.defaults[kind] !== undefined)
         validate(
-          runtimeEvolutionDeclarationSchema,
+          kind === 'memory'
+            ? policyMemorySchema
+            : runtimeEvolutionDeclarationSchema,
           this.defaults[kind],
           `defaults.${kind}`,
         );

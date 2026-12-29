@@ -65,6 +65,14 @@ export interface LibraryState {
 export interface LibraryHead {
   version: string | null;
   receipts: JsonObject;
+  /** Project-chosen headings may be shown even when no findings are visible. */
+  initialCategories?: string[];
+}
+
+interface LibraryOperation {
+  id: string;
+  request: string;
+  expected: string | null;
 }
 
 export function readTopics(raw: unknown): Experience[] {
@@ -262,7 +270,13 @@ export class ExperienceLibrary {
     if (!lstatSync(path, { throwIfNoEntry: false }))
       return { version: null, receipts: {} };
     const raw = object(JSON.parse(file(path)));
-    return { version: string(raw.version), receipts: object(raw.receipts) };
+    return {
+      version: string(raw.version),
+      receipts: object(raw.receipts),
+      ...(raw.initialCategories !== undefined
+        ? { initialCategories: strings(raw.initialCategories) }
+        : {}),
+    };
   }
   snapshot(version: string | null = this.head().version): LibraryState {
     if (version === null) return { topics: [], categories: [] };
@@ -287,10 +301,24 @@ export class ExperienceLibrary {
     const version = this.head().version;
     return version ? run(this.snapshot(version)) : undefined;
   }
+  /** Seed a new project once, including when two initializers race. */
+  initialize(categories: readonly string[]): boolean {
+    if (!categories.length)
+      throw new Error('Provide at least one Memory category');
+    return this.update((state, head) => {
+      if (head.version !== null) return false;
+      state.categories = [...categories];
+      head.initialCategories = state.categories;
+      return true;
+    });
+  }
+  write<T>(run: (state: LibraryState) => T, operation?: LibraryOperation): T {
+    return this.update((state) => run(state), operation);
+  }
   /** No await inside this lock. The single rename publishes content and the exact operation receipt together. */
-  write<T>(
-    run: (state: LibraryState) => T,
-    operation?: { id: string; request: string; expected: string | null },
+  private update<T>(
+    run: (state: LibraryState, head: LibraryHead) => T,
+    operation?: LibraryOperation,
   ): T {
     mkdirSync(checked(this.root), { recursive: true });
     const release = lockSync(join(this.root, '.global'), { realpath: false });
@@ -306,7 +334,7 @@ export class ExperienceLibrary {
         );
       const state = this.snapshot(head.version);
       const before = digest(state);
-      const result = run(state);
+      const result = run(state, head);
       if (result instanceof Promise)
         throw new Error('Global Memory writes must be synchronous.');
       state.topics = readTopics(state.topics).sort((a, b) =>
@@ -351,7 +379,7 @@ export class ExperienceLibrary {
       const path = this.path('HEAD.json');
       const temp = path + '.' + randomUUID() + '.tmp';
       try {
-        write(temp, canonical({ version, receipts: head.receipts }));
+        write(temp, canonical({ ...head, version }));
         renameSync(temp, path);
       } finally {
         rmSync(temp, { force: true });

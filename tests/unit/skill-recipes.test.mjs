@@ -136,7 +136,14 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
     try {
       for (const recipe of recipes)
         await t.test(recipe, async () => {
-          await Recipe.load(join(dir, recipe), runtime.registry);
+          const loaded = await Recipe.load(join(dir, recipe), runtime.registry);
+          if (
+            recipe === 'memory-recipe.yaml' ||
+            recipe === 'evolution-recipe.yaml'
+          ) {
+            assert.equal(loaded.memory?.library, 'default');
+            assert.deepEqual(loaded.memory?.consumers, ['proposer']);
+          }
         });
     } finally {
       await runtime.dispose();

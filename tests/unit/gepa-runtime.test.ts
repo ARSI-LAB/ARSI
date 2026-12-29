@@ -884,9 +884,7 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
   assert.equal(memory.status, 'succeeded', String(memory.error ?? ''));
   const memoryOutput = object(memory.output);
   assert.equal(memoryOutput.status, 'updated');
-  const library = snapshotLibrary(
-    new ExperienceLibrary(run.manager.directory, 'Harness'),
-  );
+  const library = snapshotLibrary(new ExperienceLibrary(run.manager.directory));
   const lesson = library.experiences[0].observations[0];
   assert.equal(
     lesson.finding,

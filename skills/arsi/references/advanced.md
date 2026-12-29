@@ -31,7 +31,9 @@ For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/
 
 Follow the [Recipe rules](recipes.md#memory-and-reflection). Omit both keys by default. A request to enable a module requires only `true`. The examples above demonstrate custom settings for short runs. Do not copy their files or trigger frequencies into new Recipes without an explicit customization request. When both modules match the same serial boundary, Memory runs first and Reflection second.
 
-Relative paths resolve from the file that declares them. Each configuration rejects unknown fields.
+Put workflow-specific Memory settings such as `evidence` and `targets` directly under `defaults.memory` in a Policy. The Recipe accepts a boolean or a configuration file. A Recipe file replaces all Policy settings for that module. Relative paths resolve from the file that declares them.
+
+New projects use the local `default` library. For optional starting headings, run `arsi memory init --preset harness` or `arsi memory init --preset infra` once in the project directory. Repeat `--category` for custom headings. Existing versions remain unchanged. Use a separate workspace for a demo when its findings must stay isolated.
 
 | Field | Applies to | Required | Allowed values / defaults |
 | --- | --- | --- | --- |
@@ -40,7 +42,7 @@ Relative paths resolve from the file that declares them. Each configuration reje
 | `evidence` | Both | No | `view` defaults to `training`. Use `execution` for pure execution material or `training-summary` for feedback summaries. Select steps and bindings with `includeSteps`, `excludeSteps`, `includeBindings` and `excludeBindings`. Memory limits each newly attached or pushed item with `maxMaterialBytes` (262144 by default). Reflection also accepts `memory` as a source of consolidation receipts. |
 | `targets` | Memory | No | Use `include` and `exclude` to select business callers for query tools. Enabled Reflection and Watchdog get scoped read access separately. |
 | `session.writers` | Memory | No | Permit `write_session_note` using `bindings`, `reflection` or `watchdog`. All are disabled by default. |
-| `dreaming`, `history`, `categories` | Memory | No | Set `dreaming: false` for recording and queries without automatic consolidation. List authorized completed experiments in `history`. Seed the empty directory with `categories`. |
+| `dreaming`, `history`, `categories` | Memory | No | Set `dreaming: false` for recording and queries without automatic consolidation. List authorized completed experiments in `history`. Existing configuration files may still seed a new library with `categories`. |
 | `targets` | Reflection | No | Omission allows only `x-rsi-tunable` settings. Explicit targets replace the default. Use `config: '*'` or a map of bindings to tunable JSON pointers. Use `include` with optional `exclude` to grant selected local resources such as `{ proposer: [prompt] }`. Grant flow, additive State declarations or trigger edits separately with `policy: true`, `state: true` or `triggers: [memory, reflection]` for enabled modules. |
 | `goal` | Reflection | No | Path to a nonempty UTF-8 file. Defaults to the generic Reflection goal. Memory uses the experiment context and visible call evidence. |
 | `implementation` | Both | No | Specify `contract`, `ref` and `config`. Defaults are `memory.experience` under `contract.memory` and `reflection.agent` under `contract.reflection`. Both accept `config.agentRef`, defaulting to the only declared Agent or `agent.pi`. Memory accepts `config.policyRef` (default `policy.memory.dreaming`). Reflection accepts `config.prompt` and `config.skills`. |

@@ -91,10 +91,8 @@ test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and li
       every: 1,
     });
     assert.notEqual(recipe.memory?.dreaming, false);
-    assert.equal(recipe.memory?.library, 'Harness');
-    assert.ok(
-      recipe.memory?.categories?.includes('Troubleshooting & Recovery'),
-    );
+    assert.equal(recipe.memory?.library, 'default');
+    assert.equal(recipe.memory?.categories, undefined);
     for (const capability of [recipe.memory, recipe.reflection]) {
       assert.equal(capability?.evidenceView, 'training');
       const excluded = new Set(

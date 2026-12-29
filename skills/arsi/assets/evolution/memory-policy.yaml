@@ -56,6 +56,9 @@ require:
   proposer: { contract: contract.proposer }
   evaluator: { contract: contract.agentbench }
   selector: { contract: contract.selector-metrics }
+defaults:
+  memory:
+    targets: { include: [proposer] }
 steps:
   - id: baseline
     type: invoke

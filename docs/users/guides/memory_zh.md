@@ -10,9 +10,25 @@ Agent 获得 Memory 工具后，ARSI 会在每次新建 Agent 会话时简短介
 
 新实验使用支持工具的 Agent 时，YAML Policy、TypeScript Policy 和 Greedy 简写 Recipe 都默认开启 Memory。省略 `memory` 即可沿用 Policy 设置，无需新建 `memory.yaml`。没有 Agent 或只用纯文本 Pi 的策略默认关闭。已有实验恢复时沿用锁定的设置。
 
-混用多个 Agent 时，纯文本 Pi 也不会收到 Memory 工具或能力说明。如果只有纯文本 Pi，又希望记录 Session，请指定含 `dreaming: false` 的配置文件。Dreaming 需要支持工具的 Agent。
+混用多个 Agent 时，纯文本 Pi 也不会收到 Memory 工具或能力说明。如果只有纯文本 Pi，又希望记录 Session，请在 Policy 的 `defaults.memory` 中设置 `dreaming: false`。Dreaming 需要支持工具的 Agent。
 
 默认情况下，Dreaming 会在实验正常结束时检查是否有材料需要整理，可能产生模型费用。在 Recipe 中设置 `memory: false` 可完全关闭 Memory。
+
+### 初始化项目分类（可选）
+
+同一工作目录中的实验默认使用 `.rsi/memory/default/`，无需填写 `library`。如果希望指定首版目录，在第一次实验前选择下面一条命令。也可以跳过，直接使用空库。
+
+```sh
+arsi memory init --preset harness
+arsi memory init --preset infra
+arsi memory init --category "Scheduling" --category "Diagnostics"
+```
+
+`--category` 可重复使用，也可在预设后追加分类。初始化只创建分类，不生成经验、不调用模型。已有版本时返回 `unchanged`，不会重置 Organizer 或人工调整过的目录。受限视图能看到项目指定的初始分类名，主题和证据仍按权限过滤。
+
+同一目录下的示例和正式实验也会使用同一个默认库。需要隔离时请使用不同的项目目录，或显式选择独立的 `library`。旧的 `Harness` 和 `skill-demo` 库保留在原处，不会自动并入默认库。
+
+### 运行实验
 
 [配置支持工具调用的 Agent](configuration_zh.md)，在项目目录执行以下命令。
 
@@ -24,21 +40,15 @@ arsi dashboard
 
 ### 只记录和查询，关闭自动整理（可选）
 
-例如，新建一个独立的 Infra 经验库时，可在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`，并在同一目录下创建以下文件。`dreaming: false` 保留 Session 记录和按需查询。
+在自己的 Policy 中设置以下默认值，保留 Session 记录和按需查询。如果已有 `defaults.memory`，把 `dreaming: false` 添加到同一个映射中。
 
 ```yaml
-library: Infra
-dreaming: false
-categories:
-  - Model & Algorithm
-  - Operator & Kernel
-  - Memory & Data Movement
-  - Runtime & Scheduling
-  - Evaluation & Debugging
-  - Troubleshooting & Recovery
+defaults:
+  memory:
+    dreaming: false
 ```
 
-移除 `dreaming: false`，实验正常结束时就可以整理并发布长期经验。**另开一次实验**，选择同一经验库即可读取发布的版本。若还想查 `batch-01` 的原始记录，在新实验的 Memory 配置中加上 `history: [batch-01]`。只指定库名不会授予其他实验原件的访问权。
+要恢复自动整理，请移除 `dreaming: false`。如果移除后 `memory` 为空，请一并删除这个键。默认情况下，实验正常结束时可以整理并发布长期经验。**另开一次实验**，选择同一经验库即可读取发布的版本。若还想查 `batch-01` 的原始记录，在新实验的 Memory 配置中加上 `history: [batch-01]`。只指定库名不会授予其他实验原件的访问权。
 
 ## 经验如何产生和使用
 
@@ -125,33 +135,27 @@ async function proposeRound(
 
 ## 配置 Memory
 
-Recipe 省略 `memory` 时继承 `defaults.memory`。`memory: true` 显式开启 Memory，沿用 Policy 指定的配置文件。没有配置文件时使用内置设置，库名为 `default`，证据视图为 `training`，每份新材料上限为 262,144 字节。
+Recipe 省略 `memory` 时继承 Policy 的 `defaults.memory`。`memory: true` 显式开启并沿用 Policy 的内联设置或配置文件。默认证据视图为 `training`，每份新材料上限为 262,144 字节。
 
-Recipe 中的 `configFile` 会整体替换 Policy 的 Memory 配置。若要保留原有的证据过滤和工具权限，请把这些限制一并写入新文件。下面的示例只给 `proposer` 这个业务绑定开放查询和笔记写入。
+在 Policy 内联该流程特有的约束。例如，Harness² 只使用执行材料，并禁止最终选择器查询 Memory。
 
 ```yaml
-library: Harness
-categories:
-  - Task Understanding
-  - Planning & Execution
-  - Context Management
-  - Verification & Delivery
-  - Agent Collaboration
-  - Troubleshooting & Recovery
-targets: { include: [proposer] }
-session:
-  writers:
-    bindings: [proposer]
+defaults:
+  memory:
+    evidence: { view: execution }
+    targets: { exclude: [selector] }
 ```
 
-- `categories` 只用于初始化空库。负责人确定首版结构，Organizer 后续可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。空分类无需创建占位主题。
+Policy 也支持 `memory: { configFile: ./memory.yaml }`。内联设置和 `configFile` 只能选一种，资源路径相对于声明它的文件解析。Recipe 只接受布尔值或 `configFile`。Recipe 指定的文件会整体替换 Policy 的 Memory 设置，请保留需要的证据过滤和权限限制。
+
+- 项目初始化后，Organizer 可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。旧配置文件中的 `categories` 仍可用于初始化新库。
 - `targets.include` 和 `targets.exclude` 控制获得工具的业务绑定，`include: []` 表示不向业务绑定开放。另用 `evidence.includeBindings`、`excludeBindings`、`includeSteps` 和 `excludeSteps` 限制材料范围。步骤过滤只支持 YAML。`training-summary` 限制候选与反馈范围，`execution` 限制训练反馈。
 - 所有写权限默认关闭。仅获授权的调用者收到 `write_session_note` 和一句可选写入说明。业务 Agent 追加 `AgentMemory`。Reflection 和 Watchdog 授权后可以另加笔记。框架只将生效的修改记为 Reflection 决策，按事故记录和重放回执补全 Watchdog 恢复结果，不需要 Agent 写总结。笔记中的推测无法覆盖框架事实。
 - 内置插件 `memory.experience` 使用 `policy.memory.dreaming`。通过 `implementation.config.agentRef` 指定已声明的 Agent。未指定时优先复用唯一的 Agent 绑定，否则使用默认 Pi Agent。替换插件需实现 [Memory 契约](../../../src/contracts/plugin-types/memory.ts)。
 
 ### 整理时机和频率
 
-| `memory.yaml` 触发配置 | 执行时机 |
+| Memory 触发配置 | 执行时机 |
 | --- | --- |
 | 省略 `trigger` 或设置 `trigger: { on: policy-completed }` | 默认正常结束后一次，包含提前成功退出。省略 `every`。取消时不做收尾整理。 |
 | `trigger: { on: loop, every: 3 }` | 每完成三次顶层迭代或到达三个 TypeScript checkpoint 边界执行一次。 |
@@ -175,7 +179,7 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 ## 开启共享
 
-离线迁移可使用 `arsi memory export ./team.json --library team` 和 `arsi memory import ./team.json --library review`。旧 SQLite 经验库先用旧版 CLI 导出并保留备份，再导入新库。导入时忽略旧的关系边。`--replace` 会替换本地库，绑定 Git 的库不允许替换。
+如需把旧 `Harness` 库的经验并入项目默认库，用 `arsi memory export ./harness.json --library Harness` 导出，检查内容后执行 `arsi memory import ./harness.json`。原有命名库会保留。旧 SQLite 经验库先用旧版 CLI 导出并保留备份，再导入新库。导入时忽略旧的关系边。`--replace` 会替换本地库，绑定 Git 的库不允许替换。
 
 Git 共享可配置 `shared: git@github.com:my-team/my-project.git` 和独立分支 `sharedBranch: memory/team`。默认分支为 `arsi-memory`。各机器使用相同库名和分支。首次推送前检查主题和证据内容。共享内容包含 `catalog/index.json`、主题和被引用的证据。发生冲突时保留本地工作，解决冲突后再发布。旧格式迁移请使用新分支。
 

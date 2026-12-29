@@ -101,6 +101,35 @@ async function fixture(t: TestContext) {
   return { root, facts, artifacts, context, call, collect };
 }
 
+test('Reflection compares Strategy executions with the previous checkpoint inside the observed scope', async (t) => {
+  const f = await fixture(t);
+  await f.call('before', 'proposer', 1, { policyRevisionRef: 'r0' });
+  await f.call('excluded', 'other', 2, { policyRevisionRef: 'r0' });
+  await f.collect('first', 3);
+  await f.facts.write('checkpoints', 'experiment', {
+    schemaVersion: 'rsi.strategy-head/v1',
+    active: { revision: 'r1' },
+    previous: { revision: 'r0' },
+  });
+  await f.call('after', 'proposer', 4, { policyRevisionRef: 'r1' });
+  const { result, snapshot } = await f.collect('second', 5);
+  assert.deepEqual(result.callIds, ['after']);
+  assert.deepEqual(result.includedCallIds, ['after', 'before']);
+  const index = object(snapshot.index);
+  const [comparison] = index.comparisons as JsonObject[];
+  assert.equal(comparison?.parentRevisionRef, 'r0');
+  assert.equal(comparison?.previousCallId, 'before');
+  assert.equal(comparison?.callId, 'after');
+  assert.deepEqual(
+    (index.calls as JsonObject[]).map((call) => call.version),
+    ['r1', 'r0'],
+  );
+  const { result: recovered } = await f.collect('second', 5, {
+    priorRef: string(result.ref),
+  });
+  assert.deepEqual(recovered, result);
+});
+
 test('Reflection respects the supplied evidence byte limit and reports omitted content', async (t) => {
   const f = await fixture(t);
   await f.call('large', 'proposer', 1, {

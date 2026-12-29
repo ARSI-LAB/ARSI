@@ -21,6 +21,7 @@ import {
   parseFileTree,
 } from '../../src/contracts/index.js';
 import { string, object } from '../../src/shared/json.js';
+import { projectSessions } from '../../src/runtime/evolution/session-history.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
 function bindings(id: string, version: number) {
@@ -160,6 +161,17 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
   assert.equal(
     reviews.find((r) => r.callId === failed?.callId)?.strategyVersion,
     calls[0]!.policyRevisionRef,
+  );
+  const sessions = await projectSessions(f.manager.directory, 'test', facts);
+  const decisions = [...sessions.values()].flatMap((session) =>
+    [...session.entries.values()].filter(
+      (entry) => entry.ref.type === 'revision',
+    ),
+  );
+  assert.equal(decisions.length, 4);
+  assert.deepEqual(
+    new Set(decisions.map((entry) => entry.ref.revisionRef)),
+    new Set(reviews.map((review) => review.strategyVersion)),
   );
   const active = object((await facts.read('checkpoints', 'test')).active);
   assert.deepEqual(active.bindings, {});

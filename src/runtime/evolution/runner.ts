@@ -307,6 +307,10 @@ export async function runEvolutionCycle(
         await save('evidence-prepared', {
           evidenceViewRef: evidence.ref,
           callIds: evidence.callIds,
+          ...(kind === 'reflection' &&
+          evidence.includedCallIds.length > evidence.callIds.length
+            ? { includedCallIds: evidence.includedCallIds }
+            : {}),
         });
       return evidence;
     },

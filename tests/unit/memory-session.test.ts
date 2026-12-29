@@ -114,6 +114,52 @@ async function ask(ctx: RuntimeContext): Promise<JsonObject> {
   };
 }
 
+test('A Reflection decision needs all source Sessions even with only local links in the index', async (t) => {
+  const f = await setup(
+    t,
+    `
+    await ctx.session.run('first', async () => { await ctx.invoke('driver',{}); });
+    await ctx.session.run('second', async () => { await ctx.invoke('driver',{}); });
+    return {};`,
+  );
+  await f.run();
+  const sources = (await f.records.list('calls')).filter(
+    (call) => call.bindingId === 'driver',
+  );
+  const callIds = sources.map((call) => string(call.callId));
+  await f.records.write('evolution-runs', 'review', {
+    kind: 'reflection',
+    experimentId: 'test',
+    evolutionId: 'review',
+    status: 'submitted',
+    callIds: [callIds[1]!],
+    includedCallIds: callIds,
+    reason: 'Decision from private result',
+  });
+  const head = await f.records.read('checkpoints', 'test');
+  await f.records.write('checkpoints', 'test', {
+    ...head,
+    decisions: {
+      review: {
+        status: 'activated',
+        id: 'review',
+        revision: 'r1',
+        parent: 'r0',
+      },
+    },
+  });
+  const all = await f.reader();
+  const sessionId = string(sources[1]!.sessionId);
+  const query = { sessionId, source: 'ReflectionMemory' };
+  const allowed = JSON.stringify(all.search(query));
+  assert.match(allowed, /Decision from private result/);
+  assert.doesNotMatch(allowed, /policySources/);
+  const limited = await SessionReader.open(all.history, {
+    callIds: [callIds[1]!],
+  });
+  assert.deepEqual(limited.search(query).items, []);
+});
+
 test('TS carries an open Session and stable Policy note across checkpoint recovery. A later Session resolves the earlier measurement.', async (t) => {
   let calls = 0,
     reads = 0;

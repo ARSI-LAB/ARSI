@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { optionalFact } from '../../shared/optional-fact.js';
 import { fullEvidenceText } from '../../shared/evidence-redaction.js';
 import type {
   RuntimeEvolutionEvidenceView,
@@ -79,6 +80,7 @@ export interface EvolutionEvidence {
   ref: string | null;
   callCount: number;
   callIds: string[];
+  includedCallIds: string[];
 }
 function task(call: EvidenceCall): JsonValue {
   const value = call.input.taskId ?? call.input.task ?? call.input.dataset;
@@ -156,6 +158,7 @@ export async function collectEvolutionEvidence(
   const entries: JsonObject[] = [];
   const lateResults: JsonObject[] = [];
   const included = new Set<string>();
+  const earlierSources = new Set<string>();
   const seenMeasurements = new Set<string>();
   const measurements: JsonObject[] = [];
   let bytes = 0;
@@ -350,11 +353,12 @@ export async function collectEvolutionEvidence(
     if (included.has(id)) return;
     included.add(id);
     const path = `context/evolution/calls/${safeId(id)}.json`;
+    const revision = call.record.policyRevisionRef ?? call.record.revisionRef;
     const entry: JsonObject = {
       callId: id,
       bindingId: call.record.bindingId ?? null,
-      revisionRef: call.record.revisionRef ?? null,
-      version: call.record.revisionRef ?? 'initial',
+      revisionRef: revision ?? null,
+      version: revision ?? 'initial',
       parentCallId: call.record.parentCallId ?? null,
       taskId: task(call),
       status: call.record.status ?? 'unknown',
@@ -411,6 +415,7 @@ export async function collectEvolutionEvidence(
       bindingId: call.record.bindingId ?? null,
       status: call.record.status ?? null,
       path: call.record.path ?? null,
+      ...(entry.revisionRef ? { revisionRef: entry.revisionRef } : {}),
     };
     const selector = String(call.record.contractId).startsWith(
       'contract.selector',
@@ -602,10 +607,12 @@ export async function collectEvolutionEvidence(
       }
       const isLate = admitted.has(String(source.record.callId));
       if (isLate && finished(result.record) <= windowStart) continue;
+      if (isLate) earlierSources.add(string(source.record.callId));
       const origin = {
         sourceCallId: source.record.callId!,
         sourceTaskId: task(source),
-        sourceRevisionRef: source.record.revisionRef ?? null,
+        sourceRevisionRef:
+          source.record.policyRevisionRef ?? source.record.revisionRef ?? null,
         originalWindow: admitted.get(String(source.record.callId)) ?? null,
       };
       await addCall(
@@ -638,6 +645,45 @@ export async function collectEvolutionEvidence(
   /** Compare observed revision calls and resource contents without claiming causality. */
   const collectRevisionComparisons = async (): Promise<JsonObject[]> => {
     const comparisons: JsonObject[] = [];
+    const compare = async (
+      binding: string,
+      revisionRef: string,
+      parentRevisionRef: JsonValue,
+      currentCall?: EvidenceCall,
+      previousCall?: EvidenceCall,
+    ) => {
+      if (currentCall && previousCall)
+        await addCall(previousCall, 'retrospective-comparison');
+      const comparison: JsonObject = {
+        binding,
+        revisionRef,
+        parentRevisionRef,
+        callId: currentCall?.record.callId ?? null,
+        previousCallId: previousCall?.record.callId ?? null,
+        beforeExecution: previousCall ? 'available' : 'not-in-window',
+        afterExecution: currentCall ? 'available' : 'not-in-window',
+        resourceOnly: !currentCall,
+        taskComparison:
+          !currentCall ||
+          !previousCall ||
+          task(currentCall) === null ||
+          task(previousCall) === null
+            ? 'unknown'
+            : canonical(task(currentCall)) === canonical(task(previousCall))
+              ? 'same'
+              : 'different',
+        limitation: currentCall
+          ? 'Observational comparison; task and input differences limit causal attribution.'
+          : 'No current-version execution call is included in this window. Resource differences do not establish after-change execution or benefit.',
+      };
+      comparisons.push(comparison);
+    };
+    const strategy = selected.some(
+      (call) => typeof call.record.policyRevisionRef === 'string',
+    );
+    const head = strategy
+      ? await optionalFact(context.facts, 'checkpoints', context.experimentId)
+      : null;
     const ownedBy = (revision: JsonObject, binding: string): boolean =>
       Array.isArray(revision.bindings)
         ? revision.bindings.includes(binding)
@@ -650,6 +696,35 @@ export async function collectEvolutionEvidence(
       const bindingCalls = selected.filter(
         (call) => call.record.bindingId === binding,
       );
+      if (strategy) {
+        if (head?.schemaVersion !== 'rsi.strategy-head/v1') continue;
+        const currentRef = asObject(head.active).revision;
+        const previousRef = asObject(head.previous).revision;
+        if (typeof currentRef !== 'string' || typeof previousRef !== 'string')
+          continue;
+        const currentCall = bindingCalls
+          .filter((call) => call.record.policyRevisionRef === currentRef)
+          .at(-1);
+        if (!currentCall) continue;
+        const previousCall = calls
+          .filter(
+            (call) =>
+              call.record.policyRevisionRef === previousRef &&
+              call.record.bindingId === binding &&
+              matchesPrimary(call.record, options) &&
+              finished(call.record) <= finished(currentCall.record),
+          )
+          .at(-1);
+        await compare(
+          binding,
+          currentRef,
+          previousRef,
+          currentCall,
+          previousCall,
+        );
+        continue;
+      }
+      // Historical plugin snapshots used a separate revision chain for each binding.
       const latestObserved = bindingCalls.at(-1);
       const currentRef =
         options.currentRevisionRefs?.[binding] ??
@@ -726,31 +801,13 @@ export async function collectEvolutionEvidence(
             finished(call.record) <= finished(currentCall.record)),
       );
       const previousCall = priorCalls.at(-1);
-      if (currentCall && previousCall)
-        await addCall(previousCall, 'retrospective-comparison');
-      const comparison: JsonObject = {
+      await compare(
         binding,
-        revisionRef: revision.ref ?? currentRef,
-        parentRevisionRef: parent.ref ?? null,
-        callId: currentCall?.record.callId ?? null,
-        previousCallId: previousCall?.record.callId ?? null,
-        beforeExecution: previousCall ? 'available' : 'not-in-window',
-        afterExecution: currentCall ? 'available' : 'not-in-window',
-        resourceOnly: !currentCall,
-        taskComparison:
-          !currentCall ||
-          !previousCall ||
-          task(currentCall) === null ||
-          task(previousCall) === null
-            ? 'unknown'
-            : canonical(task(currentCall)) === canonical(task(previousCall))
-              ? 'same'
-              : 'different',
-        limitation: currentCall
-          ? 'Observational comparison; task and input differences limit causal attribution.'
-          : 'No current-version execution call is included in this window. Resource differences do not establish after-change execution or benefit.',
-      };
-      comparisons.push(comparison);
+        currentRef,
+        parent.ref ?? null,
+        currentCall,
+        previousCall,
+      );
       const pair = pairs.get(currentRef) ?? {
         parent,
         revision,
@@ -1078,6 +1135,8 @@ export async function collectEvolutionEvidence(
   // Keeping this space lets constrained projects retain the same parseable index.
   const indexBudget = Math.max(0, limit - bytes - wrapperBytes);
   storeDocument('context/evolution/index.json', safeText(index), indexBudget);
+  for (const id of earlierSources) included.add(id);
+  const includedCallIds = [...included];
   const payload: JsonObject = {
     experimentId: context.experimentId,
     policyScopeId,
@@ -1097,7 +1156,7 @@ export async function collectEvolutionEvidence(
       : null,
     callCount: selected.length + lateResults.length,
     callIds: primaryIds,
-    includedCallIds: [...included],
+    includedCallIds,
   };
   const ref = 'evidence-' + digest(payload);
   await persistFact(context.facts, 'evidence-views', ref, payload);
@@ -1105,6 +1164,7 @@ export async function collectEvolutionEvidence(
     ref,
     callCount: selected.length + lateResults.length,
     callIds: primaryIds,
+    includedCallIds,
   };
 }
 

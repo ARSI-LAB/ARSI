@@ -24,7 +24,7 @@ import type {
 } from '../../contracts/typescript-policy.js';
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { freezeSnapshot, json, object, string } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { validate, validateResolved } from '../../shared/schema.js';
 import { ExecutionScope } from './execution-scope.js';
 import type { Policy } from './policy.js';
 import type { PolicyExecutionOptions } from './executor.js';
@@ -165,7 +165,10 @@ export async function runStrategy(
       ...options.input,
     });
     validate(policy.inputSchema, input, 'policy.input');
-    validate(policy.configSchema, config, 'policy.config');
+    // Direct Policy.execute calls supply raw initialization config. A managed
+    // Revision already contains its complete configuration.
+    const checkConfig = host ? validateResolved : validate;
+    checkConfig(policy.configSchema, config, 'policy.config');
     validate(policy.stateSchema, state, 'policy.state');
     const once = object((working.once ??= {}));
     let resume = session(working.session);

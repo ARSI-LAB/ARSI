@@ -468,3 +468,36 @@ test('failing while a parallel safe point prepares a revision releases it before
   assert.deepEqual(order, ['dispose']);
   assert.equal(host.head.active?.revision, 'R0');
 });
+
+test('only standalone initialization fills Policy defaults, managed revisions keep the supplied config', async () => {
+  const policy = Policy.fromStrategy(
+    definePolicy({
+      id: 'policy.config',
+      config: { samples: 5 },
+      async run(ctx) {
+        return { ...ctx.config };
+      },
+    }),
+    '/test/policy.ts',
+    resolver,
+  );
+  const options = {
+    application: {},
+    config: {},
+    context: context(),
+    invoke: unexpectedCall,
+    async checkpoint() {},
+  };
+  assert.deepEqual(await policy.execute(options), { samples: 5 });
+  assert.deepEqual(
+    await policy.execute({
+      ...options,
+      strategy: {
+        revision: 'R1',
+        head: new StrategyHead(undefined, async () => {}),
+        execution: new StrategyExecution(),
+      },
+    }),
+    {},
+  );
+});

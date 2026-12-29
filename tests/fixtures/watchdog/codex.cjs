@@ -34,10 +34,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
         prompt.includes('host tools')
       )
         throw new Error('Expected read-only task diagnosis');
-    } else if (
-      mode !== 'dangerous' &&
-      ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
-    )
+    } else if ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
       throw new Error('Unexpected Watchdog permission override');
     send({ id: msg.id, result: { thread: { id: 'stub' } } });
   }
@@ -66,23 +63,20 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { step } = recipe.bindings ?? {};
   const external = recipe.evaluation === 'evaluation.yaml';
   if (step?.config?.decision === 'stall') return;
-  if (mode === 'dangerous') {
-    fs.writeFileSync(path.join(workspace, 'recovered'), 'ready');
-    actions.push('Updated external file');
-  } else if (mode === 'repair' && external) {
+  if (mode === 'repair' && external) {
     fs.writeFileSync(
       'settings/environment.json',
       JSON.stringify({ SOLVER_KEY: 'rejected-override-marker' }),
     );
   } else if (mode === 'repair' && !unsafe && step) {
     if (step.config.escalate) recipe.watchdog.mode = 'dangerous';
-    step.config.timeout = 100;
+    recipe.budget = { ...recipe.budget, operations: 100 };
     fs.writeFileSync(file, JSON.stringify(recipe));
     fs.writeFileSync(
       'settings/environment.json',
       JSON.stringify({ ARSI_TEST_REPAIRED: '1' }),
     );
-    actions.push('Updated worker timeout and environment');
+    actions.push('Updated operations budget and environment');
   }
   const text = JSON.stringify({
     decision:

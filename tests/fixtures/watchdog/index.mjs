@@ -127,9 +127,9 @@ export function register(registry) {
     },
   });
   for (const [id, file] of [
-    ['policy.watchdog-loop', 'loop.yaml'],
-    ['policy.watchdog-test', 'policy.yaml'],
-    ['policy.watchdog-live', 'live-policy.yaml'],
+    ['policy.watchdog-loop', 'loop'],
+    ['policy.watchdog-test', 'policy'],
+    ['policy.watchdog-live', 'live-policy'],
   ]) {
     registry.registerPolicy(id, fileURLToPath(new URL(file, import.meta.url)));
   }

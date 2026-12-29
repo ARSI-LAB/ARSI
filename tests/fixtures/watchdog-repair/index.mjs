@@ -23,17 +23,14 @@ export function register(registry) {
     contract: registry.contract('contract.watchdog-step'),
     configSchema: {
       type: 'object',
-      properties: { stage: { const: stage } },
+      properties: { stage: { const: 'initial' } },
       required: ['stage'],
     },
-    async create(config) {
+    async create() {
       return {
         async execute(input, ctx) {
           if (input.name === 'evaluate') {
-            await appendFile(
-              join(ctx.rootDirectory, 'attempts'),
-              config.stage + '\n',
-            );
+            await appendFile(join(ctx.rootDirectory, 'attempts'), stage + '\n');
             if (!existsSync(join(ctx.rootDirectory, 'ready')))
               throw new Error('Test service unavailable');
           }
@@ -54,8 +51,8 @@ export function register(registry) {
           const path = join(directory, 'recipe.yaml');
           const recipe = JSON.parse(await readFile(path, 'utf8'));
           if (recipe.id === 'schema') delete recipe.application;
-          else if (recipe.bindings.step.config.stage === 'initial') {
-            recipe.bindings.step.config.stage = 'repaired';
+          else if (!recipe.budget) {
+            recipe.budget = { operations: 100 };
             await writeFile(
               join(directory, 'environment.json'),
               JSON.stringify({ ARSI_TEST_WATCHDOG_PRIVATE_STAGE: 'repaired' }),

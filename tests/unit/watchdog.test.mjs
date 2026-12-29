@@ -131,7 +131,7 @@ test('Repair preserves native permissions and overrides only the diagnostic dead
     'false',
   );
   assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
-  assert.equal(result.recipe.bindings.step.config.timeout, 100);
+  assert.equal(result.recipe.budget.operations, 100);
   assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), recipe);
 });
@@ -196,9 +196,9 @@ test('An unknown terminal call cannot continue', async (t) => {
   assert.equal(incident.outcome, 'blocked');
 });
 
-test('A crash during a call restarts from the checkpoint and confirms the interrupted receipt', async (t) => {
+test('Retry after a confirmed failure resumes from the checkpoint and records progress in Memory', async (t) => {
   const { manager, run, root } = await watchdogFixture(t, {
-    step: step('crash'),
+    step: step('retry'),
     memory: { configFile: './memory.yaml' },
   });
   await writeFile(
@@ -207,18 +207,18 @@ test('A crash during a call restarts from the checkpoint and confirms the interr
   );
   assert.equal((await run()).status, 'succeeded');
   const incident = await onlyIncident(manager);
-  assert.equal(incident.trigger, 'process-exit');
+  assert.equal(incident.trigger, 'call-failed');
   assert.equal(incident.decision, 'retry');
   assert.equal(incident.outcome, 'succeeded');
   assert.deepEqual(incident.actions, []);
   assert.equal(incident.settings, undefined);
-  assert.equal(incident.replayProgress, 'previous calls succeeded');
+  assert.equal(incident.replayProgress, 'experiment completed');
   const dir = join(manager.directory, 'experiments/wd/memory/sessions/default');
   const index = await readFile(join(dir, 'index.md'), 'utf8');
   assert.equal(index.match(/\| WatchDogMemory \|/g)?.length, 1);
   assert.match(
     index,
-    /WatchDogMemory \| W1 .*retry .*succeeded .*previous calls succeeded/,
+    /WatchDogMemory \| W1 .*retry .*succeeded .*experiment completed/,
   );
   const { refs } = JSON.parse(await readFile(join(dir, 'refs.json'), 'utf8'));
   assert.deepEqual(refs.W1, { type: 'incident', incidentId: incident.id });
@@ -228,14 +228,14 @@ test('A crash during a call restarts from the checkpoint and confirms the interr
   );
 });
 
-async function memoryFixture(t, config = {}, triggerStep = 'second') {
+async function memoryFixture(t, config = {}, trigger = 'policy-completed') {
   const fixture = await watchdogFixture(t, {
     memory: { configFile: './memory.yaml' },
   });
   await writeFile(
     join(fixture.root, 'memory.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: triggerStep },
+      trigger: { on: trigger },
       evidence: { view: 'execution' },
       implementation: { ref: 'test.watchdog-memory', config },
     }),
@@ -278,7 +278,7 @@ test('Two handled Memory call failures trigger only evolution diagnosis', async 
   const { root, run, manager } = await memoryFixture(
     t,
     { failCall: true },
-    'first',
+    'session-completed',
   );
   assert.equal((await run()).status, 'succeeded');
   const incident = await onlyIncident(manager);
@@ -290,24 +290,19 @@ test('Two handled Memory call failures trigger only evolution diagnosis', async 
   );
 });
 
-test('Dangerous recovery after a crash uses a fresh worker even with unchanged settings', async (t) => {
+test('A worker crash cannot repeat a Strategy operation whose result is unknown', async (t) => {
   const { manager, run, root } = await watchdogFixture(t, {
-    watchdog: { mode: 'dangerous' },
     step: step('crash', 'retry'),
   });
-  const record = await run();
-  assert.equal(record.status, 'succeeded');
-  const diagnostic = JSON.parse(
-    await readFile(join(root, 'diagnostic-worker.json'), 'utf8'),
-  );
-  assert.equal(diagnostic.sandbox, 'danger-full-access');
-  assert.notEqual(record.output.pid, diagnostic.pid);
-  assert.equal(await readFile(join(root, 'recovered'), 'utf8'), 'ready');
+  await assert.rejects(run(), /unconfirmed outcome/);
   const incident = await onlyIncident(manager);
-  assert.equal(incident.mode, 'dangerous');
-  assert.deepEqual(incident.changedFields, []);
-  assert.deepEqual(incident.actions, ['Updated external file']);
-  assert.equal(incident.replayProgress, 'previous calls succeeded');
+  assert.equal(incident.trigger, 'process-exit');
+  assert.equal(incident.decision, 'retry');
+  assert.equal(incident.outcome, 'blocked');
+  assert.equal(
+    await readFile(join(root, 'business.log'), 'utf8'),
+    'prepare\nevaluate\n',
+  );
 });
 
 test('Repair cannot promote its own snapshot to dangerous', async (t) => {
@@ -327,14 +322,14 @@ test('Repair cannot promote its own snapshot to dangerous', async (t) => {
   );
 });
 
-test('Dangerous changes require retry instead of continuing a stale worker', async (t) => {
-  const { manager, run } = await watchdogFixture(t, {
+test('An unsupported Watchdog mode is rejected before business execution', async (t) => {
+  const { run, root } = await watchdogFixture(t, {
     watchdog: { mode: 'dangerous' },
-    live: true,
-    step: step('handled', 'continue'),
   });
-  await assert.rejects(run(), /restart after external changes/);
-  assert.equal((await onlyIncident(manager)).outcome, 'blocked');
+  await assert.rejects(run(), /watchdog.*mode/i);
+  await assert.rejects(readFile(join(root, 'business.log')), {
+    code: 'ENOENT',
+  });
 });
 
 for (const repeated of [false, true]) {
@@ -350,11 +345,8 @@ for (const repeated of [false, true]) {
       await writeFile(
         join(root, 'reflection.yaml'),
         JSON.stringify({
-          trigger: repeated
-            ? { on: 'loop', every: 1 }
-            : { on: 'after-step', step: 'first', every: 1 },
+          trigger: { on: 'session-completed', every: 1 },
           evidence: { includeBindings: ['step'] },
-          targets: { triggers: ['reflection'] },
           goal: './goal.md',
           implementation: { ref: 'test.watchdog-reflection', config: {} },
         }),

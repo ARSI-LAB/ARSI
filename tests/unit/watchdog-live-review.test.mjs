@@ -114,28 +114,18 @@ test(
       live: true,
       step: { plugin: 'test.listener-step' },
     });
-    const slowStarted = Promise.withResolvers();
-    const lateRequested = Promise.withResolvers();
     const entered = [];
     runtime.registry.registerOperation({
       id: 'test.listener-step',
       contract: runtime.registry.get('test.watchdog-step').contract,
       configSchema: { type: 'object' },
       async create(_config, instance) {
-        instance.event.on(
-          'rsi/policy-step-completed',
-          async ({ stepPath }, ctx) => {
-            if (stepPath === 'steps/first')
-              await ctx.invoke('step', { name: 'slow' });
-            if (stepPath === 'steps/second') {
-              lateRequested.resolve();
-              await ctx.invoke('step', { name: 'late' });
-            }
-          },
-        );
         instance.event.on('rsi/call-failed', async (_event, ctx) => {
-          // This listener is awaited by the admitted parent.
-          await ctx.invoke('step', { name: 'failure-handler' });
+          // The admitted parent awaits both descendants before the next Strategy call.
+          await Promise.all([
+            ctx.invoke('step', { name: 'slow' }),
+            ctx.invoke('step', { name: 'failure-handler' }),
+          ]);
         });
         return {
           async execute({ name }, ctx) {
@@ -143,12 +133,10 @@ test(
             if (name === 'optional')
               throw new OperationRejectedError('Optional result unavailable');
             if (name === 'slow') {
-              slowStarted.resolve();
-              await lateRequested.promise;
+              await setImmediate();
               await ctx.invoke('step', { name: 'child-of-slow' });
             }
             if (name === 'evaluate') {
-              await slowStarted.promise;
               await assert.rejects(
                 ctx.invoke('step', { name: 'optional' }),
                 OperationRejectedError,
@@ -172,7 +160,6 @@ test(
           'succeeded',
           name,
         );
-      assert.equal(entered.includes('late'), false);
       assert.equal(entered.includes('next'), false);
       throw Error('Watchdog retry');
     });
@@ -190,7 +177,6 @@ test(
     });
     await assert.rejects(run, /Watchdog retry/);
     assert.equal(inspections, 1);
-    assert.equal(entered.includes('late'), false);
     assert.equal(entered.includes('next'), false);
   },
 );

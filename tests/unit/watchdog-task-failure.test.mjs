@@ -67,7 +67,7 @@ for (const scenario of ['task-only', 'task-retry']) {
   test('Watchdog retry checks actual call replay: ' + scenario, async (t) => {
     const { root, manager, run } = await watchdogFixture(t, {
       live: true,
-      watchdog: { mode: 'dangerous' },
+      watchdog: { mode: 'repair' },
       step: {
         plugin: 'test.watchdog-step',
         config: { scenario, decision: 'retry' },
@@ -80,12 +80,9 @@ for (const scenario of ['task-only', 'task-retry']) {
     const diagnostic = JSON.parse(
       await readFile(join(root, 'diagnostic-worker.json'), 'utf8'),
     );
-    assert.equal(
-      diagnostic.sandbox,
-      committed ? 'read-only' : 'danger-full-access',
-    );
+    assert.equal(diagnostic.sandbox, committed ? 'read-only' : undefined);
     if (!committed) {
-      assert.equal(await readFile(join(root, 'recovered'), 'utf8'), 'ready');
+      assert.ok(diagnostic.pid);
       const calls = await manager.facts.list('calls');
       const next = calls.find((call) => call.input.name === 'next');
       assert.ok(next.output.pid);
@@ -103,7 +100,7 @@ for (const scenario of ['task-only', 'task-retry']) {
     );
     assert.equal(
       incident.replayProgress,
-      committed ? undefined : 'previous calls succeeded',
+      committed ? undefined : 'experiment completed',
     );
     assert.equal(
       (await readFile(join(root, 'business.log'), 'utf8'))
@@ -114,10 +111,10 @@ for (const scenario of ['task-only', 'task-retry']) {
   });
 }
 
-test('Dangerous Watchdog inspects a committed result without repairs or replay', async (t) => {
+test('Watchdog in repair mode inspects a committed result without repairs or replay', async (t) => {
   const { root, manager, run } = await watchdogFixture(t, {
     live: true,
-    watchdog: { mode: 'dangerous' },
+    watchdog: { mode: 'repair' },
     step: {
       plugin: 'test.watchdog-step',
       config: { scenario: 'task-only', decision: 'continue' },
@@ -131,7 +128,6 @@ test('Dangerous Watchdog inspects a committed result without repairs or replay',
   assert.equal(incident.outcome, 'continued');
   assert.deepEqual(incident.actions, []);
   assert.equal(incident.candidateSettings, undefined);
-  await assert.rejects(readFile(join(root, 'recovered')), { code: 'ENOENT' });
   assert.equal(
     (await readFile(join(root, 'business.log'), 'utf8'))
       .split('\n')

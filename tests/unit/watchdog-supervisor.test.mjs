@@ -102,6 +102,7 @@ async function experiment(t, scenario, extension, mode = 'basic') {
   const path = join(root, 'recipe.yaml');
   const declaration = {
     schemaVersion: 'rsi.recipe/v1',
+    policyExecution: { trust: 'strategy' },
     id: 'wd',
     watchdog: { mode, agentRef: 'agent', promptFile: 'instructions.md' },
     memory: false,
@@ -210,7 +211,7 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
   const pid = await trackChild(t, join(root, 'descendant'));
   const result = await pending;
   assert.equal(result.status, 'succeeded');
-  assert.equal(result.recipe.bindings.step.config.timeout, 100);
+  assert.equal(result.recipe.budget.operations, 100);
   const definition = await manager.facts.read('definitions', 'wd');
   assert.equal(definition.recipeSourcePath, join(root, 'recipe.yaml'));
   process.kill(pid, 0);
@@ -290,10 +291,11 @@ test('Cancellation after a recorded retry finalizes the incident and explicit re
   assert.equal(incidents[0].outcome, 'cancelled');
   assert.ok(incidents[0].finishedAt);
   assert.equal(await read('business.log'), 'prepare\nevaluate\n');
-  declaration.bindings.step.config.scenario = 'healthy';
-  declaration.bindings.agent.config.executable = join(root, 'absent-agent');
+  declaration.budget = { operations: 200 };
   await writeFile(path, JSON.stringify(declaration));
-  assert.equal((await run({ resume: true })).status, 'succeeded');
+  const resumed = await run({ resume: true });
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(resumed.recipe.budget.operations, 200);
   assert.equal(await read('diagnosis.log'), 'call-failed\n');
   assert.equal(await read('business.log'), 'prepare\nevaluate\nevaluate\n');
 });

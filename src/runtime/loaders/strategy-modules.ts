@@ -21,8 +21,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import type { StrategyDependencyPermission } from '../../contracts/recipe.js';
+import type { JsonObject } from '../../contracts/json.js';
 import type { FileTreeArtifact } from '../../contracts/models/file-tree.js';
-import { object, string, digest } from '../../shared/json.js';
+import { canonical, object, string, digest } from '../../shared/json.js';
 import { exists, strategyFile } from './strategy-files.js';
 
 const execute = promisify(execFile);
@@ -40,8 +41,50 @@ const dependencyFields = [
   'optionalDependencies',
   'peerDependencies',
 ];
-function packages(text: string): [string, string][] {
-  const manifest = object(JSON.parse(text), 'Strategy package.json');
+
+function packageManifest(
+  tree: FileTreeArtifact,
+  entry: string,
+): JsonObject | undefined {
+  const file = packageFile(tree, entry, 'package.json');
+  return file
+    ? object(
+        JSON.parse(Buffer.from(file.base64, 'base64').toString('utf8')),
+        'Strategy package.json',
+      )
+    : undefined;
+}
+
+function installationInputs(manifest?: JsonObject): string {
+  // Keep unknown installer settings and the order of conditional imports/exports.
+  const fields = { ...manifest };
+  for (const key of [
+    'description',
+    'keywords',
+    'license',
+    'author',
+    'contributors',
+    'homepage',
+    'repository',
+    'bugs',
+    'funding',
+    'private',
+    'version',
+  ])
+    delete fields[key];
+  // A package can resolve imports of its own name through its exports.
+  if (fields.exports === undefined) delete fields.name;
+  return JSON.stringify(
+    Object.keys(fields)
+      .sort()
+      .map((key) => [
+        key,
+        dependencyFields.includes(key) ? canonical(fields[key]) : fields[key],
+      ]),
+  );
+}
+
+function packages(manifest: JsonObject): [string, string][] {
   const packages: [string, string][] = [];
   for (const group of dependencyFields)
     for (const [name, spec] of Object.entries(object(manifest[group] ?? {}))) {
@@ -63,21 +106,24 @@ export function checkDependencyEdit(
   permission: StrategyDependencyPermission,
   prior?: FileTreeArtifact,
 ): { frozen: boolean } {
-  const manifest = packageFile(tree, entry, 'package.json');
+  const declared = packageManifest(tree, entry);
   const lock = packageFile(tree, entry, 'pnpm-lock.yaml');
-  const changed =
-    prior &&
-    ['package.json', 'pnpm-lock.yaml'].find(
-      (name) =>
-        packageFile(tree, entry, name)?.base64 !==
-        packageFile(prior, entry, name)?.base64,
-    );
+  let changed: string | undefined;
+  if (prior) {
+    if (lock?.base64 !== packageFile(prior, entry, 'pnpm-lock.yaml')?.base64)
+      changed = 'pnpm-lock.yaml';
+    else if (
+      installationInputs(declared) !==
+      installationInputs(packageManifest(prior, entry))
+    )
+      changed = 'package.json';
+  }
   if (permission === 'locked' && changed)
     throw new Error(
       'permissions.dependencies: locked cannot change ' + changed,
     );
   const frozen = permission === 'locked' || !!(prior && !changed && lock);
-  if (!manifest) return { frozen };
+  if (!declared) return { frozen };
   if (
     permission !== 'unrestricted' &&
     packageFile(tree, entry, 'pnpm-workspace.yaml')
@@ -85,9 +131,7 @@ export function checkDependencyEdit(
     throw new Error(
       'permissions.dependencies: pnpm-workspace.yaml requires unrestricted installation',
     );
-  const deps = packages(
-    Buffer.from(manifest.base64, 'base64').toString('utf8'),
-  );
+  const deps = packages(declared);
   if (deps.length && permission === 'locked' && !lock)
     throw new Error('permissions.dependencies: locked requires pnpm-lock.yaml');
   if (permission === 'locked') {
@@ -107,9 +151,6 @@ export function checkDependencyEdit(
     }
   }
   if (permission === 'registry') {
-    const declared = object(
-      JSON.parse(Buffer.from(manifest.base64, 'base64').toString('utf8')),
-    );
     if (declared.pnpm || declared.resolutions || declared.devEngines)
       throw new Error(
         'permissions.dependencies: registry cannot override package resolution',
@@ -144,12 +185,9 @@ export async function installStrategyPackages(
   frozen: boolean,
   signal?: AbortSignal,
 ): Promise<void> {
-  const manifest = packageFile(tree, entry, 'package.json');
+  const manifest = packageManifest(tree, entry);
   if (!manifest) return;
-  if (
-    !packages(Buffer.from(manifest.base64, 'base64').toString('utf8')).length &&
-    !packageFile(tree, entry, 'pnpm-lock.yaml')
-  )
+  if (!packages(manifest).length && !packageFile(tree, entry, 'pnpm-lock.yaml'))
     return;
   const args = [
     'install',
@@ -288,7 +326,7 @@ export async function bundleStrategy(
   const hasBindings = await exists(join(directory, 'bindings.ts'));
   const manifest = join(directory, 'package.json');
   const declared = (await exists(manifest))
-    ? new Map(packages(await readFile(manifest, 'utf8')))
+    ? new Map(packages(object(JSON.parse(await readFile(manifest, 'utf8')))))
     : new Map<string, string>();
   const result = await build({
     absWorkingDir: directory,

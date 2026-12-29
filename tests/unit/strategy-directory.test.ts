@@ -314,6 +314,62 @@ test('dependency changes require permissions and a local package installs only i
   });
 });
 
+test('locked revisions can edit package metadata and formatting without changing installation or resolution', async (t) => {
+  const { directory, registry, runtimeDirectory, load } = await setup(t);
+  const { loadStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'policy.test',async run(){return {}}}",
+  );
+  const file = join(directory, 'package.json');
+  const imports = { '#helper': { node: './node.js', default: './other.js' } };
+  const scripts = { test: 'node --test' };
+  await writeFile(
+    file,
+    JSON.stringify({ imports, scripts, description: 'old' }),
+  );
+  const initial = await load();
+  await writeFile(
+    join(directory, 'config.json'),
+    JSON.stringify({ policy: {}, bindings: {} }),
+  );
+  const revise = () =>
+    loadStrategyDirectory(directory, registry, {
+      trust: 'strategy',
+      runtimeDirectory,
+      parent: initial.strategySource,
+    });
+  const metadata = {
+    description: 'new',
+    license: 'Apache-2.0',
+    scripts,
+    imports,
+  };
+  await writeFile(file, JSON.stringify(metadata, null, 2));
+  const accepted = await revise();
+  t.after(() => accepted.registry.dispose());
+  assert.equal(accepted.policy.id, 'policy.test');
+
+  for (const change of [
+    { dependencies: { sample: 'file:./other' } },
+    { scripts: { postinstall: 'node install.cjs' } },
+    { pnpm: { overrides: { sample: '1.0.0' } } },
+    { packageManager: 'pnpm@10.0.0' },
+    { imports: { '#helper': { default: './other.js', node: './node.js' } } },
+  ]) {
+    await writeFile(file, JSON.stringify({ ...metadata, ...change }));
+    await assert.rejects(revise(), /locked cannot change package.json/);
+  }
+  await writeFile(file, JSON.stringify(metadata));
+  await writeFile(
+    join(directory, 'pnpm-lock.yaml'),
+    'lockfileVersion: "9.0"\n',
+  );
+  await assert.rejects(revise(), /locked cannot change pnpm-lock.yaml/);
+});
+
 test('local declarations cannot bind a system component through another name or use a host dependency', async (t) => {
   const { directory, load } = await setup(t);
   const path = join(directory, 'policy.ts');

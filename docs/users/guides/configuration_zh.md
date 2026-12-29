@@ -168,7 +168,7 @@ Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数�
 
 Runtime 将完整生效配置写入 `policy.ts` 旁的 `config.json`。`policy` 保存策略配置，`bindings` 下的每个绑定包含 `plugin` 和 `config`。本地插件使用 `local.<id>`，已注册插件使用注册 ID。修改导出的 Strategy 或 Reflection 草稿时，直接编辑 `config.json`。TypeScript 和 Schema 默认值仅用于初始化，删除的配置项不会自动补回。更换实现时同步调整绑定和配置。本地资源必须位于导出的目录树内。
 
-在 Strategy 自己的 `package.json` 内声明 npm 依赖。Node.js 内置模块和 `arsi/policy` 无需声明。默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
+在 Strategy 自己的 `package.json` 内声明 npm 依赖。Node.js 内置模块和 `arsi/policy` 无需声明。默认的 `locked` 模式按冻结的 `pnpm-lock.yaml` 安装。后续修订可以调整 `package.json` 的格式，修改描述、许可证等元数据。依赖声明、来源、解析设置、脚本和锁文件必须保持不变。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
 
 ### 独立验收
 

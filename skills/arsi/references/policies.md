@@ -16,9 +16,9 @@ Policies use `rsi.policy/v1`. `input_schema` must describe an object; `steps`, `
 
 ## Complete runnable Policy
 
-Use [policy.yaml](../assets/minimal/policy.yaml) with its complete [Recipe](../assets/minimal/recipe.yaml) and extension registration. It measures the baseline, keeps the candidate/measurement pair in declared state, proposes in a bounded loop, evaluates only created candidates and retains the selector's paired output. A second fixed proposal returns no-change; zero rounds return the measured baseline. Follow [quickstart](quickstart.md) for all execution assets.
+Use [policy.yaml](../examples/minimal/policy.yaml) with its complete [Recipe](../examples/minimal/recipe.yaml) and extension registration. It measures the baseline, keeps the candidate/measurement pair in declared state, proposes in a bounded loop, evaluates only created candidates and retains the selector's paired output. A second fixed proposal returns no-change; zero rounds return the measured baseline. Follow [quickstart](quickstart.md) for all execution assets.
 
-The Policy explicitly maps `input.candidateRef` from `${{ application.initialCandidate }}`. Explicit Recipe input overrides that mapping. [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) attaches Memory and Reflection; copy and register its optional resources as described in [advanced capabilities](advanced.md).
+The Policy explicitly maps `input.candidateRef` from `${{ application.initialCandidate }}`. Explicit Recipe input overrides that mapping. [evolution-recipe.yaml](../examples/evolution/evolution-recipe.yaml) attaches Memory and Reflection; copy and register its optional resources as described in [advanced capabilities](advanced.md).
 
 ## Steps, scopes and output
 

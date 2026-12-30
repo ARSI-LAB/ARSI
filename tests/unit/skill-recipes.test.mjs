@@ -37,7 +37,7 @@ test('paired repeats rejects comparison drift within each split and keeps splits
   await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
   const file = join(root, 'policy.ts');
   await cp(
-    'skills/arsi/assets/policies/harness/paired-repeats/policy.ts',
+    'skills/arsi/examples/policies/harness/paired-repeats/policy.ts',
     file,
   );
   compileTypescript(await readFile(file, 'utf8'));
@@ -127,9 +127,9 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
     ],
   ]) {
     const dir = join(root, name);
-    await cp('skills/arsi/assets/minimal', dir, { recursive: true });
+    await cp('skills/arsi/examples/minimal', dir, { recursive: true });
     if (name !== 'minimal')
-      await cp(join('skills/arsi/assets', name), dir, { recursive: true });
+      await cp(join('skills/arsi/examples', name), dir, { recursive: true });
     const runtime = await createRuntime({
       rootDirectory: dir,
       homeDirectory: false,
@@ -162,7 +162,7 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
 async function policyCaseFixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'arsi-skill-cases-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  await cp('skills/arsi/assets/minimal', root, { recursive: true });
+  await cp('skills/arsi/examples/minimal', root, { recursive: true });
   const runtime = await createRuntime({
     rootDirectory: root,
     homeDirectory: false,
@@ -317,7 +317,7 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
   );
 });
 
-test('adaptive and reliability examples resume within their caps and only diagnose volatile development runs', async (t) => {
+test('adaptive and reliability examples resume within their caps and compare trajectories only for volatile runs', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-repeats-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(
@@ -332,7 +332,7 @@ test('adaptive and reliability examples resume within their caps and only diagno
   for (const name of ['adaptive-repeats', 'reliability-guided-search']) {
     const file = join(root, name + '.ts');
     await cp(
-      'skills/arsi/assets/policies/harness/' + name + '/policy.ts',
+      'skills/arsi/examples/policies/harness/' + name + '/policy.ts',
       file,
     );
     const { declaration } = compileTypescript(await readFile(file, 'utf8'));
@@ -348,7 +348,13 @@ test('adaptive and reliability examples resume within their caps and only diagno
         config: {
           ...policy.config,
           goal: 'Improve',
-          tasks: 'dev',
+          ...(reliability
+            ? {
+                dataset: { trainTaskIds: ['dev'] },
+                minRange: 0.1,
+                itemMetric: 'score',
+              }
+            : { tasks: 'dev' }),
           rounds: 1,
           maxPairs: 3,
         },
@@ -361,22 +367,29 @@ test('adaptive and reliability examples resume within their caps and only diagno
           }
           if (binding === 'verifier') {
             diagnoses++;
+            const first = diagnoses === 1;
+            const refs = first ? ['m1'] : volatile ? ['m2'] : ['m2', 'm3'];
             assert.deepEqual(input.subject, {
               candidateRef: 'base',
-              measurementRefs: ['m2'],
+              measurementRefs: refs,
             });
-            assert.deepEqual(input.comparisons.previous, {
-              candidateRef: 'base',
-              measurementRefs: ['m1'],
-            });
-            return { trainingAnalysis: { evidenceRefs: ['m2', 'm1'] } };
+            if (!first && volatile) {
+              assert.deepEqual(input.comparisons?.previous, {
+                candidateRef: 'base',
+                measurementRefs: ['m1'],
+              });
+            } else {
+              assert.equal(input.comparisons, undefined);
+            }
+            return {
+              trainingAnalysis: {
+                evidenceRefs: input.comparisons ? [...refs, 'm1'] : refs,
+              },
+            };
           }
           if (binding === 'proposer') {
             proposals++;
-            assert.equal(
-              !!input.observations?.trainingAnalysis,
-              reliability && volatile,
-            );
+            assert.equal(!!input.observations?.trainingAnalysis, reliability);
             return { status: 'created', candidateRef: 'edit' };
           }
           assert.equal(binding, 'selector');
@@ -415,7 +428,7 @@ test('adaptive and reliability examples resume within their caps and only diagno
       assert.equal(result.candidateRef, blocked ? 'base' : 'edit');
       assert.equal(result.decision, 'development-only');
       assert.equal(proposals, 1);
-      assert.equal(diagnoses, Number(reliability && volatile));
+      assert.equal(diagnoses, reliability ? 2 : 0);
       assert.equal(
         evaluations,
         volatile ? (reliability ? 7 : blocked ? 5 : 9) : 5,

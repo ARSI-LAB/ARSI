@@ -6,7 +6,7 @@ This guide covers three ways to provide skills: to a coding Agent, to the evalua
 
 ## Give a coding Agent the ARSI skill
 
-Install the `arsi` CLI and put the complete [ARSI skill directory](../../../skills/arsi/SKILL.md) in your Agent's skill location. Keep `SKILL.md`, `references/` and `assets/` together. The project needs no ARSI checkout. Use a CLI and Skill from the same build.
+Install the `arsi` CLI and put the complete [ARSI skill directory](../../../skills/arsi/SKILL.md) in your Agent's skill location. Keep `SKILL.md`, `references/` and `examples/` together. The project needs no ARSI checkout. Use a CLI and Skill from the same build.
 
 Start with a symptom, such as “Our support staff keep reassigning tickets. Can we try a better way using last week's tickets?” The Agent can inspect authorized examples and ask whether tickets go to the wrong team or stay unassigned. Agree on the outcome, unacceptable regressions and editable copies.
 
@@ -18,12 +18,10 @@ The assistant [selects components](../../../skills/arsi/references/plugin-select
 
 ### Try the offline starter
 
-In a new working directory, inspect the installed capabilities and export into a new directory. This example needs no model or network access. The export includes YAML and TypeScript examples. The commands below select `recipe-ts.yaml`. TypeScript and extensions execute inside ARSI. Review and trust the files before loading them.
+Read Policy and Recipe files directly from the installed Skill’s `examples/` directory. Set `SKILL_DIR` to the absolute directory containing `SKILL.md`. In a fresh workspace, copy the offline example and use `recipe-ts.yaml`. No model or network is required. TypeScript and extensions execute inside ARSI. Review and trust the files before loading them.
 
 ```sh
-arsi list recipes
-arsi recipe schema
-arsi recipe export recipe.skill-search --to demo
+mkdir demo && cp -R "${SKILL_DIR:?}/examples/minimal/." demo/
 arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
@@ -32,7 +30,7 @@ arsi show demo-01 --summary
 arsi measurements demo-01
 ```
 
-The catalog gives each starter's description, Policy input and output schemas, budget and plugin directories. For other starters use the returned Recipe path and repeat `--plugin-dir` for each returned directory. Review unchecked diagnostics. The offline example measures a text predicate going from 0 to 1. It demonstrates execution only.
+For other examples, copy the supporting files as directed and repeat `--plugin-dir` for each extension directory. Review unchecked diagnostics. The offline example measures a text predicate going from 0 to 1. It demonstrates execution only.
 
 `arsi recipe inspect` loads and validates the Recipe, showing resolved bindings, Policy ID and digest, budgets, Watchdog mode and enabled evolution modules. It omits plugin configuration and input data. Review local files for model, data scope and concurrency. Inspection skips diagnostics and evaluations. Load only trusted extensions because loading can execute code. Full `doctor` checks may start native tools, probe networks or prepare images. Verify authorization first.
 

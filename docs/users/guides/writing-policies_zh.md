@@ -104,7 +104,7 @@ arsi policy check policy.ts
 arsi policy check policy.ts --recipe recipe.yaml
 ```
 
-第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。这两条命令默认不执行 Policy 或调用 Agent。在第二条命令中加 `--cases policy-cases.yaml` 会执行可信的 TypeScript Policy，用[示例输入和预期结果](../../../skills/arsi/assets/minimal/policy-cases.yaml)检查决策分支。
+第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。这两条命令默认不执行 Policy 或调用 Agent。在第二条命令中加 `--cases policy-cases.yaml` 会执行可信的 TypeScript Policy，用[示例输入和预期结果](../../../skills/arsi/examples/minimal/policy-cases.yaml)检查决策分支。
 
 ## YAML Policy 文件包含什么
 

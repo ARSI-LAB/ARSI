@@ -531,6 +531,7 @@ export function register(registry) {
       'agent.opencode',
       'agent.pi',
       'agent.trae',
+      'analyzer.metric',
       'application.harness',
       'application.inference',
       'application.kernel',

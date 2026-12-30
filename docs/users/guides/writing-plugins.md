@@ -299,7 +299,7 @@ Runtime finds plugins by registered ID. Creating a file or adding an ID to a Rec
      - Point the option at the extension directory containing `index.mjs`; relative paths resolve against the command's working directory.
      - The CLI loads user-level extensions first, then explicit directories in argument order.
 
-The loader also supplies the public `arsi/contracts` exports as the second argument to `register(registry, contracts)`. Extensions that only take the registry still work. For a CLI-only project, pass `contracts.proposerContract` or `contracts.typedArtifact` into local factories instead of resolving an ARSI package from the project. See the [offline extension](../../../skills/arsi/assets/minimal/extension/index.mjs). Supply any additional dependencies separately. Only load trusted directories because registration executes code.
+The loader also supplies the public `arsi/contracts` exports as the second argument to `register(registry, contracts)`. Extensions that only take the registry still work. For a CLI-only project, pass `contracts.proposerContract` or `contracts.typedArtifact` into local factories instead of resolving an ARSI package from the project. See the [offline extension](../../../skills/arsi/examples/minimal/extension/index.mjs). Supply any additional dependencies separately. Only load trusted directories because registration executes code.
 
 #### When you need a new contract
 

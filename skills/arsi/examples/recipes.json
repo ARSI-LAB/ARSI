@@ -3,17 +3,17 @@
   {
     "pack": "evolution",
     "file": "model-recipe.yaml",
-    "policyFile": "model-policy.yaml"
+    "policyFile": "evolution.yaml"
   },
   {
     "pack": "evolution",
     "file": "memory-recipe.yaml",
-    "policyFile": "memory-policy.yaml"
+    "policyFile": "evolution.yaml"
   },
   {
     "pack": "evolution",
     "file": "reflection-recipe.yaml",
-    "policyFile": "reflection-policy.yaml"
+    "policyFile": "evolution.yaml"
   },
   {
     "pack": "evolution",

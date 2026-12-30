@@ -28,7 +28,7 @@ Execution context also supplies `experimentId`, `callId`, `bindingId`, `idempote
 
 A custom Application initializes with `const artifactRef = await context.artifacts.capture(baselineDirectory); const ref = await context.recordCandidate(artifactRef, null);` and returns `{ action: 'initialize', initialCandidateRef: ref, target, capabilities }`. That custom Application owns target validation. Do not use this shortcut in a proposer to bypass the chosen Application's target checks.
 
-The complete [proposer](../assets/minimal/extension/operations.mjs) demonstrates the regular edit flow: read parent → `workspaces.create(parent.artifactRef, input.parent)` → write permitted files → `application({ action: 'commit', parentCandidateRef, editRef: workspace.ref })` → release workspace in finally. `editRef` is a workspace reference, not an artifact reference or path. Preserve `created` vs `no-change` and nullable diffRef.
+The complete [proposer](../examples/minimal/extension/operations.mjs) demonstrates the regular edit flow: read parent → `workspaces.create(parent.artifactRef, input.parent)` → write permitted files → `application({ action: 'commit', parentCandidateRef, editRef: workspace.ref })` → release workspace in finally. `editRef` is a workspace reference, not an artifact reference or path. Preserve `created` vs `no-change` and nullable diffRef.
 
 Applications support `initialize`, `validate`, `commit`, `acquire`, and `release`. Use `validate` to check a captured `artifactRef` against `parentCandidateRef` and optional `editConstraints` before committing the workspace. Success returns `{ action: 'validate' }`.
 
@@ -38,7 +38,7 @@ Applications support `initialize`, `validate`, `commit`, `acquire`, and `release
 
 Plan the user-facing report before scoring. For a requested breakdown, record one item per reporting unit with a stable, non-sensitive ID and numeric metrics. Use actual task results. Keep aggregate metrics on the measurement for selection. The assistant can retrieve these through [public queries](cli.md#report-from-public-results) without knowing how artifacts are stored. Use a count of violations with a zero maximum in `selector.metric` when that expresses a hard rule. Keep metric definitions and comparison conditions identical within each comparison.
 
-Use the complete public-only [evaluator implementation](../assets/minimal/extension/operations.mjs) as the minimal legal example. Use `typedArtifact`, validation helpers and measurement schemas from the second argument to `register(registry, contracts)`. A Node consumer with a local package can also import `arsi/contracts`.
+Use the complete public-only [evaluator implementation](../examples/minimal/extension/operations.mjs) as the minimal legal example. Use `typedArtifact`, validation helpers and measurement schemas from the second argument to `register(registry, contracts)`. A Node consumer with a local package can also import `arsi/contracts`.
 
 A Measurement is not `{ score }`. Supply `schemaVersion: rsi.measurement/v1`, current experiment/call IDs, candidateRef, evaluator `{ pluginId, implementationDigest }`, timestamps, status, coverage, comparisonKey, typed conditions/provenance/profile, metric map, itemsRef, evidenceIndexRef, diagnosticsRef and extensions. Manager creates `ref`; do not manufacture one. Every referenced artifact must exist. `typedArtifact(schemaId, schema, ref)` computes the descriptor's schema digest; it does not validate payload contents for you.
 

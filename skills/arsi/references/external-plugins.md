@@ -44,4 +44,4 @@ Builtins register first, then home extensions, then explicit directories in argu
 
 All commands share loading, including Web startup. Load the required extension directories for doctor, run, and retry. Retry permits compatible implementation and configuration changes. This is startup loading; changing files does not reload a running experiment.
 
-A complete working extension is included at [extension/index.mjs](../assets/minimal/extension/index.mjs).
+A complete working extension is included at [extension/index.mjs](../examples/minimal/extension/index.mjs).

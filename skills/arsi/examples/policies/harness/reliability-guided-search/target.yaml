@@ -1,0 +1,8 @@
+schemaVersion: rsi.target/v1
+id: target.office-delivery
+entries:
+  - path: skills/office-delivery/SKILL.md
+    kind: file
+    description: Reusable DSH instructions for checking office deliverables.
+    changes: [modify]
+    content: { encoding: utf-8, minBytes: 1, maxBytes: 4096 }

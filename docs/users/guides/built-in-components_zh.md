@@ -49,6 +49,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Evaluator   | `evaluator.operatorbench`                       | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。             |
 | Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。 |
 | Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                     | 在搜索结束后执行严格提升的发布门禁。         |
+| Analyzer | `analyzer.metric` | 分析同一候选的重复测量和两组配对差异。 | 定位波动较大的任务及其最佳、最差执行记录。 |
 | Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
 | Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
 | Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。                         |
@@ -62,6 +63,37 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
 文件编辑型 Proposer 收到被截断的 JSON 训练摘要时，提供只读工具 `training_detail`。先查看 `itemSummaries` 的覆盖范围，再用原有的 `measurementRef` 和 `itemId` 查询单题明细。查询沿用训练授权和字节上限，不能提交提案。
+
+只需要统计时，在 TypeScript Policy 的 `require` 中声明 `analyzer: 'contract.analyzer-metrics'`，在 Recipe 的 `bindings` 中绑定 `analyzer: { plugin: analyzer.metric }`。Analyzer 读取当前实验的完整可比测量，返回 `statistics` 和 `items`，不选择候选，也不写入选择决策。 此示例需要绑定 AgentBench 评测器，在 `policy.config.tasks` 填写逗号分隔的开发任务 ID，并预留三次评测。
+
+```typescript
+import { definePolicy } from 'arsi/policy';
+
+export default definePolicy({
+  id: 'policy.profile-baseline',
+  require: { evaluator: 'contract.agentbench', analyzer: 'contract.analyzer-metrics' },
+  config: { tasks: '' },
+  async run(ctx) {
+    const taskIds = ctx.config.tasks.split(',');
+    const measurementRefs: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const run = await ctx.invoke('evaluator', {
+        candidateRef: ctx.application.initialCandidate,
+        taskIds,
+      });
+      measurementRefs.push(run.measurementRef);
+    }
+    const profile = await ctx.invoke('analyzer', {
+      measurementRefs,
+      metric: 'meanReward',
+      itemMetric: 'reward.overall',
+    });
+    return { unstable: profile.items.filter((item) => item.incumbent.range >= 0.15).map((item) => item.itemId) };
+  },
+});
+```
+
+可按配对顺序传入第二组 `candidateMeasurementRefs`。每组只能包含一个候选，引用不能重复。默认按最大化分析，最小化指标需指定 `direction: 'minimize'`。分布指标可指定 `statistic`（`mean`、`p50`、`p95` 或 `p99`）。省略 `itemMetric` 时 `items` 为空数组。例中的极差阈值由 Policy 决定。需要按约束决定是否晋级时调用 Selector。
 
 `selector.inference` 与 `selector.metric` 使用相同的 `contract.selector-metrics` 接口和配置字段。尚有约束未满足时，只要所有约束的违反程度都不增加，且至少一项减小，就可以接受候选。违反程度完全相同时，主指标必须改善并超过配置的门槛。已满足的约束必须保持满足；全部达标后，在保持达标的前提下优化主指标，不再退回未达标候选。标记 `prerequisite: true` 的约束始终是硬性要求，并在目标值比较前执行。只有完整、可比较且包含所需指标的测量才能用于选择。
 

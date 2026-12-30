@@ -345,6 +345,8 @@ The loader also supplies the public `arsi/contracts` exports as the second argum
 
 If no existing contract fits, use `defineContract({ id, input_schema, output_schema })` to define one, set the plugin's `contract` to that object, and use the new contract ID in your custom Policy's `require`.
 
+For a custom selector, set `selectionEvidence: 'artifact-decision'` on the contract to include its decisions in candidate comparisons and training Memory. Supply `input.candidates` as pairs of `candidateRef` and `measurementRef`. Return the selected pair and a `decisionRef` pointing to a JSON artifact with `kind: 'artifact-decision'`, `candidates`, `selectedIndex` and `reason`. List every pair once with its zero-based `originalIndex` in the input. The zero-based `selectedIndex` addresses the artifact list, which may be reordered. ARSI checks the pairs and selection against the call and applies the same evidence restrictions as for the built-in selector. A `decisionRef` alone does not declare a selector.
+
 `registerOperation(definition)` registers both the plugin and its contract. You can also register a contract separately with `registerContract(contract)`.
 
 - Complete registration before loading the Policy. Schemas sharing a contract ID must agree. For Policy registration, see [Write a Policy](writing-policies.md).

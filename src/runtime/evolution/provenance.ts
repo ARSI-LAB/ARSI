@@ -15,6 +15,7 @@
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { digest, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { isArtifactSelector, isSelector } from './selector-evidence.js';
 import type { EvidenceOptions } from './evidence.js';
 
 function fields(value: JsonValue | undefined): JsonObject {
@@ -92,10 +93,7 @@ export async function restrictDerivedObservations(
     if (record.parentCallId === 'root' && typeof record.path === 'string')
       byPath.set(record.path, id);
     const ref = fields(record.outputLinks ?? record.output).measurementRef;
-    if (
-      typeof ref === 'string' &&
-      !String(record.contractId).startsWith('contract.selector')
-    ) {
+    if (typeof ref === 'string' && !isSelector(record)) {
       const owners = measurements.get(ref) ?? new Set<string>();
       owners.add(id);
       measurements.set(ref, owners);
@@ -155,8 +153,14 @@ export async function restrictDerivedObservations(
       if (prefix) dependencies.set(prefix, new Set(sources));
       if (eligible.has(id)) sources.clear();
     }
-    if (record.policySources !== undefined || record.strategyCall === true)
-      references(input, measurements, sources);
+    // Compact receipts keep selector inputs in inputLinks. A decision can quote
+    // a held-out delivery even when the selected measurement itself is public.
+    if (
+      record.policySources !== undefined ||
+      record.strategyCall === true ||
+      (options.kind === 'memory' && isArtifactSelector(record))
+    )
+      references(record.inputLinks ?? input, measurements, sources);
     if (record.strategyCall === true) {
       // A projection or a nested plugin can rename a referenced Measurement.
       references(record.output, measurements, sources);

@@ -748,6 +748,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? { pluginArtifactDigest: definition.implementationDigest }
             : {}),
           contractId: definition.contract.id,
+          ...(definition.contract.selectionEvidence
+            ? { selectionEvidence: definition.contract.selectionEvidence }
+            : {}),
           status: 'running',
           ...(policyRevisionRef !== undefined
             ? { bindingConfigDigest: bindingConfigDigest! }
@@ -1104,6 +1107,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         let meanReward: number | undefined;
         if (
           typeof measurementRef === 'string' &&
+          !definition.contract.selectionEvidence &&
           contractId !== metricSelectorContract.id &&
           contractId !== artifactSelectorContract.id
         ) {

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { isArtifactSelector, isSelector } from './selector-evidence.js';
 import { restrictDerivedObservations } from './provenance.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
@@ -306,10 +307,7 @@ export async function selectEvidenceWindow(
       excludedProducers.add(String(record.callId));
       // Selectors can repeat an admitted evaluator's measurementRef.
       const ref = asObject(record.output).measurementRef;
-      if (
-        typeof ref === 'string' &&
-        !String(record.contractId).startsWith('contract.selector')
-      )
+      if (typeof ref === 'string' && !isSelector(record))
         excludedMeasurements.add(ref);
     }
   }
@@ -318,12 +316,7 @@ export async function selectEvidenceWindow(
   const withheldSelections = new Set<string>();
   if (excludedMeasurements.size || excludedProducers.size) {
     for (const record of allRecords) {
-      if (
-        (record.contractId !== 'contract.selector-artifacts' &&
-          record.pluginId !== 'selector.artifact') ||
-        !inScope(record)
-      )
-        continue;
+      if (!isArtifactSelector(record) || !inScope(record)) continue;
       const candidates = asObject(record.input).candidates;
       if (!Array.isArray(candidates)) continue;
       for (const candidate of candidates) {

@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import { restrictDerivedObservations } from '../../src/runtime/evolution/provenance.js';
 import { collectEvolutionEvidence } from '../../src/runtime/evolution/evidence.js';
 import { projectCandidateEvidence } from '../../src/runtime/evolution/candidate-evidence.js';
 import { object, string } from '../../src/shared/json.js';
@@ -248,15 +249,49 @@ test('WikiSkill windows project training, candidate diffs and selection aggregat
     frame: '',
     parent: '',
   };
-  const project = () =>
-    projectCandidateEvidence(context, [selection], false, (path, text) => {
-      files[path] = text;
-    });
+  const project = (record: JsonObject = selection.record) =>
+    projectCandidateEvidence(
+      context,
+      [{ ...selection, record }],
+      false,
+      (path, text) => {
+        files[path] = text;
+      },
+    );
   await project();
   assert.match(
     string(files['context/evolution/comparisons.json']),
     /Most complete delivery/,
   );
+  const unmarked = {
+    callId: 'decision',
+    pluginId: 'example.compare',
+    contractId: 'example.pair',
+  };
+  const custom = { ...unmarked, selectionEvidence: 'artifact-decision' };
+  await project(unmarked);
+  assert.doesNotMatch(
+    string(files['context/evolution/comparisons.json']),
+    /Most complete delivery/,
+  );
+  await project(custom);
+  assert.match(
+    string(files['context/evolution/comparisons.json']),
+    /Most complete delivery/,
+  );
+  selection.output.decisionRef = await artifacts.putJson({
+    kind: 'artifact-decision',
+    visibility: 'private',
+    selectedIndex: 0,
+    candidates: [{ ...selected, originalIndex: 0 }],
+    reason: 'PRIVATE_REASON',
+  });
+  await project(custom);
+  assert.doesNotMatch(
+    string(files['context/evolution/comparisons.json']),
+    /PRIVATE_REASON/,
+  );
+  selection.output.decisionRef = decisionRef;
   const withheld = { candidateRef: 'base', measurementRef: 'm-eval-base' };
   const hiddenRef = await artifacts.putJson({
     kind: 'artifact-decision',
@@ -268,13 +303,12 @@ test('WikiSkill windows project training, candidate diffs and selection aggregat
     ],
   });
   await facts.write('calls', 'artifact-choice', {
+    ...custom,
     experimentId: 'wiki',
     callId: 'artifact-choice',
     parentCallId: 'root',
     status: 'succeeded',
     bindingId: 'selector',
-    pluginId: 'selector.artifact',
-    contractId: 'contract.selector-artifacts',
     path: 'steps/judge',
     finishedAt: time(11),
     input: { candidates: [selected, withheld] },
@@ -324,6 +358,25 @@ test('WikiSkill windows project training, candidate diffs and selection aggregat
   assert.equal(decisionSummary.selections[0].selectionReason, null);
   selection.output.measurementRef = 'another-measurement';
   await assert.rejects(project(), /selection does not match/);
+  await assert.rejects(project(custom), /selection does not match/);
+  const excluded = new Set(['producer']);
+  await restrictDerivedObservations(
+    { kind: 'memory', context, view: 'training' },
+    [
+      {
+        callId: 'producer',
+        outputLinks: { measurementRef: withheld.measurementRef },
+      },
+      {
+        ...custom,
+        inputLinks: { measurementRefs: [withheld.measurementRef] },
+        outputLinks: { measurementRef: withheld.measurementRef },
+      },
+    ],
+    excluded,
+    () => true,
+  );
+  assert.ok(excluded.has(custom.callId));
   await assert.rejects(
     projectCandidateEvidence(
       context.extend({

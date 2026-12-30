@@ -64,7 +64,7 @@ import {
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
 import { loadStrategyDirectory } from './strategy-directory.js';
-import { containsPath } from './strategy-files.js';
+import { containsPath, directSourcePath } from './strategy-files.js';
 
 import { resolveStrategyConfig, sealStrategy } from './strategy-config.js';
 
@@ -309,11 +309,13 @@ export class Recipe {
           : registry.policy(string(selectedPolicy.id));
     if (selectedPolicy.path !== undefined && basename(location) === 'policy.ts')
       throw new Error('policy.path selects the directory containing policy.ts');
-    if (
-      options.expectedStrategyDirectory &&
-      resolve(location) !== resolve(options.expectedStrategyDirectory)
-    )
-      throw new Error('The Recipe selects a different Policy');
+    if (options.expectedStrategyDirectory) {
+      const expected = await directSourcePath(
+        resolve(options.expectedStrategyDirectory),
+      );
+      if (!expected || expected !== (await directSourcePath(resolve(location))))
+        throw new Error('The Recipe selects a different Policy');
+    }
     // A Policy may share a directory with the Recipe. System inputs never belong
     // in the editable source tree handed to a Reflection agent or exported.
     const systemPaths = [sourcePath];

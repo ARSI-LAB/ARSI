@@ -25,6 +25,7 @@ import {
   fromReflection,
   trainingView,
 } from '../evolution/training-analysis.js';
+import { attemptKey } from '../storage/history.js';
 import { assertTraining, requireService } from './capabilities.js';
 
 export type TrainingScope = {
@@ -130,7 +131,7 @@ async function fromAnalyzer(
     digest(object(source.output).trainingAnalysis ?? null) !== digest(analysis)
   )
     return false;
-  const attempt = source.attemptId ? id + '-' + string(source.attemptId) : id;
+  const attempt = attemptKey(source);
   const reads = new Set<string>();
   for (const row of await ctx.facts.list('plugin-reads')) {
     if (
@@ -153,7 +154,7 @@ export async function verifyTrainingAnalysis(
   analysis: JsonObject,
   revisionRef: string | null | undefined,
   sources: readonly string[],
-): Promise<void> {
+): Promise<string | undefined> {
   const grant = requireService(ctx, 'readEvidence');
   if (
     (grant && !trainingView(grant.evidence)) ||
@@ -196,4 +197,5 @@ export async function verifyTrainingAnalysis(
       )
     : revisionRef && (await fromReflection(ctx, revisionRef, analysis));
   if (!proven) throw new Error('Denied unverified trainingAnalysis source');
+  return source ? attemptKey(source) : undefined;
 }

@@ -353,6 +353,12 @@ export async function validateRuntimeEvolution(
     );
   const observe: RuntimeEvolutionObserve = {
     bindings: includeBindings ?? availableNames,
+    // Only verified source receipts may reference plugins added after this list was locked.
+    ...(parsed.kind === 'reflection' &&
+    parsed.declaration.targets?.plugins?.create &&
+    !includeBindings
+      ? { includeGeneratedSources: true }
+      : {}),
     ...(excludeBindings ? { excludeBindings } : {}),
     ...(includeSteps ? { steps: paths(includeSteps) } : {}),
     ...(excludeSteps ? { excludeSteps: paths(excludeSteps) } : {}),

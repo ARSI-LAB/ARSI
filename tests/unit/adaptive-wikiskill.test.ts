@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { evolutionContext } from '../../src/plugins/shared/agent-editing/evolution-context.js';
+import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
+import { collectEvolutionEvidence } from '../../src/runtime/evolution/evidence.js';
 import { readOfficeRun } from '../helpers/adaptive-office-evidence.js';
 import { summarizeG3 } from '../helpers/adaptive-office-report.js';
 import { digest } from '../../src/shared/json.js';
@@ -391,6 +394,65 @@ for (const improve of [true, false, null, 'repair'])
             ],
       );
       assert.equal(analyze.policyRevisionRef, proposal.policyRevisionRef);
+      if (improve === true || repair) {
+        const official = records.filter((c) => c.bindingId === '_official');
+        assert.equal(official.length, 3);
+        const snapshot = await f.manager.withSavedExperiment(
+          repair ? 'repair-attempt' : 'test',
+          undefined,
+          async ({ context, recipe, definition }) => {
+            const collected = await collectEvolutionEvidence({
+              context,
+              kind: 'reflection',
+              identity: 'after-analysis',
+              capturedAt: new Date().toISOString(),
+              window: 'cumulative',
+              observe: {
+                ...parseLockedConfig('reflection', definition.reflection!)
+                  .observe,
+                includeCandidateDiffs: false,
+              },
+              dataset: recipe.evidenceDataset,
+            });
+            const ref = string(collected.ref);
+            const { query } = await evolutionContext(
+              'reflection',
+              [ref],
+              context,
+            );
+            assert.ok(query);
+            for (const hidden of official) {
+              const measurementRef = string(
+                object(hidden.output).measurementRef,
+              );
+              await assert.rejects(
+                query.execute({ measurementRef, itemId: 't1' }, context.signal),
+                /outside this Reflection evidence snapshot/,
+              );
+            }
+            return context.facts.read('evidence-views', ref);
+          },
+        );
+        const rows = object(snapshot.index).calls;
+        assert.ok(Array.isArray(rows));
+        const observations = rows.map((row) => object(row));
+        const source = observations.find((c) => c.bindingId === 'analyzer');
+        const consumer = observations.find((c) => c.bindingId === 'proposer');
+        assert.ok(source && consumer, JSON.stringify(observations));
+        assert.deepEqual(source.trainingReads, [
+          object(train.output).measurementRef,
+        ]);
+        assert.equal(consumer.analysisSource, source.callId);
+        assert.deepEqual(source.deliveredTo, [consumer.callId]);
+        const exposed = JSON.stringify(snapshot.files);
+        for (const hidden of official) {
+          assert.ok(!exposed.includes(string(hidden.callId)));
+          assert.ok(
+            !exposed.includes(string(object(hidden.output).measurementRef)),
+          );
+        }
+        assert.doesNotMatch(exposed, /"(?:v1|v2|h1)"/);
+      }
       assert.notEqual(train.policyRevisionRef, analyze.policyRevisionRef);
       assert.deepEqual(f.calls, ['t1']);
       assert.deepEqual(calls, [['v1', 'v2'], ['v1', 'v2'], ['h1']]);

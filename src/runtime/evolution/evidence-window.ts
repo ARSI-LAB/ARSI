@@ -13,6 +13,10 @@
 // limitations under the License.
 
 import { isArtifactSelector, isSelector } from './selector-evidence.js';
+import {
+  trainingReceipts,
+  type TrainingReceipts,
+} from './training-receipts.js';
 import { restrictDerivedObservations } from './provenance.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
@@ -63,6 +67,7 @@ type EvidenceWindow =
       withheldSelections: Set<string>;
       summaryIds: Set<string>;
       restrictedWorkspaces: Set<string>;
+      training: TrainingReceipts;
     };
 /** Select one durable observation window before expanding authorized references. */
 export async function selectEvidenceWindow(
@@ -286,7 +291,7 @@ export async function selectEvidenceWindow(
       belongsTo(record.parentCallId, memoryCalls)
     )
       excludedIds.add(String(record.callId));
-  await restrictDerivedObservations(
+  const trainingCalls = await restrictDerivedObservations(
     options,
     allRecords,
     excludedIds,
@@ -435,9 +440,25 @@ export async function selectEvidenceWindow(
         options.isAgentBinding?.(String(call.record.bindingId))
       ),
   );
-  const selected = allowed.filter(
+  const visible = new Set(allowed);
+  const training = await trainingReceipts(
+    options,
+    calls,
+    visible,
+    trainingCalls,
+    (call, generated) => matchesPrimary(call.record, options, generated),
+  );
+  // Keep blocked sources blocked. Only the reduced receipt enters Reflection.
+  const observations = training.projected.size
+    ? calls.flatMap((call) => {
+        const projected = training.projected.get(call);
+        if (projected) return [projected];
+        return visible.has(call) ? [call] : [];
+      })
+    : allowed;
+  const selected = observations.filter(
     (call) =>
-      matchesPrimary(call.record, options) &&
+      (training.links.has(call) || matchesPrimary(call.record, options)) &&
       (finished(call.record) > windowStart ||
         (finished(call.record) === windowStart &&
           !admitted.has(String(call.record.callId)) &&
@@ -446,7 +467,8 @@ export async function selectEvidenceWindow(
   const primaryIds = selected.map((call) => string(call.record.callId));
   return {
     kind: 'window',
-    calls: allowed,
+    calls: observations,
+    training,
     selected,
     admitted,
     windowStart,
@@ -474,11 +496,14 @@ export function matchesObservedStep(
 export function matchesPrimary(
   record: JsonObject,
   options: EvidenceOptions,
+  verifiedGeneratedSource = false,
 ): boolean {
   const binding = evidenceBinding(record);
   if (
     options.observe.excludeBindings?.includes(binding) ||
-    (options.observe.bindings && !options.observe.bindings.includes(binding))
+    (!verifiedGeneratedSource &&
+      options.observe.bindings &&
+      !options.observe.bindings.includes(binding))
   )
     return false;
   // The Runtime invokes Memory outside the Policy step tree.

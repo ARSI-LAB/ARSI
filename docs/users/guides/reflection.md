@@ -159,7 +159,19 @@ Memory runs before Reflection when both match the same boundary.
 | `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps (does not filter Memory update receipts). |
 | `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
 
-The Runtime checks `taskId` and `taskIds` against the configured dataset splits. Restrictions also apply to results derived through other steps, State or measurement references.
+The Runtime checks `taskId` and `taskIds` against the configured dataset splits. If an ID also appears in training, validation, test and holdout restrictions take precedence in both Reflection and Memory. The Runtime withholds the entire evaluation if any of its tasks are protected. Restrictions also apply to results derived through other steps, State or measurement references.
+
+**Follow a training proposal**
+
+In `context/evolution/index.json`, follow `trainingInputs` from a proposal to the parent's authorized AgentBench measurements. `trainingResults` lists visible training measurements of its output with a recorded dependency on the proposal. Check `comparisons.json` for the corresponding candidate changes. A `training-receipt` exposes only a scoped observation when selection or other dependencies prevent access to the full call. It does not authorize the original request, explanation, agent workspace or children. Its observation ID is local to the evidence view.
+
+When the Runtime verifies an analyzer's successful reads and output at dispatch, `analysisSource` links to its observation. Check `trainingReads` and `deliveredTo` to trace delivery to the Proposer. This cannot establish model adoption or causal improvement. With default binding selection, a newly created analyzer can contribute a verified receipt. Explicit binding and step filters still apply.
+
+`decision` records the proposal decision. For an evaluated change with diff projection enabled, follow `candidateChanges` to check the actual parent and child. A restricted analyzer call file may include the five categories of `trainingAnalysis` findings and `verifiedTrainingReads` when its inputs are authorized training measurements, the same attempt has matching read receipts and its output matches delivery. A missing evaluation or unchanged proposal cannot establish a gain.
+
+When offered, call `evidence_read` with a `measurementRef` and `itemId` from the authorized training evidence to inspect one item in more detail. The tool accepts only matching pairs from the current snapshot, including when Memory is disabled. Each response uses the existing training summary projection and byte limit. Execution-only views have no such tool. Online selection can still influence the next parent. Use disjoint splits and defer selection until the candidate pool is frozen when the experiment requires zero validation feedback.
+
+For a same-item comparison, add `compareTo` with another measurement from the same snapshot. Both sides must share the evaluator configuration and score definition and have successful scores for that item. The tool reads each side and returns both references and scores plus the current score minus the reference score. Use cumulative windows for earlier rounds. Same-item observations across batches are diagnostic only and cannot establish causality or select a winning batch.
 
 **Memory and held-out data**
 

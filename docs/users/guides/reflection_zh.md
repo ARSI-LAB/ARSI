@@ -159,7 +159,19 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 | `evidence.includeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 全部 Policy 步骤 | 仅观察指定步骤内的 Policy 调用（不作用于 Memory 更新回执）。 |
 | `evidence.excludeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 无 | 排除指定步骤内的 Policy 调用（例如留出的验证集或测试集步骤）。 |
 
-Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、State 或测量引用得到的派生结果也受相同限制。
+Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。即使训练集包含同名任务，Reflection 和 Memory 也优先执行验证集、测试集和其他留出集的限制。只要一次评测包含受限任务，整次评测就不会开放。经其他步骤、State 或测量引用得到的派生结果也受相同限制。
+
+**追溯训练提案**
+
+在 `context/evolution/index.json` 中，沿提案的 `trainingInputs` 查找父候选获准查看的 AgentBench 训练测量。`trainingResults` 列出与该提案存在调用依赖、且评测了其输出候选的可见训练测量。可在 `comparisons.json` 中核对候选变更。当选优等上游依赖阻止公开完整调用时，`training-receipt` 仅提供受限的执行记录。记录使用证据视图内的标识，不授权访问原始请求、理由、Agent 工作区或子调用。
+
+Runtime 在派发时核验分析插件成功读取的训练证据及输出后，`analysisSource` 指向对应记录。通过 `trainingReads` 和 `deliveredTo` 可以确认结果交付给 Proposer，无法据此证明模型采纳或效果提升。按默认绑定范围观察时，新建的分析插件也可提供核验后的回执。显式指定的绑定和步骤过滤仍然生效。
+
+`decision` 记录提案决策。有训练结果且启用差异投影时，按 `candidateChanges` 中的路径核对父子候选的实际变化。分析器只接收授权训练测量、同一次执行有读取回执且输出与投递内容一致时，受限调用文件可包含 `trainingAnalysis` 的五类发现和 `verifiedTrainingReads`。未评测或没有改动都不能推断为收益。
+
+提供 `evidence_read` 时，传入训练证据中的 `measurementRef` 和 `itemId` 可以详细查看一个训练样本。工具只接受当前快照授权的测量和样本组合，关闭 Memory 仍然可用。单次返回沿用训练摘要投影和字节限制。仅执行视图不提供此工具。在线选优仍会影响下一轮父候选。如要求验证集零反馈，请使用互不重叠的数据划分，并在候选集合冻结后再进行验证选优。
+
+比较同一题时，增加 `compareTo` 指向同一快照中的另一条测量。两边必须有相同的评测器配置、指标定义和成功的该题分数。工具分别读取两侧，返回引用、分数以及当前分数减去对照分数的差。跨轮使用累计窗口。不同批次中的同题差异只用于诊断，不能用于批次选优或因果归因。
 
 **Memory 与留出集隔离**
 

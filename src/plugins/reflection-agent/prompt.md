@@ -25,6 +25,28 @@ the tools offered in this invocation.
   and `permissions.bindings[alias].modes`. Honor `immutableBindings`.
   A listed binding or an available tool alone does not authorize an edit.
 
+## Check what reached execution
+
+Start with `context/evolution/index.json`. Follow the relevant calls through
+`analysisSource`, `trainingReads`, `deliveredTo`, `trainingInputs` and
+`trainingResults` when present. A `training-receipt` is a limited record.
+Delivery to a proposal establishes neither model use nor improvement.
+Check the actual parent and child changes in `comparisons.json` alongside
+training feedback on comparable items. Inspect failures and regressions in
+`training-summary.json` and the files linked by `evaluation-index.json`.
+Read the analyzer's call file for any verified `trainingAnalysis`. Compare
+its advice with the proposal's `decision` and the actual diff. A no-change
+decision or a missing evaluation supplies no measured improvement.
+When earlier rounds are available, pick a repeated failure or regression.
+Use `evidence_read` with the current `measurementRef`, that `itemId` and
+`compareTo` set to the earlier measurement reference. Check both returned
+scores against the changes. Use a single-item read without `compareTo` for
+diagnosis. Do not infer a trend from different batches' mean scores.
+Explain which item and two observations affected your decision, or why
+the comparison was unavailable. Distinguish a repeat run from an edit.
+Cite the relevant observation or file in your rationale. Identify missing,
+truncated or incomparable evidence and leave unverified effects unknown.
+
 ## Choose what to change
 
 Check the last relevant change, whether it reached a later call, and what

@@ -477,6 +477,12 @@ function fakeMeasurementPlugin(
   };
 }
 
+type ReflectionCheck = (
+  input: AgentInput,
+  context: RuntimeContext,
+  files: Record<string, string>,
+) => Promise<void>;
+
 function fakeAgentPlugin(
   calls: AgentCall[],
   proposals: Record<string, string | null>,
@@ -484,6 +490,7 @@ function fakeAgentPlugin(
   reads: number,
   output?: JsonObject,
   edits?: Readonly<Record<string, string | null>>,
+  inspectReflection?: ReflectionCheck,
 ): OperationDefinition<AgentInput, JsonObject, JsonObject> {
   return {
     id: 'test.gepa-agent',
@@ -510,9 +517,12 @@ function fakeAgentPlugin(
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
             assert.deepEqual(input.capture, ['candidate']);
-            assert.ok(
-              input.tools?.some((tool) => tool.name === 'session_query'),
-            );
+            if (inspectReflection)
+              await inspectReflection(input, context, projectFiles);
+            else
+              assert.ok(
+                input.tools?.some((tool) => tool.name === 'session_query'),
+              );
             assert.ok(!('memory' in input));
             return { text: 'No evolution edit for this window' };
           }
@@ -591,7 +601,9 @@ export async function runGepa(options: {
   modules?: { id: string; path: string }[];
   bindingNames?: { evaluator: string; proposer: string; agent: string };
   realAgentEndpoint?: string;
-  evolution?: 'custom' | 'builtin-agents';
+  evolution?: 'custom' | 'builtin-agents' | 'reflection-only';
+  inspectReflection?: ReflectionCheck;
+  reflectionWindow?: 'incremental' | 'cumulative';
   resumeAfterEvaluation?: number;
   editWorkspaceFailures?: number;
   restartOnResume?: boolean;
@@ -673,16 +685,23 @@ export async function runGepa(options: {
         options.reads ?? 0,
         options.agentOutput,
         options.agentEdits,
+        options.inspectReflection,
       ),
     );
   registry.registerOperation(paretoEvolutionProposerDefinition);
   registry.registerOperation(proposerDefinition);
-  if (options.evolution === 'builtin-agents') {
+  if (
+    options.evolution === 'builtin-agents' ||
+    options.evolution === 'reflection-only'
+  ) {
     await writeFile(
       join(root, 'reflection.yaml'),
       stringify({
         trigger: { on: 'loop', every: 1 },
-        evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
+        evidence: {
+          includeSteps: ['proposal', 'proposal_evaluation'],
+          window: options.reflectionWindow,
+        },
         targets: { include: { proposer: '*' } },
       }),
     );
@@ -815,7 +834,12 @@ export async function runGepa(options: {
           }
         : options.evolution === undefined
           ? { memory: false, reflection: false }
-          : { reflection: { configFile: './reflection.yaml' } }),
+          : {
+              ...(options.evolution === 'reflection-only'
+                ? { memory: false }
+                : {}),
+              reflection: { configFile: './reflection.yaml' },
+            }),
       policy: {
         id: policyId,
         input: { candidateRef: '${{ application.initialCandidate }}' },

@@ -2020,3 +2020,269 @@ test('Compact evaluation index keeps the longest fitting prefix and counts remai
     remainingRefs: 1,
   });
 });
+
+test('Reflection isolates validation and test dependencies, including nested workspaces and retry receipts', async (t) => {
+  const dataset = {
+    // Misconfigured train IDs must not override the protected splits.
+    trainTaskIds: ['t', 'v', 'h'],
+    validationTaskIds: ['v'],
+    testTaskIds: ['h'],
+  };
+  const observe = {
+    bindings: ['evaluator', 'proposer', 'agent'],
+    includeGeneratedSources: true,
+  };
+  async function collect(marker: string) {
+    const f = await fixture(t);
+    for (const task of ['v', 'h']) {
+      await f.call(task + '-' + marker, 'evaluator', 1, {
+        path: 'steps/' + task,
+        contractId: 'contract.agentbench',
+        input: { taskIds: ['t', task], candidateRef: 'base' },
+        output: { measurementRef: task + '-result-' + marker },
+      });
+    }
+    const measurementRef = 'measurement-train';
+    await f.facts.write('measurements', measurementRef, {
+      ref: measurementRef,
+      experimentId: 'experiment',
+      callId: 'train',
+      candidateRef: 'base',
+      status: 'succeeded',
+      schemaVersion: 'rsi.measurement/v1',
+      evidenceIndexRef: await f.artifacts.putJson({ entries: [] }),
+    });
+    await f.call('train', 'evaluator', 2, {
+      path: 'steps/train',
+      contractId: 'contract.agentbench',
+      input: { candidateRef: 'base', taskIds: ['t'] },
+      output: { measurementRef },
+    });
+    const sourceCallId = 'analyze-' + marker;
+    const trainingAnalysis = {
+      sourceCallId,
+      evidenceRefs: [measurementRef],
+      failureClusters: [marker],
+    };
+    await f.call(sourceCallId, 'added', 3, {
+      path: 'steps/analysis',
+      policySources: ['steps/train', 'steps/v'],
+      contractId: 'contract.analysis',
+      pluginArtifactDigest: 'code',
+      attemptId: 'current',
+      input: { measurementRef, goal: marker },
+      output: { trainingAnalysis },
+    });
+    const proposal = {
+      contractId: 'contract.proposer',
+      path: 'steps/proposal',
+      policySources: ['steps/analysis', 'steps/h', 'steps/train'],
+      analysisSourceAttempt: sourceCallId + '-current',
+      input: {
+        parent: 'base',
+        goal: marker,
+        observations: { trainingAnalysis },
+        evidenceRefs: [measurementRef],
+      },
+      output: {
+        rationale: marker,
+        candidateRef: 'improved',
+        diffRef: await f.artifacts.putJson({ text: marker }),
+      },
+      metadata: { remark: marker },
+      error: marker,
+    };
+    await f.call('proposal-' + marker, 'proposer', 4, proposal);
+    await f.call('child-' + marker, 'agent', 4, {
+      parentCallId: 'proposal-' + marker,
+      input: { message: marker },
+      output: { text: marker },
+      agentProjectArtifactRef: await f.artifacts.putJson({ text: marker }),
+    });
+    await f.call('mixed-' + marker, 'proposer', 4, {
+      ...proposal,
+      path: 'steps/mixed',
+      input: {
+        ...proposal.input,
+        evidenceRefs: [measurementRef, 'h-result-' + marker],
+      },
+    });
+    const { snapshot } = await f.collect('after', 5, { observe, dataset });
+    const entries = object(snapshot.index).calls;
+    assert.ok(Array.isArray(entries));
+    assert.deepEqual(
+      entries.map((row) => object(row).bindingId),
+      ['evaluator', 'added', 'proposer'],
+    );
+    assert.equal(object(entries[2]).analysisSource, object(entries[1]).callId);
+    assert.equal(object(entries[2]).outputCandidateRef, undefined);
+    assert.ok(!JSON.stringify(snapshot).includes(marker));
+    const excluded = await f.collect('deny', 6, {
+      dataset,
+      observe: { ...observe, excludeSteps: ['steps/analysis'] },
+      window: 'cumulative',
+    });
+    assert.doesNotMatch(
+      JSON.stringify(excluded.snapshot),
+      /analysisSource|trainingReads|deliveredTo/,
+    );
+    const memory = await f.collect('other', 6, {
+      dataset,
+      observe: { bindings: observe.bindings },
+      kind: 'memory',
+    });
+    assert.deepEqual(memory.result.callIds, ['train']);
+    assert.equal(memory.snapshot.trainingItems, undefined);
+    const blind = await f.collect('blind', 6, {
+      dataset,
+      observe,
+      view: 'execution',
+      window: 'cumulative',
+    });
+    assert.equal(blind.snapshot.trainingItems, undefined);
+    assert.doesNotMatch(
+      JSON.stringify(blind.snapshot),
+      /training-receipt|trainingReads/,
+    );
+    await f.call('retry-' + marker, 'proposer', 7, {
+      ...proposal,
+      path: 'steps/retry',
+      analysisSourceAttempt: sourceCallId + '-earlier',
+    });
+    const retry = await f.collect('retry', 8, { dataset, observe });
+    assert.doesNotMatch(
+      JSON.stringify(retry.snapshot),
+      /analysisSource|trainingReads|deliveredTo/,
+    );
+    const late = 'late-training-measurement';
+    await f.facts.write('measurements', late, {
+      ref: late,
+      experimentId: 'experiment',
+      callId: 'next',
+      candidateRef: 'improved',
+      status: 'succeeded',
+      schemaVersion: 'rsi.measurement/v1',
+      evidenceIndexRef: await f.artifacts.putJson({ entries: [] }),
+    });
+    await f.call('next', 'evaluator', 9, {
+      path: 'steps/next',
+      contractId: 'contract.agentbench',
+      policySources: ['steps/proposal'],
+      input: { candidateRef: 'improved', taskIds: ['t'] },
+      output: { measurementRef: late },
+    });
+    const later = await f.collect('next', 10, { observe, dataset });
+    assert.deepEqual(later.result.callIds, ['next']);
+    assert.ok(!JSON.stringify(later.snapshot).includes(marker));
+    const observations = object(later.snapshot.index).calls;
+    assert.ok(Array.isArray(observations));
+    assert.deepEqual(
+      observations.map((row) => object(row).role),
+      ['primary', 'training-proposal', 'training-analysis'],
+    );
+    const replay = await f.collect('after', 5, { observe, dataset });
+    assert.deepEqual(replay.snapshot, snapshot);
+    return snapshot;
+  }
+  assert.deepEqual(await collect('HELD_A'), await collect('HELD_B'));
+});
+
+test('Reflection admits only the verified measurement-only finding and the no-change receipt', async (t) => {
+  const f = await fixture(t);
+  const measurementRef = 'measurement-' + '1'.repeat(64);
+  const sourceCallId = 'call-' + 'a'.repeat(32);
+  const options = {
+    dataset: {
+      trainTaskIds: ['t'],
+      validationTaskIds: ['v'],
+      testTaskIds: ['h'],
+    },
+    observe: {
+      bindings: ['evaluator', 'proposer'],
+      includeGeneratedSources: true,
+    },
+    window: 'cumulative' as const,
+  };
+  await f.call('selection', 'evaluator', 1, {
+    contractId: 'contract.agentbench',
+    path: 'validation',
+    input: { candidateRef: 'base', taskIds: ['v'] },
+    output: { measurementRef: 'validation-ref' },
+  });
+  await f.facts.write('measurements', measurementRef, {
+    ref: measurementRef,
+    experimentId: 'experiment',
+    callId: 'train',
+    candidateRef: 'base',
+    status: 'succeeded',
+    schemaVersion: 'rsi.measurement/v1',
+    evidenceIndexRef: await f.artifacts.putJson({ entries: [] }),
+  });
+  await f.call('train', 'evaluator', 2, {
+    contractId: 'contract.agentbench',
+    path: 'train',
+    input: { candidateRef: 'base', taskIds: ['t'] },
+    output: { measurementRef },
+  });
+  const trainingAnalysis = {
+    sourceCallId,
+    evidenceRefs: [measurementRef],
+    failureClusters: ['training finding'],
+  };
+  await f.call(sourceCallId, 'added', 3, {
+    path: 'analysis',
+    policySources: ['train', 'validation'],
+    contractId: 'contract.analysis',
+    pluginArtifactDigest: 'code',
+    input: { measurementRef },
+    output: { trainingAnalysis, raw: 'private output' },
+  });
+  await f.call('proposal', 'proposer', 4, {
+    path: 'proposal',
+    policySources: ['analysis', 'validation'],
+    analysisSourceAttempt: sourceCallId,
+    contractId: 'contract.proposer',
+    input: {
+      parent: 'base',
+      evidenceRefs: [measurementRef],
+      observations: { trainingAnalysis },
+    },
+    output: {
+      status: 'no-change',
+      candidateRef: 'base',
+      rationale: 'private reason',
+    },
+  });
+  const row = {
+    experimentId: 'experiment',
+    callId: sourceCallId,
+    attempt: sourceCallId,
+    view: 'training-summary',
+    refs: [measurementRef],
+  };
+  await f.facts.write('plugin-reads', 'stale', {
+    ...row,
+    attempt: 'unrelated',
+  });
+  const stale = await f.collect('stale', 5, options);
+  assert.doesNotMatch(JSON.stringify(stale.snapshot), /training finding/);
+  await f.facts.write('plugin-reads', 'matching', row);
+  const { snapshot } = await f.collect('good', 6, options);
+  const files = Object.values(object(snapshot.files)).join('\n');
+  assert.match(files, /training finding/);
+  assert.match(files, /verifiedTrainingReads/);
+  assert.match(files, /"decision":"no-change"/);
+  assert.doesNotMatch(
+    files,
+    /private output|private reason|validation-ref|sourceCallId/,
+  );
+  await f.facts.write('plugin-reads', 'mixed', {
+    ...row,
+    refs: ['validation-ref'],
+  });
+  const mixed = await f.collect('mixed', 7, options);
+  assert.doesNotMatch(
+    JSON.stringify(mixed.snapshot),
+    /training finding|validation-ref/,
+  );
+});

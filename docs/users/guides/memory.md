@@ -67,6 +67,8 @@ The Runtime reuses the saved mapping on replay and index rebuild. A missing or c
 
 ### Query only what the task needs
 
+Session queries and consolidation withhold an evaluation that includes a validation, test or other held-out task, even if training also lists that task. Evaluate training and held-out tasks separately to keep the training evidence available.
+
 | Tool | Example arguments | Result |
 | --- | --- | --- |
 | `session_index` | `{}` or `{"list":true}` | Current directory or visible Sessions. Use `sessionId` for another directory. |

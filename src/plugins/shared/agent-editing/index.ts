@@ -39,6 +39,7 @@ export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
 export const agentEvidencePath = 'context/measurements.json';
 export interface ReadOnlyEditContext {
+  query?: AgentDeliveryOptions['query'];
   files: JsonObject;
   evidence?: JsonValue;
   input: JsonObject;
@@ -317,6 +318,7 @@ export async function editResource(
     readOnly,
     roles,
     {
+      ...(readOnly?.query ? { query: readOnly.query } : {}),
       ...(context.validateResourceEdit?.development
         ? { development: context.validateResourceEdit.development }
         : {}),

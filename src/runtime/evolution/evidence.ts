@@ -150,7 +150,9 @@ export async function collectEvolutionEvidence(
     withheldSelections,
     summaryIds,
     restrictedWorkspaces,
+    training,
   } = window;
+  const receipts = new Set(training.projected.values());
   const files: JsonObject = {};
   const callFiles = new Map<EvidenceCall, JsonObject>();
   const sourceTextPaths = new Map<string, string>();
@@ -393,6 +395,8 @@ export async function collectEvolutionEvidence(
       },
       role,
       path,
+      ...training.links.get(call),
+      ...(receipts.has(call) ? { projection: 'training-receipt' } : {}),
       ...origin,
     };
     entries.push(entry);
@@ -407,6 +411,19 @@ export async function collectEvolutionEvidence(
   ): Promise<void> => {
     const id = string(call.record.callId);
     const path = string(entry.path);
+    if (receipts.has(call)) {
+      const analysis = training.findings.get(call);
+      const detail =
+        analysis && analysis.inputs.every((ref) => seenMeasurements.has(ref))
+          ? {
+              ...entry,
+              verifiedTrainingReads: analysis.reads,
+              trainingAnalysis: analysis.fields,
+            }
+          : entry;
+      storeDocument(path, safeText(detail), detailLimit - bytes);
+      return;
+    }
     const summary: JsonObject = {
       callId: id,
       bindingId: call.record.bindingId ?? null,
@@ -567,6 +584,26 @@ export async function collectEvolutionEvidence(
     entry.trace = traceCount ? 'available' : 'unavailable';
   };
   for (const call of selected) await addCall(call, 'primary');
+  // A later training result can arrive in a different Policy frame or window.
+  // Follow only checked edges, without making historical calls new triggers.
+  const currentMeasurements = new Set(seenMeasurements);
+  const byObservation = new Map(
+    [...training.links.keys()].map((call) => [call.record.callId, call]),
+  );
+  for (const [proposal, link] of training.links) {
+    if (!link.trainingInputs) continue;
+    if (!included.has(string(proposal.record.callId))) {
+      if (
+        !strings(link.trainingResults).some((ref) =>
+          currentMeasurements.has(ref),
+        )
+      )
+        continue;
+      await addCall(proposal, 'training-proposal');
+    }
+    const analyzer = byObservation.get(link.analysisSource);
+    if (analyzer) await addCall(analyzer, 'training-analysis');
+  }
   const producers = calls.filter(
     (call) =>
       typeof call.output.candidateRef === 'string' &&
@@ -717,7 +754,7 @@ export async function collectEvolutionEvidence(
       }
       const priorCalls = (currentCall ? calls : bindingCalls).filter(
         (call) =>
-          matchesPrimary(call.record, options) &&
+          (training.links.has(call) || matchesPrimary(call.record, options)) &&
           call.record.bindingId === binding &&
           (call.record.revisionRef === priorVersion.ref ||
             (call.record.revisionRef == null &&
@@ -1084,6 +1121,16 @@ export async function collectEvolutionEvidence(
     moduleKind: options.kind,
     configDigest: options.configDigest ?? null,
     measurementRefs: [...seenMeasurements],
+    ...(training.tasks.size
+      ? {
+          trainingBindings: Object.fromEntries(
+            [...training.bindings].filter(([ref]) => seenMeasurements.has(ref)),
+          ),
+          trainingItems: Object.fromEntries(
+            [...training.tasks].filter(([ref]) => seenMeasurements.has(ref)),
+          ),
+        }
+      : {}),
     index,
     files,
     sources,

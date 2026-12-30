@@ -47,6 +47,7 @@ export type RuntimeEvolutionObserve = {
   excludeSteps?: string[];
   includeBaseline?: boolean;
   includeCandidateDiffs?: boolean;
+  includeGeneratedSources?: boolean;
 };
 type RuntimeEvolutionConfig = {
   digest: string;
@@ -175,6 +176,9 @@ export function parseLockedConfig(
             steps: runtimeEvolutionNames,
             excludeSteps: runtimeEvolutionNames,
             includeCandidateDiffs: { type: 'boolean' },
+            ...(kind === 'reflection'
+              ? { includeGeneratedSources: { type: 'boolean' } }
+              : {}),
             includeBaseline: { type: 'boolean' },
           },
         },

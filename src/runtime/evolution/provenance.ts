@@ -36,8 +36,8 @@ function split(
       : [];
   const train = dataset.trainTaskIds;
   const held = [
-    // GEPA can deliberately train and select on the same tasks.
-    ...(Array.isArray(train) ? [] : [dataset.validationTaskIds]),
+    // A training declaration cannot authorize a validation or test observation.
+    dataset.validationTaskIds,
     dataset.testTaskIds,
     dataset.holdoutTaskIds,
   ].flatMap((value) => (Array.isArray(value) ? value : []));
@@ -75,7 +75,7 @@ export async function restrictDerivedObservations(
   records: JsonObject[],
   excluded: Set<string>,
   selected: (record: JsonObject) => boolean,
-): Promise<void> {
+): Promise<Set<string>> {
   const byPath = new Map<string, string>();
   const byId = new Map<string, JsonObject>();
   const measurements = new Map<string, string>();
@@ -218,4 +218,5 @@ export async function restrictDerivedObservations(
       }
     }
   }
+  return eligible;
 }

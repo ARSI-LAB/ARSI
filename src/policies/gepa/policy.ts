@@ -18,7 +18,14 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { call, initialCandidate, list, record } from '../shared.js';
+import {
+  candidateInputSchema,
+  call,
+  initialCandidate,
+  list,
+  record,
+} from '../shared.js';
+import { configSchema, outputSchema } from './schemas.js';
 
 async function evaluate(
   ctx: PolicyContext,
@@ -113,6 +120,41 @@ async function completeWork(
 
 export default definePolicy({
   id: 'policy.gepa',
+  description:
+    'GEPA reflective prompt evolution over a modular file target. Candidates are sampled from the instance-wise Pareto frontier, mutated with sampled execution feedback, merged through ancestry-aware crossover, and compared against their genetic parents before selection scoring.',
+  inputSchema: candidateInputSchema,
+  configSchema,
+  outputSchema,
+  require: {
+    evolutionProposer: 'contract.proposer-iterative',
+    evaluator: 'contract.agentbench',
+    proposer: 'contract.proposer',
+    agent: 'contract.agent',
+  },
+  defaults: {
+    memory: {
+      evidence: {
+        includeSteps: [
+          'proposal/evaluate_parent',
+          'proposal/evaluate_merge_parent',
+          'proposal/propose',
+          'proposal_evaluation',
+        ],
+      },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    bindings: {
+      evolutionProposer: { plugin: 'proposer.pareto-evolution' },
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          prompt: './prompts/mutation.md',
+          evidenceView: 'training-summary',
+        },
+      },
+    },
+  },
   async run(ctx) {
     const { state } = ctx;
     if (!state.evolution) {

@@ -25,6 +25,11 @@ execFileSync(
   [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.build.json'],
   { cwd: root, stdio: 'inherit' },
 );
+execFileSync(
+  process.execPath,
+  ['--import', 'tsx', 'scripts/build-policy-catalog.mjs'],
+  { cwd: root, stdio: 'inherit' },
+);
 async function resources(from, to) {
   for (const entry of await readdir(from, { withFileTypes: true })) {
     const source = join(from, entry.name),

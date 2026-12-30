@@ -15,6 +15,10 @@ policy:
 
 Grant `strategy` trust only to code you trust to run in the experiment worker, including generated changes and their dependencies. The grant is required before loading local code or enabling Reflection. Node APIs use the worker's permissions. The dependency installer uses `permissions.dependencies: locked` by default. `registry` allows registry changes and `unrestricted` also allows other sources and installation scripts.
 
+Declare `description`, `require`, `defaults` and any Schemas in `definePolicy`. Use `inputSchema`, `configSchema`, `stateSchema` and `outputSchema` for the four Schemas. You can import larger definitions from a module such as [schemas.ts](../../../src/policies/harness2/schemas.ts).
+
+For each binding in `require`, supply a contract ID such as `'contract.proposer'`. To constrain the resolved plugin and configuration, use `{ contract, binding_schema }` as shown by [Operator Search](../../../src/policies/operator-search/policy.ts). Put initial plugin choices and settings in `defaults.bindings`. After initialization, edit [`config.json`](configuration.md) to change those settings.
+
 Save the following as `search/policy.ts`. Update the cursor before the Session ends because a new revision can take over at that point.
 
 ```ts
@@ -43,7 +47,7 @@ export default definePolicy({
 });
 ```
 
-In `search/bindings.ts`, bind the name used by `ctx.invoke`. Replacing a plugin in a Recipe drops the old plugin's configuration. Paths resolve relative to the declaration that supplied each field.
+In `search/bindings.ts`, bind the name used by `ctx.invoke`. Replacing a plugin in a Recipe drops the old plugin's configuration. Relative paths in Strategy defaults resolve from the directory containing `policy.ts`, including defaults imported from other modules. Recipe overrides resolve from the Recipe directory.
 
 ```ts
 import { defineBindings, definePlugin } from 'arsi/policy';

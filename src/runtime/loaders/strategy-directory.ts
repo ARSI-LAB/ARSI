@@ -17,7 +17,6 @@ import { basename, dirname, join, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import type { StrategyPermissionsDeclaration } from '../../contracts/recipe.js';
 import { digest, object, string, freezeSnapshot } from '../../shared/json.js';
-import { readPolicyDocument } from './document.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { mergeDeclarations } from './binding.js';
@@ -182,19 +181,9 @@ async function loadDefinition(
 }> {
   const path = join(root, entry);
   const directory = dirname(path);
-  const configFile = join(directory, 'definition.yaml');
-  const origins = new Map<string, string>();
-  const metadata = (await exists(configFile))
-    ? object(await readPolicyDocument(configFile, [], origins, root))
-    : {};
-  if (metadata.steps !== undefined || metadata.output !== undefined)
-    throw new Error('definition.yaml may contain static metadata only');
   const module = await importStrategy(root, entry);
   const policy = fields(module.policy, 'policy.ts default export');
-  const defaults = {
-    ...object(metadata.defaults ?? {}),
-    ...fields(policy.defaults ?? {}, 'Policy defaults'),
-  };
+  const defaults = fields(policy.defaults ?? {}, 'Policy defaults');
   const embedded = policy.bindings ?? defaults.bindings;
   const application = options.application ?? {};
   const implementations = new Map<string, string>();
@@ -215,28 +204,6 @@ async function loadDefinition(
   const saved = await readStrategyConfig(directory, implementations);
   if (options.parent && !saved)
     throw new Error('A Strategy revision requires config.json');
-  // Explicit module and exported overrides originate at the entry, even when
-  // a static default came from a nested schema document.
-  const refreshOrigins = (value: JsonObject, path: string): void => {
-    for (const [name, part] of Object.entries(value)) {
-      const key = path + '/' + name.replaceAll('~', '~0').replaceAll('/', '~1');
-      if (part && typeof part === 'object' && !Array.isArray(part))
-        refreshOrigins(part, key);
-      else
-        for (const origin of origins.keys())
-          if (origin === key || origin.startsWith(key + '/'))
-            origins.delete(origin);
-    }
-  };
-  if (
-    policy.bindings !== undefined ||
-    fields(policy.defaults ?? {}, 'Policy defaults').bindings !== undefined
-  )
-    refreshOrigins(inline, '/defaults/bindings');
-  refreshOrigins(bindings, '/defaults/bindings');
-  if (saved)
-    for (const key of origins.keys())
-      if (key.startsWith('/defaults/bindings/')) origins.delete(key);
   // A locked source may include additional Recipe overrides. Check the module's
   // evaluated declarations separately so they cannot drift on the next import.
   const evaluated = mergeBindings(inline, bindings);
@@ -250,7 +217,7 @@ async function loadDefinition(
     object({ ...values, defaults: { ...defaults, bindings: evaluated } }),
   );
   const selected = saved?.bindings ?? evaluated;
-  const required = object(policy.require ?? metadata.require ?? {});
+  const required = object(policy.require ?? {});
   for (const [name, raw] of Object.entries(selected)) {
     const binding = object(raw);
     const plugin =
@@ -263,7 +230,6 @@ async function loadDefinition(
     declarationDigest,
     policy: Policy.fromStrategy(
       {
-        ...metadata,
         ...definition,
         require: required,
         ...(options.locked?.manifest.declaration
@@ -273,7 +239,6 @@ async function loadDefinition(
       },
       path,
       registry,
-      origins,
     ),
     resolved: !!saved,
     config: saved?.policy ?? object(policy.config ?? {}),

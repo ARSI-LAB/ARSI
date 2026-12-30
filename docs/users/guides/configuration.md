@@ -162,7 +162,7 @@ policyExecution: { trust: strategy }
 permissions: { dependencies: locked }
 ```
 
-Only `policy.ts` is required. Use `bindings.ts` for business plugins and optional `definition.yaml` for static metadata. Use `include` to add shared files or directories and `exclude` for path patterns. The loader ignores `.gitignore` and skips version control data, installed packages, build output and common credential files. Keep experiment data and credentials outside the directory and reference secrets via environment variables. Symbolic links are rejected.
+Only `policy.ts` is required. Declare metadata, Schemas and defaults in `definePolicy`. Use `bindings.ts` for business plugins. Use `include` to add shared files or directories and `exclude` for path patterns. The loader ignores `.gitignore` and skips version control data, installed packages, build output and common credential files. Keep experiment data and credentials outside the directory and reference secrets via environment variables. Symbolic links are rejected.
 
 Recipe overrides are applied once to the initial revision. Plain objects merge recursively. Arrays, scalars and `null` replace previous values. Switching plugins drops the old configuration. Resource paths are relative to their declarations. With shared directories, `strategy.layout.json` locates the entry point.
 

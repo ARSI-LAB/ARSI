@@ -13,11 +13,37 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { call, list, record } from '../../shared.js';
-import { baseline, result, trial } from '../search.js';
+import { candidateInputSchema, call, list, record } from '../../shared.js';
+import {
+  searchDefaults,
+  searchResultSchema,
+  baseline,
+  result,
+  trial,
+} from '../search.js';
 
 export default definePolicy({
   id: 'policy.parameter-optuna',
+  description:
+    'Optimize parameters with Optuna proposals and metric-based candidate selection.',
+  inputSchema: candidateInputSchema,
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      maxTrials: { type: 'integer', minimum: 1, maximum: 1000, default: 50 },
+    },
+  },
+  outputSchema: searchResultSchema(
+    ['search-exhausted', 'sampling-limit', 'max-trials'],
+    { searchStateRef: { type: ['string', 'null'] } },
+  ),
+  require: {
+    proposer: 'contract.proposer-iterative',
+    evaluator: 'contract.inferencebench',
+    selector: 'contract.selector-metrics',
+  },
+  defaults: searchDefaults('proposer.optuna'),
   async run(ctx) {
     const { state } = ctx;
     const parent = await baseline(ctx);

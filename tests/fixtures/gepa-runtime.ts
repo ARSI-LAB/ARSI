@@ -46,7 +46,6 @@ import {
 import { object, string } from '../../src/shared/json.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
-import { readYaml } from '../../src/shared/yaml.js';
 import { paretoEvolutionProposerDefinition } from '../../src/plugins/proposer-pareto-evolution/index.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import {
@@ -757,49 +756,20 @@ export async function runGepa(options: {
   let policyPath = resolve('src/policies/gepa');
   if (options.bindingNames) {
     const template = policyPath;
-    const policy = await readYaml(join(template, 'definition.yaml'));
-    const requirements = object(policy.require);
-    const defaultProposer = object(
-      object(object(policy.defaults).bindings).proposer,
-    );
-    const proposerConfig = object(defaultProposer.config);
     policyId = 'policy.gepa-custom-routes';
-    policy.id = policyId;
-    policy.require = {
-      evolutionProposer: requirements.evolutionProposer!,
-      [bindingNames.evaluator]: requirements.evaluator!,
-      [bindingNames.proposer]: requirements.proposer!,
-      [bindingNames.agent]: requirements.agent!,
-    };
-    policy.defaults = {
-      bindings: {
-        evolutionProposer: {
-          plugin: paretoEvolutionProposerDefinition.id,
-          config: {},
-        },
-        [bindingNames.proposer]: {
-          ...defaultProposer,
-          config: {
-            ...proposerConfig,
-            agentRef: bindingNames.agent,
-            prompt: resolve('src/policies/gepa', string(proposerConfig.prompt)),
-          },
-        },
-      },
-    };
     policyPath = join(root, 'custom-policy');
     await cp(template, policyPath, { recursive: true });
     await cp(resolve(template, '../shared.ts'), join(policyPath, 'shared.ts'));
-    const source = await readFile(join(template, 'policy.ts'), 'utf8');
-    await writeFile(
-      join(policyPath, 'policy.ts'),
-      source
-        .replace('../shared.js', './shared.js')
-        .replace('policy.gepa', policyId)
-        .replaceAll("'evaluator'", JSON.stringify(bindingNames.evaluator))
-        .replaceAll("'proposer'", JSON.stringify(bindingNames.proposer)),
-    );
-    await writeFile(join(policyPath, 'definition.yaml'), stringify(policy));
+    let source = (await readFile(join(template, 'policy.ts'), 'utf8'))
+      .replace('../shared.js', './shared.js')
+      .replace('policy.gepa', policyId);
+    for (const [name, alias] of Object.entries(bindingNames)) {
+      // Rename declaration keys, calls and agentRef without touching plugin or contract IDs.
+      source = source
+        .replaceAll(` ${name}:`, ` ${JSON.stringify(alias)}:`)
+        .replaceAll(`'${name}'`, JSON.stringify(alias));
+    }
+    await writeFile(join(policyPath, 'policy.ts'), source);
   }
   registry.registerPolicy(policyId, policyPath);
   const recipePath = join(root, 'recipe.yaml');

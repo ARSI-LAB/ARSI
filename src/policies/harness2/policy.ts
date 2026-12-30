@@ -13,7 +13,15 @@
 // limitations under the License.
 
 import { definePolicy, type JsonValue } from 'arsi/policy';
-import { call, initialCandidate, list, record } from '../shared.js';
+import {
+  candidateInputSchema,
+  piAgentBinding,
+  call,
+  initialCandidate,
+  list,
+  record,
+} from '../shared.js';
+import { configSchema, outputSchema } from './schemas.js';
 
 async function mapSlots<T, U>(
   slots: T[],
@@ -34,8 +42,53 @@ async function mapSlots<T, U>(
   return results;
 }
 
+// Harness² §2.2–2.3 and appendix H limit editors and experience extraction to
+// execution evidence. Evaluator scores remain available for reporting.
+function editor(prompt: string) {
+  return {
+    plugin: 'proposer.agent',
+    config: {
+      evidenceView: 'execution',
+      agentRef: 'agent',
+      prompt,
+      skills: ['./skills/harness-edit'],
+    },
+  };
+}
+
 export default definePolicy({
   id: 'policy.harness2',
+  description:
+    'Optimize agent harnesses through invariant, domain and composition proposals with memory and reflection.',
+  inputSchema: candidateInputSchema,
+  configSchema,
+  outputSchema,
+  require: {
+    agent: 'contract.agent',
+    invariantProposer: 'contract.proposer',
+    domainProposer: 'contract.proposer',
+    composer: 'contract.proposer',
+    evaluator: 'contract.agentbench',
+    selector: 'contract.selector-artifacts',
+  },
+  defaults: {
+    memory: {
+      evidence: { view: 'execution' },
+      targets: { exclude: ['selector'] },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    bindings: {
+      agent: piAgentBinding,
+      invariantProposer: editor('./prompts/invariant.md'),
+      domainProposer: editor('./prompts/domain.md'),
+      composer: editor('./prompts/compose.md'),
+      // Compare anonymous deliverables independently of evaluator scores.
+      selector: {
+        plugin: 'selector.artifact',
+        config: { agentRef: 'agent', prompt: './prompts/select-delivery.md' },
+      },
+    },
+  },
   async run(ctx) {
     const { state, config } = ctx;
     const parent = initialCandidate(ctx);

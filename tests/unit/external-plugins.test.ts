@@ -416,9 +416,9 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
     assert.equal(plugin?.description, null);
     const policies = (await run('list', 'policies')) as {
       id: string;
-      description: string | null;
-      defaultedInputs: string[];
-      require: Record<
+      description?: string | null;
+      defaultedInputs?: string[];
+      require?: Record<
         string,
         {
           contract: string;
@@ -431,8 +431,13 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
       if (!entry.id.startsWith('external.'))
         assert.ok(entry.description?.trim(), entry.id);
     }
+    assert.deepEqual(
+      policies.find((entry) => entry.id === 'external.policy'),
+      { id: 'external.policy' },
+    );
     for (const policy of policies) {
-      for (const [binding, slot] of Object.entries(policy.require)) {
+      if (!policy.id.startsWith('external.')) assert.ok(policy.require);
+      for (const [binding, slot] of Object.entries(policy.require ?? {})) {
         for (const id of slot.plugins) {
           const impl = plugins.find((entry) => entry.id === id);
           assert.equal(impl?.contract, slot.contract);
@@ -447,14 +452,14 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
     }
     const grid = policies.find((entry) => entry.id === 'policy.parameter-grid');
     assert.deepEqual(grid?.defaultedInputs, []);
-    assert.deepEqual(grid?.require.proposer?.plugins, ['proposer.grid']);
+    assert.deepEqual(grid?.require?.proposer?.plugins, ['proposer.grid']);
     const harness = policies.find((entry) => entry.id === 'policy.harness2');
     assert.deepEqual(harness?.defaultedInputs, []);
     const operator = policies.find(
       (entry) => entry.id === 'policy.operator-search',
     );
     assert.partialDeepStrictEqual(
-      operator?.require.deliverySelector?.binding_schema,
+      operator?.require?.deliverySelector?.binding_schema,
       {
         properties: { plugin: { const: 'selector.metric' } },
       },

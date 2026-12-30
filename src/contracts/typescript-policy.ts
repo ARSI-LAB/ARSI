@@ -48,9 +48,11 @@ type Contracts = {
   'contract.agentbench': [AgentbenchInput, AgentbenchOutput];
   'contract.agent': [AgentInput, AgentOutput];
 };
-type Operation<C> = C extends keyof Contracts
-  ? Contracts[C]
-  : [unknown, JsonObject];
+type Operation<C> = C extends { contract: infer K }
+  ? Operation<K>
+  : C extends keyof Contracts
+    ? Contracts[C]
+    : [unknown, JsonObject];
 export { definePlugin } from './operation.js';
 import type { StrategyFacts, StrategyArtifacts } from './operation.js';
 export type {
@@ -60,7 +62,10 @@ export type {
   PluginContext,
 } from './operation.js';
 
-type Requirements = Record<string, string>;
+type Requirements = Record<
+  string,
+  string | { contract: string; binding_schema?: JsonObject }
+>;
 type Scalar = string | number | boolean;
 type ConfigDefaults = Record<string, Scalar>;
 type Widen<T> = T extends string ? string : T extends number ? number : boolean;

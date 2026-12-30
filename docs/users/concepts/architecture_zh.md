@@ -37,7 +37,7 @@ flowchart TB
 
 **Contract（契约）** 规定兼容插件共用的输入和输出。例如，[`contract.proposer`](../../../src/contracts/plugin-types/proposer.ts) 接收父候选、优化目标和证据引用，并返回提案。**Schema（数据结构规则）** 描述字段、类型和约束，Runtime 会根据声明的 Schema 校验实际数据。
 
-**Binding（绑定）** 将逻辑名称连接到插件实现及其配置。[Harness² 声明](../../../src/policies/harness2/definition.yaml) 要求 `domainProposer` 遵循 `contract.proposer`，默认使用 `proposer.agent`。Recipe 可以选择满足该契约的其他实现。
+**Binding（绑定）** 将逻辑名称连接到插件实现及其配置。[Harness² 声明](../../../src/policies/harness2/policy.ts) 要求 `domainProposer` 遵循 `contract.proposer`，默认使用 `proposer.agent`。Recipe 可以选择满足该契约的其他实现。
 
 Strategy 也可以在 `bindings.ts` 中直接定义本地业务插件。本地调用可以传递原生 TypeScript 值，并通过可选的 `observe` 函数提供便于检查的简明 JSON 记录。详见[编写插件](../guides/writing-plugins_zh.md)。
 

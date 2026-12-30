@@ -576,8 +576,8 @@ test('Strategy tests propagate cancellation and remove the temporary workspace',
   }
 });
 
-test('catalog discovery honors exported layouts and excludes external and private metadata references', async (t) => {
-  const { root, directory, registry, load } = await setup(t);
+test('only policy.ts supplies declarations in an exported layout', async (t) => {
+  const { directory, registry, load } = await setup(t);
   const { describeCatalog } = await import('../../src/entries/cli/catalog.js');
   await mkdir(join(directory, 'nested'));
   await writeFile(
@@ -586,34 +586,20 @@ test('catalog discovery honors exported layouts and excludes external and privat
   );
   await writeFile(
     join(directory, 'nested/policy.ts'),
-    "export default {id:'policy.test', async run(){return {}}};",
+    "export default {id:'policy.test', description:'From TypeScript', config:{limit:3}, async run(){return {}}};",
   );
-  const meta = join(directory, 'nested/definition.yaml');
-  await writeFile(
-    meta,
-    'id: policy.test\ndescription: Shared files\ninputSchema: { $ref: ../input.yaml }\n',
-  );
-  await writeFile(
-    join(directory, 'input.yaml'),
-    'type: object\nrequired: [n]\n',
-  );
+  await writeFile(join(directory, 'nested/definition.yaml'), 'invalid: [');
   registry.registerPolicy('policy.test', directory);
+  // An extension can also register a built-in ID in an isolated registry.
+  registry.registerPolicy('policy.harness2', directory);
   const catalog = await describeCatalog(registry);
-  assert.equal(catalog.policies[0]!.description, 'Shared files');
-  assert.deepEqual(catalog.policies[0]!.input_schema, {
-    type: 'object',
-    required: ['n'],
-  });
-  await writeFile(join(root, 'outside.yaml'), 'description: external\n');
-  await writeFile(meta, '$ref: ../../outside.yaml\n');
-  await assert.rejects(describeCatalog(registry), /outside.*Strategy/i);
-  await assert.rejects(load(), /outside.*Strategy/i);
-  await writeFile(
-    join(directory, 'credentials.yaml'),
-    'description: private\n',
-  );
-  await writeFile(meta, '$ref: ../credentials.yaml\n');
-  await assert.rejects(describeCatalog(registry), /private.*Strategy/i);
+  assert.deepEqual(catalog.policies, [
+    { id: 'policy.test' },
+    { id: 'policy.harness2' },
+  ]);
+  const recipe = await load();
+  assert.equal(recipe.policy.description, 'From TypeScript');
+  assert.deepEqual(recipe.policyConfig, { limit: 3 });
   await writeFile(
     join(directory, 'strategy.layout.json'),
     JSON.stringify({ entry: 'nested/other.ts' }),
@@ -627,19 +613,11 @@ test('Strategy defaults survive explicit schemas and exported overrides retain r
     join(directory, 'policy.ts'),
     `
  export default {id:'policy.test',config:{solver:{limit:3,precision:'fast'}},
+  defaults:{bindings:{first:{config:{prompt:'./base.md'}}}},
   configSchema:{type:'object',properties:{solver:{type:'object'}}},async run(){return {}}};
  `,
   );
-  await mkdir(join(directory, 'metadata'));
-  await writeFile(
-    join(directory, 'definition.yaml'),
-    'defaults:\n  bindings:\n    first:\n      config: { $ref: ./metadata/config.yaml }\n',
-  );
-  await writeFile(
-    join(directory, 'metadata/config.yaml'),
-    'prompt: ./base.md\n',
-  );
-  await writeFile(join(directory, 'metadata/base.md'), 'base');
+  await writeFile(join(directory, 'base.md'), 'base');
   await writeFile(
     join(directory, 'bindings.ts'),
     `
@@ -648,6 +626,11 @@ test('Strategy defaults survive explicit schemas and exported overrides retain r
   async execute(input){return input}
  }}};
  `,
+  );
+  const initial = await load();
+  assert.equal(
+    await readFile(String(initial.bindings.first.config.prompt), 'utf8'),
+    'base',
   );
   await writeFile(join(root, 'override.md'), 'replacement');
   const source = await load({

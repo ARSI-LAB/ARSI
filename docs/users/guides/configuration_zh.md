@@ -162,7 +162,7 @@ policyExecution: { trust: strategy }
 permissions: { dependencies: locked }
 ```
 
-目录只需提供 `policy.ts`。可用 `bindings.ts` 声明业务插件，`definition.yaml` 仅存放静态元数据。`include` 加入共享文件或目录，`exclude` 支持路径模式。Runtime 不读取 `.gitignore` 来选择文件，自动跳过版本控制、安装目录、构建产物和常见凭据文件。不要放入实验数据或密钥，使用环境变量引用。禁止符号链接。
+目录只需提供 `policy.ts`。在 `definePolicy` 中声明元数据、Schema 和默认值。可用 `bindings.ts` 声明业务插件。`include` 加入共享文件或目录，`exclude` 支持路径模式。Runtime 不读取 `.gitignore` 来选择文件，自动跳过版本控制、安装目录、构建产物和常见凭据文件。不要放入实验数据或密钥，使用环境变量引用。禁止符号链接。
 
 Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。共享目录存在时，`strategy.layout.json` 指向入口。
 

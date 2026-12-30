@@ -13,11 +13,40 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { call, list, record } from '../../shared.js';
+import { candidateInputSchema, call, list, record } from '../../shared.js';
+import { configSchema, outputSchema } from './schemas.js';
 import { baseline } from '../search.js';
 
 export default definePolicy({
   id: 'policy.parameter-agent',
+  description:
+    'Search configuration candidates with Agent proposals, measured selection and optional runtime evolution.',
+  inputSchema: candidateInputSchema,
+  configSchema,
+  outputSchema,
+  require: {
+    proposer: 'contract.proposer',
+    evaluator: 'contract.inferencebench',
+    selector: 'contract.selector-metrics',
+    agent: 'contract.agent',
+  },
+  defaults: {
+    bindings: {
+      agent: { plugin: 'agent.codex' },
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          prompt: './prompt.md',
+          evidenceView: 'training-summary',
+        },
+      },
+      selector: {
+        plugin: 'selector.inference',
+        config: { metric: 'requestThroughput', direction: 'maximize' },
+      },
+    },
+  },
   async run(ctx) {
     const { state, config } = ctx;
     const initial = await baseline(ctx);

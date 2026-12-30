@@ -15,6 +15,47 @@
 import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
 import { call, initialCandidate, list } from '../shared.js';
 
+export function searchDefaults(plugin: string): JsonObject {
+  return {
+    memory: false,
+    reflection: false,
+    bindings: {
+      proposer: { plugin },
+      selector: {
+        plugin: 'selector.metric',
+        config: {
+          metric: 'requestThroughput',
+          direction: 'maximize',
+          constraints: [{ metric: 'sloSatisfied', min: 1 }],
+        },
+      },
+    },
+  };
+}
+
+export function searchResultSchema(
+  stopReasons: string[],
+  extraFields: JsonObject = {},
+): JsonObject {
+  const properties = {
+    status: { enum: ['selected', 'no-feasible-configuration'] },
+    stopReason: { enum: stopReasons },
+    baselineCandidateRef: { type: 'string', minLength: 1 },
+    baselineMeasurementRef: { type: 'string', minLength: 1 },
+    candidateRef: { type: ['string', 'null'] },
+    measurementRef: { type: ['string', 'null'] },
+    parameters: { type: ['object', 'null'], additionalProperties: true },
+    measurementRefs: { type: 'array', items: { type: 'string' } },
+    ...extraFields,
+  };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties,
+    required: Object.keys(properties),
+  };
+}
+
 // The baseline can be expensive. Save its reference independently of selection.
 export async function baseline(ctx: PolicyContext): Promise<string> {
   const { state } = ctx;

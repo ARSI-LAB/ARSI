@@ -18,7 +18,14 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { call, initialCandidate, list, record } from '../shared.js';
+import {
+  candidateInputSchema,
+  call,
+  initialCandidate,
+  list,
+  record,
+} from '../shared.js';
+import { configSchema, outputSchema } from './schemas.js';
 import { assess, measure, profile } from './assessment.js';
 
 async function initialize(ctx: PolicyContext, initial: string): Promise<void> {
@@ -385,8 +392,71 @@ async function delivery(
   };
 }
 
+const deliverySelector = {
+  plugin: 'selector.metric',
+  config: {
+    metric: 'fullCallMeanMs',
+    direction: 'minimize',
+    tieBreak: 'prefer-candidate',
+    constraints: [{ metric: 'candidateValid', prerequisite: true, min: 1 }],
+  },
+};
+
 export default definePolicy({
   id: 'policy.operator-search',
+  description:
+    'Search and repair kernel implementations for one operator case, then verify the delivery candidate.',
+  inputSchema: candidateInputSchema,
+  configSchema,
+  outputSchema,
+  require: {
+    agent: 'contract.agent',
+    proposer: 'contract.proposer-operator',
+    summarizer: 'contract.summarizer-operator',
+    evaluator: 'contract.operatorbench',
+    selector: 'contract.selector-metrics',
+    deliverySelector: {
+      contract: 'contract.selector-metrics',
+      binding_schema: {
+        type: 'object',
+        properties: {
+          plugin: { const: deliverySelector.plugin },
+          config: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              metric: { const: deliverySelector.config.metric },
+              direction: { const: deliverySelector.config.direction },
+              tieBreak: { const: deliverySelector.config.tieBreak },
+              constraints: { const: deliverySelector.config.constraints },
+              minRelativeImprovement: true,
+            },
+          },
+        },
+      },
+    },
+  },
+  defaults: {
+    reflection: { configFile: './reflection.yaml' },
+    bindings: {
+      evaluator: {
+        plugin: 'evaluator.operatorbench',
+        config: { task: { requireReplay: true } },
+      },
+      deliverySelector,
+      proposer: {
+        plugin: 'proposer.operator',
+        config: { promptsDirectory: './prompts-triton' },
+      },
+      summarizer: {
+        plugin: 'summarizer.operator',
+        config: {
+          agentRef: 'agent',
+          promptFile: './prompts-triton/summarize.md',
+        },
+      },
+    },
+  },
   async run(ctx) {
     const { state, config } = ctx;
     const initial = initialCandidate(ctx);

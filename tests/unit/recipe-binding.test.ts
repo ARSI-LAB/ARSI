@@ -27,6 +27,7 @@ import { validate } from '../../src/shared/schema.js';
 import {
   applicationContract,
   iterativeProposerContract,
+  type JsonObject,
   type JsonSchema,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
@@ -237,7 +238,10 @@ test('Binding rejects incomplete, legacy, invalid and contract-mismatched declar
   );
 });
 
-async function recipeFixture(t: test.TestContext): Promise<{
+async function recipeFixture(
+  t: test.TestContext,
+  defaultOverrides: JsonObject = {},
+): Promise<{
   registry: Registry;
   directory: string;
   recipe: Record<string, unknown>;
@@ -274,16 +278,9 @@ async function recipeFixture(t: test.TestContext): Promise<{
   });
   await writeFile(
     join(directory, 'policy.ts'),
-    'export default { async run(){return {}} };',
-  );
-  const policyPath = join(directory, 'definition.yaml');
-  await writeFile(
-    policyPath,
-    stringify({
+    `export default {
       id: 'policy.test',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      config_schema: {
+      configSchema: {
         type: 'object',
         properties: {
           rounds: { type: 'integer', default: 2 },
@@ -291,8 +288,8 @@ async function recipeFixture(t: test.TestContext): Promise<{
         },
         additionalProperties: false,
       },
-      require: { worker: { contract: contract.id } },
-      defaults: {
+      require: { worker: ${JSON.stringify(contract.id)} },
+      defaults: ${JSON.stringify({
         memory: false,
         reflection: false,
         bindings: {
@@ -303,8 +300,10 @@ async function recipeFixture(t: test.TestContext): Promise<{
             },
           },
         },
-      },
-    }),
+        ...defaultOverrides,
+      })},
+      async run() { return {} },
+    };`,
   );
   registry.registerPolicy('policy.test', directory);
   return {
@@ -747,7 +746,13 @@ test('Recipe rejects unknown bindings, invalid budgets, legacy fields and mismat
 });
 
 test('Recipe merges Reflection overrides and restores locked definitions after source files change', async (t) => {
-  const { registry, directory, recipe: raw } = await recipeFixture(t);
+  const {
+    registry,
+    directory,
+    recipe: raw,
+  } = await recipeFixture(t, {
+    reflection: { configFile: './unused-default.yaml' },
+  });
   registry.registerOperation({
     id: 'reflection.test',
     contract: reflectionContract,
@@ -760,9 +765,6 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
       throw new Error('Loading created Reflection generator');
     },
   });
-  const policyPath = join(registry.policy('policy.test'), 'definition.yaml');
-  const policy = await readYaml(policyPath);
-  object(policy.defaults).reflection = { configFile: './unused-default.yaml' };
   await writeFile(
     join(directory, 'reflection.yaml'),
     stringify({
@@ -773,7 +775,6 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
       budget: { timeoutSeconds: 5 },
     }),
   );
-  await writeFile(policyPath, stringify(policy));
   await writeFile(join(directory, 'inherited'), 'Inherited resource');
   await writeFile(join(directory, 'new'), 'Overridden resource');
   await writeFile(
@@ -800,7 +801,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
     object(recipe.toJSON().reflection).configFile,
     './reflection.yaml',
   );
-  await writeFile(policyPath, 'invalid changed Policy');
+  await writeFile(join(directory, 'policy.ts'), 'invalid changed Policy');
   await rm(join(directory, 'goal.md'));
   const restored = await Recipe.fromJSON(recipe.toJSON(), registry, {
     sourcePath: recipePath,
@@ -836,11 +837,13 @@ test('Recipe rejects model call limits in Memory and Reflection config files', a
 });
 
 test('Recipe rejects missing bindings and keeps user-supplied string input literal', async (t) => {
-  const { registry, directory, recipe: raw } = await recipeFixture(t);
-  const policyPath = join(registry.policy('policy.test'), 'definition.yaml');
-  const policy = await readYaml(policyPath);
-  delete object(object(policy.defaults).bindings).worker;
-  await writeFile(policyPath, stringify(policy));
+  const {
+    registry,
+    directory,
+    recipe: raw,
+  } = await recipeFixture(t, {
+    bindings: {},
+  });
   const path = join(directory, 'recipe.yaml');
   await writeFile(path, stringify({ ...raw, bindings: {} }));
   await assert.rejects(Recipe.load(path, registry), /Binding worker.*plugin/);

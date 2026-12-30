@@ -16,6 +16,17 @@ import { definePolicy } from 'arsi/policy';
 
 export default definePolicy({
   id: 'policy.skill-terminalbench',
+  inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  outputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      candidateRef: { type: 'string' },
+      measurementRef: { type: 'string' },
+      baselineMeasurementRef: { type: 'string' },
+    },
+    required: ['candidateRef', 'measurementRef', 'baselineMeasurementRef'],
+  },
   require: {
     agent: 'contract.agent',
     proposer: 'contract.proposer',

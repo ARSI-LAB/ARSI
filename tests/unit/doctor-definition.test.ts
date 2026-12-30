@@ -85,19 +85,11 @@ export function register(registry) {
   );
   await writeFile(
     join(root, 'policy.ts'),
-    'export default { async run(){return {}} };',
-  );
-  const input = join(root, 'input.txt');
-  await writeFile(input, 'ready');
-  await writeFile(
-    join(root, 'definition.yaml'),
-    JSON.stringify({
+    `export default {
       id: 'policy.custom-doctor',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
       require: {
-        custom: { contract: 'contract.proposer' },
-        independent: { contract: 'contract.selector-metrics' },
+        custom: 'contract.proposer',
+        independent: 'contract.selector-metrics',
       },
       defaults: {
         bindings: {
@@ -111,8 +103,11 @@ export function register(registry) {
           },
         },
       },
-    }),
+      async run() { return {} },
+    };`,
   );
+  const input = join(root, 'input.txt');
+  await writeFile(input, 'ready');
   const data = {
     schemaVersion: 'rsi.recipe/v1',
     id: 'custom-doctor',

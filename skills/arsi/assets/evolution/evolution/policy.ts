@@ -16,6 +16,18 @@ import { definePolicy } from 'arsi/policy';
 
 export default definePolicy({
   id: 'policy.skill-evolution',
+  inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  outputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      candidateRef: { type: 'string' },
+      measurementRef: { type: 'string' },
+      baselineMeasurementRef: { type: 'string' },
+    },
+    required: ['candidateRef', 'measurementRef', 'baselineMeasurementRef'],
+  },
+  defaults: { memory: { targets: { include: ['proposer'] } } },
   require: {
     agent: 'contract.agent',
     proposer: 'contract.proposer',

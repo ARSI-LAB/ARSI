@@ -13,10 +13,63 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { call, initialCandidate } from '../shared.js';
+import {
+  candidateInputSchema,
+  successSelector,
+  call,
+  initialCandidate,
+} from '../shared.js';
 
 export default definePolicy({
   id: 'policy.greedy',
+  description:
+    'Keep a proposal only when it improves the incumbent on the same tasks.',
+  inputSchema: candidateInputSchema,
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      goal: { type: 'string', minLength: 1 },
+      maxRounds: { type: 'integer', minimum: 1 },
+      unitIds: {
+        type: 'array',
+        uniqueItems: true,
+        items: { type: 'string', minLength: 1 },
+      },
+    },
+    required: ['goal', 'maxRounds', 'unitIds'],
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      candidateRef: { type: 'string', minLength: 1 },
+      measurementRef: { type: 'string', minLength: 1 },
+      lastCandidateRef: { type: ['string', 'null'] },
+    },
+    required: ['candidateRef', 'measurementRef', 'lastCandidateRef'],
+    additionalProperties: false,
+  },
+  require: {
+    agent: 'contract.agent',
+    proposer: 'contract.proposer',
+    evaluator: 'contract.agentbench',
+    selector: 'contract.selector-metrics',
+  },
+  defaults: {
+    bindings: {
+      agent: { plugin: 'agent.codex' },
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          delivery: 'files',
+          prompt: './files.md',
+          evidenceView: 'training-summary',
+        },
+      },
+      selector: successSelector,
+    },
+  },
   async run(ctx) {
     const { state, config } = ctx;
     const taskIds = config.unitIds;

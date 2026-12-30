@@ -14,7 +14,7 @@ Built-in registrations are defined in the [built-in registry](../../../src/runti
 
 ## Policy
 
-Each built-in search Policy is a TypeScript Strategy. The Recipe selects it by ID. The Strategy directory contains executable `policy.ts` and a static `definition.yaml` for Schemas, bindings and defaults. The Policy owns search limits such as `maxRounds`. It records the incumbent and search cursor in state before a Session completes. A successful Session automatically reaches a safe point where the Runtime can switch Strategies. Recovery uses the latest committed state. Work since that checkpoint can run again.
+Each built-in search Policy is a TypeScript Strategy. The Recipe selects it by ID. The `policy.ts` entry declares the Schemas, required contracts, defaults and execution logic. Policies can import shared declarations from TypeScript modules. The Policy owns search limits such as `maxRounds`. It records the incumbent and search cursor in state before a Session completes. A successful Session automatically reaches a safe point where the Runtime can switch Strategies. Recovery uses the latest committed state. Work since that checkpoint can run again.
 
 Use the following guides to configure each Policy.
 

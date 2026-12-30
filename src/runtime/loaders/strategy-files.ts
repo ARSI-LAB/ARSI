@@ -149,8 +149,7 @@ export function strategyFile(
   return { path, mode, base64: bytes.toString('base64') };
 }
 
-/** Discovery and execution must use the same entry for shared-source exports. */
-export async function strategyEntry(directory: string): Promise<string> {
+async function strategyEntry(directory: string): Promise<string> {
   const layout = join(directory, layoutFile);
   if (!(await exists(layout))) return join(directory, 'policy.ts');
   if (!(await lstat(layout)).isFile())

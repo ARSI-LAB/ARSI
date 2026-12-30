@@ -13,7 +13,72 @@
 // limitations under the License.
 
 import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
-import { call, initialCandidate, list, record } from './shared.js';
+import {
+  piAgentBinding,
+  successSelector,
+  call,
+  initialCandidate,
+  list,
+  record,
+} from './shared.js';
+
+export function skillConfigSchema(mode: 'gym' | 'wiki'): JsonObject {
+  const ids = {
+    type: 'array',
+    items: { type: 'string', minLength: 1 },
+    minItems: 1,
+    uniqueItems: true,
+  };
+  const splits: JsonObject = { trainTaskIds: ids, validationTaskIds: ids };
+  if (mode === 'wiki')
+    splits.testTaskIds = {
+      type: 'array',
+      items: { type: 'string', minLength: 1 },
+      uniqueItems: true,
+      default: [],
+    };
+  return {
+    type: 'object',
+    properties: {
+      maxRounds: { type: 'integer', minimum: 0, maximum: 100000, default: 3 },
+      stopAtScore: { type: ['number', 'null'], default: null },
+      dataset: {
+        type: 'object',
+        properties: splits,
+        required: Object.keys(splits),
+        additionalProperties: false,
+      },
+    },
+    required: ['dataset'],
+    additionalProperties: false,
+  };
+}
+
+export function skillDefaults(
+  prompt: string,
+  finalStep: 'promotion' | 'test',
+): JsonObject {
+  return {
+    memory: {
+      evidence: {
+        excludeSteps: ['baseline', 'baseline_score', 'validate', finalStep],
+      },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    bindings: {
+      agent: piAgentBinding,
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          prompt,
+          evidenceView: 'training-summary',
+        },
+      },
+      selector: successSelector,
+    },
+  };
+}
 
 const goal =
   'Improve reusable skills using observed training outcomes and Wiki evidence, while preserving unrelated behavior.';

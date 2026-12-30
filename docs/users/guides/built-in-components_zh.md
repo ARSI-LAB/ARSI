@@ -14,7 +14,7 @@
 
 ## Policy
 
-所有内置搜索 Policy 都使用 TypeScript Strategy。Recipe 通过 ID 选择策略。策略目录中的 `policy.ts` 负责执行，`definition.yaml` 只保存 Schema、绑定和默认配置。Policy 自行管理 `maxRounds` 等搜索上限，在 Session 结束前将当前选择和搜索进度写入状态。Session 正常结束时自动进入安全点，Runtime 可以在此交接策略执行权。恢复从最近提交的状态开始，之后尚未提交的工作可能再次执行。
+所有内置搜索 Policy 都使用 TypeScript Strategy。Recipe 通过 ID 选择策略。策略入口 `policy.ts` 声明 Schema、依赖契约、默认配置和执行逻辑。策略可以从 TypeScript 模块导入共享声明。Policy 自行管理 `maxRounds` 等搜索上限，在 Session 结束前将当前选择和搜索进度写入状态。Session 正常结束时自动进入安全点，Runtime 可以在此交接策略执行权。恢复从最近提交的状态开始，之后尚未提交的工作可能再次执行。
 
 各 Policy 的配置和运行方式见下表。
 

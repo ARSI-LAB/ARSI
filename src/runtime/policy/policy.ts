@@ -48,7 +48,6 @@ interface PolicySource {
   directory?: string;
   contracts?: ContractResolver;
   sourcePath?: string;
-  resourceDirectories?: ReadonlyMap<string, string>;
 }
 const policyMemorySchema = {
   oneOf: [
@@ -75,7 +74,6 @@ export class Policy {
   readonly description?: string;
   readonly sourcePath: string;
   readonly directory: string;
-  private readonly resourceDirectories: ReadonlyMap<string, string>;
   readonly inputSchema: JsonSchema;
   readonly configSchema: JsonSchema;
   readonly stateSchema: JsonSchema;
@@ -115,7 +113,6 @@ export class Policy {
       options.sourcePath ?? resolve(options.directory ?? '.', 'policy.ts'),
     );
     this.directory = resolve(options.directory ?? dirname(this.sourcePath));
-    this.resourceDirectories = new Map(options.resourceDirectories);
     this.inputSchema = schema(policy.input_schema, 'input_schema', true);
     this.configSchema = schema(
       policy.config_schema === undefined
@@ -227,7 +224,6 @@ export class Policy {
     value: unknown,
     sourcePath: string,
     contracts: ContractResolver,
-    resourceDirectories?: ReadonlyMap<string, string>,
   ): Policy {
     if (
       !value ||
@@ -284,7 +280,6 @@ export class Policy {
     return new Policy(declaration, {
       contracts,
       sourcePath,
-      resourceDirectories,
       strategy: {
         kind: 'strategy',
         run: async (ctx) => run(ctx),
@@ -333,11 +328,6 @@ export class Policy {
     }
     throw new Error('Expected a TypeScript Strategy directory with policy.ts');
   }
-  /** Resolve runtime evolution resources relative to the YAML file that supplied each field, including local refs. */
-  resourceDirectory(pointer: string): string {
-    return this.resourceDirectories.get(pointer) ?? this.directory;
-  }
-
   async execute(options: PolicyExecutionOptions): Promise<JsonValue> {
     return runStrategy(this, options);
   }

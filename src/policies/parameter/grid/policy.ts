@@ -13,11 +13,39 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { call, list } from '../../shared.js';
-import { baseline, result, trial } from '../search.js';
+import { candidateInputSchema, call, list } from '../../shared.js';
+import {
+  searchDefaults,
+  searchResultSchema,
+  baseline,
+  result,
+  trial,
+} from '../search.js';
 
 export default definePolicy({
   id: 'policy.parameter-grid',
+  description:
+    'Search a parameter grid and select candidates by measured metrics.',
+  inputSchema: candidateInputSchema,
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      maxCandidates: {
+        type: 'integer',
+        minimum: 1,
+        maximum: 100000,
+        default: 1000,
+      },
+    },
+  },
+  outputSchema: searchResultSchema(['search-exhausted', 'max-candidates']),
+  require: {
+    proposer: 'contract.proposer-grid',
+    evaluator: 'contract.inferencebench',
+    selector: 'contract.selector-metrics',
+  },
+  defaults: searchDefaults('proposer.grid'),
   async run(ctx) {
     const { state } = ctx;
     const parent = await baseline(ctx);

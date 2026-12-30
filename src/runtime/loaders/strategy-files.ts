@@ -31,7 +31,7 @@ import {
   isAbsolute,
   matchesGlob,
 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { builtinPolicies } from '../builtin-policies.js';
 import {
   parseFileTree,
   validateFileTreePath,
@@ -51,7 +51,6 @@ interface SourceLayout {
   tree: FileTreeArtifact;
 }
 
-const builtins = fileURLToPath(new URL('../../policies/', import.meta.url));
 const excluded = new Set([
   '.git',
   '.rsi',
@@ -174,8 +173,7 @@ export function strategyFile(
   return { path, mode, base64: bytes.toString('base64') };
 }
 
-/** Discovery and execution must use the same entry for shared-source exports. */
-export async function strategyEntry(directory: string): Promise<string> {
+async function strategyEntry(directory: string): Promise<string> {
   const layout = join(directory, layoutFile);
   if (!(await exists(layout))) return join(directory, 'policy.ts');
   if (!(await lstat(layout)).isFile())
@@ -196,26 +194,18 @@ export async function readStrategyFiles(
   systemPaths: readonly string[] = [],
   diagnoseResources?: ReadonlySet<string>,
 ): Promise<SourceLayout> {
-  const directory = await directSourcePath(resolve(path));
+  const requested = resolve(path);
+  const directory = await directSourcePath(requested);
   if (!directory || !(await lstat(directory)).isDirectory())
     throw new Error('policy.path must be a directory without symbolic links');
   const layout = join(directory, layoutFile);
   const entry = await strategyEntry(directory);
-  const sources = include.map((name) => resolve(directory, name));
-  const builtin = containsPath(builtins, directory);
-  if (builtin) {
-    for (const item of [
-      'shared.ts',
-      'parameter/search.ts',
-      'skill-search.ts',
-      ...(directory === join(builtins, 'gym-rsi')
-        ? ['wikiskill/proposer.md']
-        : []),
-    ]) {
-      const source = resolve(builtins, item);
-      if (await exists(source)) sources.push(source);
-    }
-  }
+  const builtin =
+    builtinPolicies.get(directory) ?? builtinPolicies.get(requested);
+  const sources = [
+    ...include.map((name) => resolve(directory, name)),
+    ...(builtin?.include ?? []),
+  ];
   const roots = [directory];
   let base = directory;
   for (const source of sources) {

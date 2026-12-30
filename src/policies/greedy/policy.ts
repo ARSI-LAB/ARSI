@@ -13,20 +13,82 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { call, initialCandidate } from '../shared.js';
 
 export default definePolicy({
   id: 'policy.greedy',
+  description:
+    'Keep a proposal only when it improves the incumbent on the same tasks.',
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      goal: { type: 'string', minLength: 1 },
+      maxRounds: { type: 'integer', minimum: 1 },
+      unitIds: {
+        type: 'array',
+        uniqueItems: true,
+        items: { type: 'string', minLength: 1 },
+      },
+    },
+    required: ['goal', 'maxRounds', 'unitIds'],
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      candidateRef: { type: 'string', minLength: 1 },
+      measurementRef: { type: 'string', minLength: 1 },
+      lastCandidateRef: { type: ['string', 'null'] },
+    },
+    required: ['candidateRef', 'measurementRef', 'lastCandidateRef'],
+    additionalProperties: false,
+  },
+  require: {
+    agent: 'contract.agent',
+    proposer: 'contract.proposer',
+    evaluator: 'contract.agentbench',
+    selector: 'contract.selector-metrics',
+  },
+  defaults: {
+    bindings: {
+      agent: { plugin: 'agent.codex' },
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          delivery: 'files',
+          prompt: './files.md',
+          evidenceView: 'training-summary',
+        },
+      },
+      selector: {
+        plugin: 'selector.metric',
+        config: { metric: 'successRate', direction: 'maximize' },
+      },
+    },
+  },
   async run(ctx) {
     const { state, config } = ctx;
     const taskIds = config.unitIds;
     const limit = Number(config.maxRounds);
     if (!state.measurement) {
-      state.incumbent = initialCandidate(ctx);
-      const baseline = await call(ctx, 'baseline', 'evaluator', {
-        candidateRef: state.incumbent,
-        taskIds,
-      });
+      const initial =
+        ctx.input.candidateRef ?? ctx.application.initialCandidate;
+      if (typeof initial !== 'string' || !initial)
+        throw new Error('Expected an initial candidate reference');
+      state.incumbent = initial;
+      const baseline = await ctx.invoke(
+        'evaluator',
+        {
+          candidateRef: state.incumbent,
+          taskIds,
+        },
+        { step: 'baseline' },
+      );
       state.measurement = baseline.measurementRef;
       state.round = 0;
       state.lastCandidate = null;
@@ -35,20 +97,32 @@ export default definePolicy({
 
     while (Number(state.round) < limit) {
       await ctx.session.run('search', async () => {
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          parent: state.incumbent,
-          goal: config.goal,
-          evidenceRefs: [state.measurement],
-        });
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            parent: state.incumbent,
+            goal: config.goal,
+            evidenceRefs: [state.measurement],
+          },
+          { step: 'propose' },
+        );
         if (proposal.status !== 'no-change') {
-          const result = await call(ctx, 'measure', 'evaluator', {
-            candidateRef: proposal.candidateRef,
-            taskIds,
-          });
-          const choice = await call(ctx, 'select', 'selector', {
-            incumbentMeasurementRef: state.measurement,
-            candidateMeasurementRef: result.measurementRef,
-          });
+          const result = await ctx.invoke(
+            'evaluator',
+            {
+              candidateRef: proposal.candidateRef,
+              taskIds,
+            },
+            { step: 'measure' },
+          );
+          const choice = await ctx.invoke(
+            'selector',
+            {
+              incumbentMeasurementRef: state.measurement,
+              candidateMeasurementRef: result.measurementRef,
+            },
+            { step: 'select' },
+          );
           state.lastCandidate = proposal.candidateRef;
           state.incumbent = choice.selectedCandidateRef;
           state.measurement = choice.measurementRef;

@@ -16,6 +16,17 @@ import { definePolicy } from 'arsi/policy';
 
 export default definePolicy({
   id: 'policy.skill-search',
+  inputSchema: { type: 'object', additionalProperties: false, properties: {} },
+  outputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      candidateRef: { type: 'string' },
+      measurementRef: { type: 'string' },
+      baselineMeasurementRef: { type: 'string' },
+    },
+    required: ['candidateRef', 'measurementRef', 'baselineMeasurementRef'],
+  },
   require: {
     proposer: 'contract.proposer',
     evaluator: 'contract.agentbench',

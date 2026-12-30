@@ -56,7 +56,7 @@ Use these combinations to find suitable plugins and understand their requirement
 ## Assemble and check
 
 1. Put the Application at top-level `application`. Put your local file in the directory selected by `policy.path` and its algorithm parameters under `policy.config`. For each TS `require` key, set the matching `bindings.<key>.plugin` explicitly and check its `config_schema`. Use `input_schema` and `output_schema` for arguments to and returns from `ctx.invoke`.
-2. If the user chose a registered Policy, use `policy.id`. Check `input_schema.required` against `defaultedInputs` and inspect `defaults.bindings`. Configuration-only overrides merge with the default implementation. Changing plugins drops its old settings. Contract matches in `require.<key>.plugins` and `compatiblePolicies` can still be restricted by `binding_schema` on the whole binding.
+2. If the user chose a registered Policy, use `policy.id`. For built-in Policies, check `input_schema.required` against `defaultedInputs` and inspect `defaults.bindings` in `arsi list policies`. For extension Policies, review the declaration in `policy.ts` and [inspect the trusted Recipe](policies.md). Configuration-only overrides merge with the default implementation. Changing plugins drops its old settings. Verify the complete binding even for contract matches in `require.<key>.plugins` and `compatiblePolicies`.
 3. [Check the saved Policy and Recipe](typescript-policy.md#initial-authoring-in-the-users-workspace), then [review the run](experiment-workflow.md#review-the-prepared-experiment-with-the-user). A successful load cannot verify runtime metrics, dynamic inputs, instance types or external services.
 
 ### Example of reusing a grid

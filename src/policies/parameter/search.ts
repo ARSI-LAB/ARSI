@@ -12,23 +12,79 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
-import { call, initialCandidate, list } from '../shared.js';
+import {
+  jsonArray,
+  type JsonObject,
+  type JsonValue,
+  type PolicyContext,
+} from 'arsi/policy';
+
+export function searchDefaults(plugin: string): JsonObject {
+  return {
+    memory: false,
+    reflection: false,
+    bindings: {
+      proposer: { plugin },
+      selector: {
+        plugin: 'selector.metric',
+        config: {
+          metric: 'requestThroughput',
+          direction: 'maximize',
+          constraints: [{ metric: 'sloSatisfied', min: 1 }],
+        },
+      },
+    },
+  };
+}
+
+export function searchResultSchema(
+  stopReasons: string[],
+  extraFields: JsonObject = {},
+): JsonObject {
+  const properties = {
+    status: { enum: ['selected', 'no-feasible-configuration'] },
+    stopReason: { enum: stopReasons },
+    baselineCandidateRef: { type: 'string', minLength: 1 },
+    baselineMeasurementRef: { type: 'string', minLength: 1 },
+    candidateRef: { type: ['string', 'null'] },
+    measurementRef: { type: ['string', 'null'] },
+    parameters: { type: ['object', 'null'], additionalProperties: true },
+    measurementRefs: { type: 'array', items: { type: 'string' } },
+    ...extraFields,
+  };
+  return {
+    type: 'object',
+    additionalProperties: false,
+    properties,
+    required: Object.keys(properties),
+  };
+}
 
 // The baseline can be expensive. Save its reference independently of selection.
 export async function baseline(ctx: PolicyContext): Promise<string> {
   const { state } = ctx;
-  const candidateRef = initialCandidate(ctx);
+  const candidateRef =
+    ctx.input.candidateRef ?? ctx.application.initialCandidate;
+  if (typeof candidateRef !== 'string' || !candidateRef)
+    throw new Error('Expected an initial candidate reference');
   if (!state.baselineMeasurement) {
-    const result = await call(ctx, 'baseline', 'evaluator', { candidateRef });
+    const result = await ctx.invoke(
+      'evaluator',
+      { candidateRef },
+      { step: 'baseline' },
+    );
     state.baselineMeasurement = result.measurementRef;
     await ctx.checkpoint('baseline');
   }
   if (state.baselineFeasible === undefined) {
-    const choice = await call(ctx, 'baseline_feasibility', 'selector', {
-      incumbentMeasurementRef: state.baselineMeasurement,
-      candidateMeasurementRef: state.baselineMeasurement,
-    });
+    const choice = await ctx.invoke(
+      'selector',
+      {
+        incumbentMeasurementRef: state.baselineMeasurement,
+        candidateMeasurementRef: state.baselineMeasurement,
+      },
+      { step: 'baseline_feasibility' },
+    );
     state.baselineFeasible = choice.candidateFeasible;
     state.bestCandidate = choice.candidateFeasible ? candidateRef : null;
     state.bestMeasurement = choice.candidateFeasible
@@ -42,20 +98,30 @@ export async function baseline(ctx: PolicyContext): Promise<string> {
 
 export async function trial(
   ctx: PolicyContext,
+  baselineCandidateRef: string,
   candidateRef: JsonValue,
   parameters: JsonValue,
 ): Promise<JsonObject> {
   const { state } = ctx;
-  const measurementRef =
-    candidateRef === initialCandidate(ctx)
-      ? state.baselineMeasurement
-      : (await call(ctx, 'evaluate_candidate', 'evaluator', { candidateRef }))
-          .measurementRef;
-  const selection = await call(ctx, 'select', 'selector', {
-    incumbentMeasurementRef: state.bestMeasurement ?? state.baselineMeasurement,
-    candidateMeasurementRef: measurementRef,
-  });
-  list(state.history).push(measurementRef);
+  let measurementRef = state.baselineMeasurement;
+  if (candidateRef !== baselineCandidateRef) {
+    const measurement = await ctx.invoke(
+      'evaluator',
+      { candidateRef },
+      { step: 'evaluate_candidate' },
+    );
+    measurementRef = measurement.measurementRef;
+  }
+  const selection = await ctx.invoke(
+    'selector',
+    {
+      incumbentMeasurementRef:
+        state.bestMeasurement ?? state.baselineMeasurement,
+      candidateMeasurementRef: measurementRef,
+    },
+    { step: 'select' },
+  );
+  jsonArray(state.history).push(measurementRef);
   if (
     selection.candidateFeasible &&
     (state.bestMeasurement === null || selection.accepted)
@@ -67,13 +133,17 @@ export async function trial(
   return { measurementRef, decisionRef: selection.decisionRef };
 }
 
-export function result(ctx: PolicyContext, stopReason: JsonValue): JsonObject {
+export function result(
+  ctx: PolicyContext,
+  baselineCandidateRef: string,
+  stopReason: JsonValue,
+): JsonObject {
   const { state } = ctx;
   return {
     status:
       state.bestCandidate === null ? 'no-feasible-configuration' : 'selected',
     stopReason,
-    baselineCandidateRef: initialCandidate(ctx),
+    baselineCandidateRef,
     baselineMeasurementRef: state.baselineMeasurement,
     candidateRef: state.bestCandidate,
     measurementRef: state.bestMeasurement,

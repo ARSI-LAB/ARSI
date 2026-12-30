@@ -481,7 +481,7 @@ test('catalog and unauthorized checks never evaluate a Strategy module', async (
   );
   registry.registerPolicy('test.local', directory);
   const catalog = await runCommand(['list', 'policies'], context);
-  assert.equal(JSON.parse(catalog.stdout!)[0].id, 'test.local');
+  assert.deepEqual(JSON.parse(catalog.stdout!), [{ id: 'test.local' }]);
   await assert.rejects(
     runCommand(['policy', 'check', directory], context),
     /trust-strategy/,

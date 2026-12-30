@@ -37,6 +37,7 @@ import type {
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
 import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
+export { jsonArray, jsonObject } from './json.js';
 
 type Contracts = {
   'contract.verifier': [VerifierInput, VerifierOutput];
@@ -48,9 +49,11 @@ type Contracts = {
   'contract.agentbench': [AgentbenchInput, AgentbenchOutput];
   'contract.agent': [AgentInput, AgentOutput];
 };
-type Operation<C> = C extends keyof Contracts
-  ? Contracts[C]
-  : [unknown, JsonObject];
+type Operation<C> = C extends { contract: infer K }
+  ? Operation<K>
+  : C extends keyof Contracts
+    ? Contracts[C]
+    : [unknown, JsonObject];
 export { definePlugin } from './operation.js';
 import type { StrategyFacts, StrategyArtifacts } from './operation.js';
 export type {
@@ -60,7 +63,10 @@ export type {
   PluginContext,
 } from './operation.js';
 
-type Requirements = Record<string, string>;
+type Requirements = Record<
+  string,
+  string | { contract: string; binding_schema?: JsonObject }
+>;
 type Scalar = string | number | boolean;
 type ConfigDefaults = Record<string, Scalar>;
 type Widen<T> = T extends string ? string : T extends number ? number : boolean;
@@ -87,6 +93,12 @@ type SchemaObject<S> = S extends { properties: infer P }
       [K in Exclude<keyof P, PresentKeys<S, P>>]?: SchemaValue<P[K]>;
     }
   : JsonObject;
+
+export interface PolicyInvokeOptions {
+  signal?: AbortSignal;
+  /** Run this call in a named Step nested under the current Step, if any. */
+  step?: string;
+}
 
 export interface PolicyContext<
   R extends Requirements = Requirements,
@@ -123,12 +135,12 @@ export interface PolicyContext<
   invoke<K extends keyof R & string>(
     binding: K,
     input: Operation<R[K]>[0],
-    options?: { signal?: AbortSignal },
+    options?: PolicyInvokeOptions,
   ): Promise<Operation<R[K]>[1]>;
   invoke<T = JsonObject>(
     binding: string,
     input: unknown,
-    options?: { signal?: AbortSignal },
+    options?: PolicyInvokeOptions,
   ): Promise<T>;
   step<T>(name: string, callback: () => T | Promise<T>): Promise<T>;
   once<T extends JsonValue>(

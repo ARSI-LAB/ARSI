@@ -12,37 +12,45 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
-import { call, initialCandidate, list, record } from './shared.js';
+import {
+  jsonArray,
+  jsonObject,
+  type JsonObject,
+  type JsonValue,
+  type PolicyContext,
+} from 'arsi/policy';
 
 const goal =
   'Improve reusable skills using observed training outcomes and Wiki evidence, while preserving unrelated behavior.';
 
-export async function searchSkills(
-  ctx: PolicyContext,
-  mode: 'gym' | 'wiki',
-): Promise<void> {
+export async function searchSkills(ctx: PolicyContext): Promise<JsonObject> {
   const { state, config } = ctx;
-  const dataset = record(config.dataset);
-  const train = list(dataset.trainTaskIds);
-  const validation = list(dataset.validationTaskIds);
-  const taskIds = [...train, ...validation, ...list(dataset.testTaskIds ?? [])];
+  const dataset = jsonObject(config.dataset);
+  const train = jsonArray(dataset.trainTaskIds);
+  const validation = jsonArray(dataset.validationTaskIds);
+  const test = jsonArray(dataset.testTaskIds);
+  const taskIds = [...train, ...validation, ...test];
   if (new Set(taskIds).size !== taskIds.length)
     throw new Error(
       'Task split overlap: duplicate task IDs across training, validation or test',
     );
   const evaluate = async (
-    name: string,
+    step: string,
     candidateRef: JsonValue,
     taskIds: JsonValue[],
   ) => {
-    const input: JsonObject = { candidateRef, taskIds };
-    if (mode === 'gym') input.action = 'evaluate';
-    const result = await call(ctx, name, 'evaluator', input);
+    const result = await ctx.invoke(
+      'evaluator',
+      { candidateRef, taskIds },
+      { step },
+    );
     return result.measurementRef;
   };
   if (!state.initialMeasurement) {
-    state.incumbent = initialCandidate(ctx);
+    const initial = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+    if (typeof initial !== 'string' || !initial)
+      throw new Error('Expected an initial candidate reference');
+    state.incumbent = initial;
     state.initialMeasurement = await evaluate(
       'baseline',
       state.incumbent,
@@ -51,10 +59,14 @@ export async function searchSkills(
     state.measurement = state.initialMeasurement;
     state.round = 0;
     if (config.stopAtScore != null) {
-      const profile = await call(ctx, 'baseline_score', 'selector', {
-        incumbentMeasurementRef: state.measurement,
-        candidateMeasurementRef: state.measurement,
-      });
+      const profile = await ctx.invoke(
+        'selector',
+        {
+          incumbentMeasurementRef: state.measurement,
+          candidateMeasurementRef: state.measurement,
+        },
+        { step: 'baseline_score' },
+      );
       state.score = profile.selectedValue;
     }
     await ctx.checkpoint('baseline');
@@ -68,32 +80,32 @@ export async function searchSkills(
   ) {
     await ctx.session.run('search', async () => {
       const evidence = await evaluate('train', state.incumbent, train);
-      const proposal = await call(ctx, 'propose', 'proposer', {
-        parent: state.incumbent,
-        goal,
-        evidenceRefs: [evidence],
-      });
+      const proposal = await ctx.invoke(
+        'proposer',
+        {
+          parent: state.incumbent,
+          goal,
+          evidenceRefs: [evidence],
+        },
+        { step: 'propose' },
+      );
       if (proposal.status !== 'no-change') {
         const measured = await evaluate(
           'validate',
           proposal.candidateRef,
           validation,
         );
-        const choice = await call(ctx, 'select', 'selector', {
-          incumbentMeasurementRef: state.measurement,
-          candidateMeasurementRef: measured,
-        });
+        const choice = await ctx.invoke(
+          'selector',
+          {
+            incumbentMeasurementRef: state.measurement,
+            candidateMeasurementRef: measured,
+          },
+          { step: 'select' },
+        );
         state.score = choice.selectedValue;
-        // Gym sends feasible ties to its locked holdout for the final decision.
-        const advanceTie =
-          mode === 'gym' &&
-          choice.candidateFeasible &&
-          choice.candidateValue === choice.incumbentValue;
-        if (choice.accepted || advanceTie) {
-          state.incumbent =
-            mode === 'gym'
-              ? proposal.candidateRef
-              : choice.selectedCandidateRef;
+        if (choice.accepted) {
+          state.incumbent = choice.selectedCandidateRef;
           state.measurement = measured;
         }
       }
@@ -105,4 +117,14 @@ export async function searchSkills(
       });
     });
   }
+
+  if (test.length && !state.testMeasurement) {
+    state.testMeasurement = await evaluate('test', state.incumbent, test);
+    await ctx.checkpoint('test');
+  }
+  return {
+    candidateRef: state.incumbent,
+    measurementRef: state.measurement,
+    testMeasurementRef: state.testMeasurement ?? null,
+  };
 }

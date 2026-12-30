@@ -2,9 +2,10 @@
 
 A Strategy directory contains the TypeScript Policy, its modules and the business plugin resources it uses. A Recipe binds the optimization target, supplies settings, grants execution trust and sets budgets.
 
-- Use `arsi list policies` to inspect registered IDs and their contracts. Select one with `policy: { id: policy.parameter-grid }` and supply its required configuration and bindings.
+- Use `arsi list policies` to inspect registered IDs and the static metadata generated at build time for built-in Policies. Select one with `policy: { id: policy.parameter-grid }` and supply its required configuration and bindings.
+- For extension Policies, discovery reports only the registered ID. Registration loads the extension but discovery does not import the Strategy. Review both before granting trust and use `arsi recipe inspect recipe.yaml` with the required plugin directories to check effective bindings.
 - For local work use [TypeScript authoring](typescript-policy.md) and select a directory with `policy: { path: ./policy }`. Include `policyExecution: { trust: strategy }` after reviewing all executable code.
-- The [offline starter](quickstart.md) pairs a [Policy](../assets/minimal/policy/policy.ts) with its [static metadata](../assets/minimal/policy/definition.yaml) and [Recipe](../assets/minimal/recipe.yaml). Its extension registers the directory.
+- The [offline starter](quickstart.md) declares the ID, schemas and required contracts in [policy.ts](../assets/minimal/policy/policy.ts). Its extension registers the directory and the [Recipe](../assets/minimal/recipe.yaml) selects it by ID. Use `arsi list recipes` to inspect the bundled starters' input and output schemas generated at build time.
 
 ## Adapt an existing workflow
 

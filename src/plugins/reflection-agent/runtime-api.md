@@ -26,7 +26,7 @@ delivery obligations stable. Leave `strategy.layout.json` to the Runtime.
   Optional fields include `description`, `require`, `inputSchema`, `input`,
   `configSchema`, scalar `config` defaults, `stateSchema`, `state`,
   `outputSchema`, `defaults` and `migrateState`. Use an explicit schema for
-  structured configuration. `definition.yaml` may provide static metadata.
+  structured configuration. Declare Policy metadata in `definePolicy`.
 - `bindings.ts` may default-export `defineBindings({ ... })` or a factory
   receiving `{ application }`. It must supply every selected local
   implementation on each load. Keep imports and factories deterministic.
@@ -89,10 +89,11 @@ candidate.
 
 ### Managed calls
 
-`await ctx.invoke(binding, input, { signal })` calls a selected business
-binding. The options argument is optional. Use the binding name, such as
-`proposer`, rather than its registration ID. Registered operations enforce
-their contract. For local operations a generic result type on `invoke<T>`
+`await ctx.invoke(binding, input, { step, signal })` calls a business
+binding by name, such as `proposer`. The options and both fields are
+optional. Use `step` to nest one call under a named Step and `signal`
+to cancel that call. Registered operations enforce their contract.
+For local operations a generic result type on `invoke<T>`
 describes the expected value and provides no runtime validation. Validate
 external data before use.
 

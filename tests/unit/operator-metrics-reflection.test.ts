@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { glob, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { parseDocument } from 'yaml';
 import {
@@ -58,9 +58,8 @@ test('metrics proposals use Strategy revisions after each measured Session', asy
           ),
         );
         if (input.evidenceIndex) {
-          const session = Number(
-            object(input.editConstraints).completedSessions,
-          );
+          const constraints = object(input.editConstraints);
+          const session = Number(constraints.completedSessions);
           if (session === 1 || session > 3)
             return { text: 'Keep the Strategy unchanged' };
           const calls = join(request.cwd, 'context/evolution/calls');
@@ -85,7 +84,11 @@ test('metrics proposals use Strategy revisions after each measured Session', asy
             summaries.length,
             'Reflection ran before the first metrics result',
           );
-          const strategy = join(request.cwd, 'candidate/operator-search');
+          const strategy = join(
+            request.cwd,
+            'candidate',
+            dirname(string(constraints.entry)),
+          );
           await writeFile(
             join(strategy, 'prompts-triton/diagnose-metrics.md'),
             advice[summaries.length - 1]!,

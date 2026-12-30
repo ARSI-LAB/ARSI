@@ -21,6 +21,7 @@ import {
   readFile,
   writeFile,
   readdir,
+  rename,
   cp,
   rm,
 } from 'node:fs/promises';
@@ -226,8 +227,41 @@ try {
         stdio: ['ignore', 'pipe', 'inherit'],
       }),
     );
-  const templates = strategyCLI('list', 'recipes');
-  assert.equal(templates.length, 6);
+  const dist = join(installedRoot, 'dist');
+  assert.ok(
+    !(await readdir(dist, { recursive: true })).some((path) =>
+      /(^|[\\/])definition\.yaml$/.test(path),
+    ),
+  );
+  // Discovery must work even when the bundled entry points are unavailable.
+  const entries = [
+    'src/policies/harness2/policy.ts',
+    'src/policies/harness2/policy.js',
+    'skills/arsi/assets/minimal/policy/policy.ts',
+  ].map((path) => join(dist, path));
+  for (const entry of entries) await rename(entry, entry + '.hidden');
+  try {
+    const harness = strategyCLI('list', 'policies').find(
+      ({ id }) => id === 'policy.harness2',
+    );
+    assert.equal(harness.config_schema.properties.k.default, 1);
+    assert.ok(
+      harness.require.domainProposer.plugins.includes('proposer.agent'),
+    );
+    assert.equal(
+      harness.defaults.bindings.domainProposer.plugin,
+      'proposer.agent',
+    );
+    const templates = strategyCLI('list', 'recipes');
+    assert.equal(templates.length, 6);
+    const starter = templates.find(({ id }) => id === 'recipe.skill-search');
+    assert.equal(
+      starter.output_schema.properties.measurementRef.type,
+      'string',
+    );
+  } finally {
+    for (const entry of entries) await rename(entry + '.hidden', entry);
+  }
   const template = strategyCLI(
     'recipe',
     'export',
@@ -943,7 +977,7 @@ try {
    }
   }
   if(id==='policy.operator-search'){
-   for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(path,resource)),'utf8')).length);
+   assert.ok((await readFile(await packageResource(resolve(path,'schemas.ts')),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
    for(const directory of ['prompts-triton','prompts-ascendc']){
     for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
@@ -1042,13 +1076,15 @@ try {
     config:{maxCandidates:2},
     restore,
     checkpoint:async value=>writeFile('grid.json',JSON.stringify(value)),
-    async invoke(name,input) {
+    async invoke(name,input,path) {
       if (name==='proposer') {
+        assert.ok(path.startsWith('steps/propose/call-'));
         if (!resume && input.cursor===1) throw new Error('Stop after a saved trial');
         proposed.push(input.cursor);
         return {status:'candidate',candidateRef:'c'+input.cursor,nextCursor:input.cursor+1,totalCandidates:2,parameters:{x:input.cursor}};
       }
       if (name==='evaluator') {
+        assert.ok(path.startsWith(resume?'steps/evaluate_candidate/call-':'steps/baseline/call-'));
         evaluated.push(input.candidateRef);
         return {measurementRef:'m'+input.candidateRef.slice(1)};
       }

@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { dirname } from 'node:path';
 import type { Binding as BindingData } from '../../contracts/recipe.js';
 import { bindingDeclarationSchema } from '../../contracts/recipe.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
@@ -29,8 +28,6 @@ export interface BindingSource {
   /** Raw declaration data is validated before any internal merge. */
   declaration: unknown;
   directory: string;
-  /** A static metadata reference can supply an individual default from another directory. */
-  resourceDirectory?(pointer: string): string;
 }
 
 export interface ResolveBindingOptions {
@@ -51,61 +48,39 @@ const isObject = (value: JsonValue | undefined): value is JsonObject =>
 export function mergeDeclarations(
   defaults: JsonObject,
   override: JsonObject,
-  defaultsDirectory: string | ((pointer: string) => string),
+  defaultsDirectory: string,
   overrideDirectory: string,
 ): {
   value: JsonObject;
   directory(pointer: string): string;
 } {
-  const origins = new Map<string, string>();
-  const recordOrigins = (
-    value: JsonValue,
-    pointer: string,
-    directory: string | ((pointer: string) => string),
-  ): void => {
-    origins.set(
-      pointer,
-      typeof directory === 'string' ? directory : directory(pointer),
-    );
-    if (Array.isArray(value))
-      value.forEach((entry, index) =>
-        recordOrigins(entry, `${pointer}/${index}`, directory),
-      );
-    else if (isObject(value))
-      for (const [key, entry] of Object.entries(value))
-        recordOrigins(entry, `${pointer}/${pointerPart(key)}`, directory);
-  };
+  const overridden = new Set<string>();
   const merge = (
     base: JsonObject,
     extra: JsonObject,
     pointer: string,
-    directory: string,
   ): JsonObject => {
     const result = structuredClone(base);
     for (const [key, value] of Object.entries(extra)) {
       const child = `${pointer}/${pointerPart(key)}`;
       if (isObject(value) && isObject(result[key]))
-        result[key] = merge(result[key], value, child, directory);
+        result[key] = merge(result[key], value, child);
       else {
         result[key] = structuredClone(value);
-        for (const known of origins.keys())
-          if (known === child || known.startsWith(`${child}/`)) {
-            origins.delete(known);
-          }
-        recordOrigins(value, child, directory);
+        overridden.add(child);
       }
     }
     return result;
   };
-  recordOrigins(defaults, '', defaultsDirectory);
-  const value = merge(defaults, override, '', overrideDirectory);
   return {
-    value,
+    value: merge(defaults, override, ''),
     directory(pointer) {
       let current = pointer;
-      while (!origins.has(current) && current.includes('/'))
+      while (current.includes('/')) {
+        if (overridden.has(current)) return overrideDirectory;
         current = current.slice(0, current.lastIndexOf('/'));
-      return origins.get(current)!;
+      }
+      return defaultsDirectory;
     },
   };
 }
@@ -164,11 +139,7 @@ export class Binding {
         Object.hasOwn(defaults, name) && {
           defaults: {
             declaration: defaults[name],
-            directory: dirname(policy.sourcePath),
-            resourceDirectory: (pointer) =>
-              policy.resourceDirectory(
-                '/defaults/bindings/' + pointerPart(name) + '/config' + pointer,
-              ),
+            directory: policy.directory,
           },
         }),
       ...(Object.hasOwn(provided, name) && {
@@ -229,9 +200,7 @@ export class Binding {
     const merged = mergeDeclarations(
       switched ? {} : object(defaults.config ?? {}),
       object(override.config ?? {}),
-      switched
-        ? options.override!.directory
-        : (options.defaults?.resourceDirectory ?? fallbackDirectory),
+      switched ? options.override!.directory : fallbackDirectory,
       options.override?.directory ?? fallbackDirectory,
     );
     (options.resolved ? validateResolved : validate)(

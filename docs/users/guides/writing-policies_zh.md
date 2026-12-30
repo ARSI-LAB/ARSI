@@ -15,6 +15,10 @@ policy:
 
 仅对可信代码授予 `strategy` 权限，包括实验工作进程中运行的生成代码和依赖。加载本地代码或启用 Reflection 前必须显式授权。Node API 沿用进程权限。依赖安装器默认使用 `permissions.dependencies: locked`。`registry` 允许修改来自仓库的依赖，`unrestricted` 还允许其他来源和安装脚本。
 
+在 `definePolicy` 中声明 `description`、`require`、`defaults` 和所需的 Schema。输入、配置、状态和输出分别使用 `inputSchema`、`configSchema`、`stateSchema` 和 `outputSchema`。较大的声明可以从 [schemas.ts](../../../src/policies/harness2/schemas.ts) 等模块导入。
+
+在 `require` 中为每个绑定指定契约 ID，例如 `'contract.proposer'`。若要约束最终选用的插件及其配置，可以像 [Operator Search](../../../src/policies/operator-search/policy.ts) 一样使用 `{ contract, binding_schema }`。在 `defaults.bindings` 中指定初始插件及配置。初始化后，直接修改 [`config.json`](configuration_zh.md) 来调整这些配置。
+
 将以下内容保存为 `search/policy.ts`。Session 结束时新版本可能接管执行，需要提前更新游标。
 
 ```ts
@@ -27,9 +31,11 @@ export default definePolicy({
   async run(ctx) {
     while (ctx.state.completed < ctx.config.trials) {
       await ctx.session.run('trial', async () => {
-        await ctx.step('sample', async () => {
-          await ctx.invoke('sample', { index: ctx.state.completed });
-        });
+        await ctx.invoke(
+          'sample',
+          { index: ctx.state.completed },
+          { step: 'sample' },
+        );
         ctx.state.completed++;
         ctx.reportProgress({
           name: 'trials',
@@ -43,7 +49,11 @@ export default definePolicy({
 });
 ```
 
-在 `search/bindings.ts` 里绑定 `ctx.invoke` 使用的名称。Recipe 替换插件时丢弃原插件的配置。每个路径字段都相对提供该值的声明解析。
+单次调用可以写成 `ctx.invoke(binding, input, { step: 'sample' })`，与 `ctx.step('sample', () => ctx.invoke(binding, input))` 的 Step 范围相同。需要组合多个操作或嵌套步骤时使用 `ctx.step`。也可以用 `{ step: 'sample', signal }` 同时指定步骤和取消信号。
+
+从 `arsi/policy` 导入 `jsonObject(value)` 和 `jsonArray(value)`，可以检查 JSON 值是否为对象或数组。类型不符时会抛出异常，成功时返回原对象或数组。对 `ctx.state` 中这些值的修改会进入下一个检查点。
+
+在 `search/bindings.ts` 里绑定 `ctx.invoke` 使用的名称。Recipe 替换插件时丢弃原插件的配置。策略默认值中的相对路径以 `policy.ts` 所在目录为基准，从其他模块导入的默认值也遵循这一规则。Recipe 覆盖的路径以 Recipe 所在目录为基准。
 
 ```ts
 import { defineBindings, definePlugin } from 'arsi/policy';

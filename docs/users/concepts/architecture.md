@@ -37,7 +37,7 @@ A [Recipe](../guides/configuration.md) can select a built-in Policy by ID or a l
 
 A **Contract** defines the input and output shared by compatible plugins. For example, [`contract.proposer`](../../../src/contracts/plugin-types/proposer.ts) takes a parent Candidate, goal and evidence references and returns a proposal. A **Schema** describes fields, types and constraints. Runtime validation checks actual values against declared schemas.
 
-A **Binding** connects a logical name to an implementation and its configuration. The [Harness² declaration](../../../src/policies/harness2/definition.yaml) requires `contract.proposer` for `domainProposer` and defaults to `proposer.agent`. The Recipe can choose a different implementation of that contract.
+A **Binding** connects a logical name to an implementation and its configuration. The [Harness² declaration](../../../src/policies/harness2/policy.ts) requires `contract.proposer` for `domainProposer` and defaults to `proposer.agent`. The Recipe can choose a different implementation of that contract.
 
 A Strategy can also define a local business plugin in `bindings.ts`. Local calls can exchange native TypeScript values. An optional `observe` function supplies a compact JSON record for inspection. See [Write a plugin](../guides/writing-plugins.md).
 

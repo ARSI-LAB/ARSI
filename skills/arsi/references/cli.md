@@ -7,6 +7,7 @@ arsi --help
 arsi doctor agents --json
 arsi doctor agent codex --model --json
 arsi list plugins
+arsi list policies
 arsi list recipes
 arsi recipe schema
 mkdir -p .rsi
@@ -36,7 +37,7 @@ arsi reflection evidence <experiment-id>
 arsi reflection export <experiment-id> --to <new-directory>
 ```
 
-`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
+`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and built-in Policy binding slots matching the contract. [`arsi list policies`](policies.md) reports static metadata for built-in Policies and registered IDs for extension Policies. Use the contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
 
 Filter catalog JSON with local tools. For example, this prints the Agent plugins and their default commands, if declared. Check the execution host yourself using the [conversation guide](conversation.md#choose-how-to-run).
 

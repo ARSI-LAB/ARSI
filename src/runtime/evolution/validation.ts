@@ -159,9 +159,7 @@ export async function validateRuntimeEvolution(
     settings?.configFile === undefined
       ? undefined
       : resolve(
-          choice === override
-            ? source.recipeDirectory
-            : policy.resourceDirectory('/defaults/' + kind + '/configFile'),
+          choice === override ? source.recipeDirectory : policy.directory,
           string(settings.configFile),
         );
   const inline = settings !== undefined && file === undefined;
@@ -199,7 +197,7 @@ export async function validateRuntimeEvolution(
   const directory = file
     ? dirname(file)
     : inline
-      ? policy.resourceDirectory('/defaults/memory')
+      ? policy.directory
       : source.recipeDirectory;
   if (
     declaration.trigger?.on === 'policy-completed' &&
@@ -288,13 +286,7 @@ export async function validateRuntimeEvolution(
       new URL('../../plugins/' + kind + '-agent/prompt.md', import.meta.url),
     );
   validate(schema, config, kind + '.implementation.config');
-  const resolvedConfig = resolvePaths(config, schema, (pointer) =>
-    inline
-      ? policy.resourceDirectory(
-          '/defaults/memory/implementation/config' + pointer,
-        )
-      : directory,
-  );
+  const resolvedConfig = resolvePaths(config, schema, () => directory);
   for (const f of configPathFields(schema, resolvedConfig)) {
     const path = string(pointerValue(resolvedConfig, f.pointer));
     if (!isResourceUrl(path))

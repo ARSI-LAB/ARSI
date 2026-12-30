@@ -12,8 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { JsonObject, JsonValue, PolicyContext } from 'arsi/policy';
-import { call, list } from '../shared.js';
+import {
+  jsonArray,
+  type JsonObject,
+  type JsonValue,
+  type PolicyContext,
+} from 'arsi/policy';
 
 export async function measure(
   ctx: PolicyContext,
@@ -21,11 +25,15 @@ export async function measure(
   candidateRef: JsonValue,
   action: 'evaluate' | 'full-call' = 'evaluate',
 ): Promise<JsonObject> {
-  const measured = await call(ctx, step, 'evaluator', {
-    action,
-    candidateRef,
-    caseIds: ctx.config.caseIds,
-  });
+  const measured = await ctx.invoke(
+    'evaluator',
+    {
+      action,
+      candidateRef,
+      caseIds: ctx.config.caseIds,
+    },
+    { step },
+  );
   const expected = ctx.state.kernelFormat ?? ctx.application.config?.format;
   const observed = measured.format ?? expected;
   if (!observed)
@@ -46,13 +54,17 @@ export async function profile(
   candidateRef: JsonValue,
   assessmentMeasurementRef: JsonValue,
 ): Promise<JsonObject> {
-  const measured = await call(ctx, step, 'evaluator', {
-    action: 'profile',
-    candidateRef,
-    assessmentMeasurementRef,
-    caseIds: ctx.config.caseIds,
-  });
-  list(ctx.state.diagnosticRefs).push(measured.measurementRef);
+  const measured = await ctx.invoke(
+    'evaluator',
+    {
+      action: 'profile',
+      candidateRef,
+      assessmentMeasurementRef,
+      caseIds: ctx.config.caseIds,
+    },
+    { step },
+  );
+  jsonArray(ctx.state.diagnosticRefs).push(measured.measurementRef);
   return measured;
 }
 
@@ -86,24 +98,32 @@ export async function assess(
       candidate.candidateRef,
     );
     measurementRefs.push(measurementRef);
-    choice = await call(ctx, step + 'select', 'selector', {
-      incumbentMeasurementRef,
-      candidateMeasurementRef: measurementRef,
-    });
+    choice = await ctx.invoke(
+      'selector',
+      {
+        incumbentMeasurementRef,
+        candidateMeasurementRef: measurementRef,
+      },
+      { step: step + 'select' },
+    );
     if (
       choice.candidateFeasible ||
       actions.length > Number(ctx.config.repairLimit)
     )
       break;
-    const repaired = await call(ctx, prefix + 'repair', 'proposer', {
-      ...repairContext,
-      action: 'repair',
-      goal: ctx.config.goal,
-      failedCandidateRef: candidate.candidateRef,
-      measurementRef,
-      analysisRef: proposal.analysisRef,
-      repairIndex: actions.length,
-    });
+    const repaired = await ctx.invoke(
+      'proposer',
+      {
+        ...repairContext,
+        action: 'repair',
+        goal: ctx.config.goal,
+        failedCandidateRef: candidate.candidateRef,
+        measurementRef,
+        analysisRef: proposal.analysisRef,
+        repairIndex: actions.length,
+      },
+      { step: prefix + 'repair' },
+    );
     actions.push(repaired);
     if (repaired.status !== 'created') break;
     candidate = repaired;

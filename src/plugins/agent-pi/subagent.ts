@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { lstat, readFile, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { projectPath } from './project-tools.js';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
 import type { AgentOutput } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
@@ -26,7 +26,7 @@ export async function readProjectRole(
 ): Promise<{ path: string; content: string }> {
   if (!new RegExp(roleNamePattern).test(role))
     throw new Error('Invalid agent role');
-  const path = join(cwd, 'roles', `${role}.md`);
+  const path = projectPath(cwd, `roles/${role}.md`);
   if (!(await lstat(path)).isFile())
     throw new Error(`Invalid agent role file: ${role}`);
   return { path, content: await readFile(path, 'utf8') };
@@ -41,7 +41,7 @@ export async function createProjectSubagentTool(
     signal?: AbortSignal,
   ) => Promise<AgentOutput>,
 ): Promise<ToolDefinition | undefined> {
-  const entries = await readdir(join(cwd, 'roles'), {
+  const entries = await readdir(projectPath(cwd, 'roles'), {
     withFileTypes: true,
   }).catch((error: unknown) => {
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
@@ -63,6 +63,7 @@ export async function createProjectSubagentTool(
   };
   return {
     name: 'subagent',
+    executionMode: 'sequential',
     label: 'Run a specialist',
     description: 'Run a configured specialist inside this task.',
     parameters,

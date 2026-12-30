@@ -396,7 +396,7 @@ Codex 和 TRAE CLI 通过各自的 app-server 接收任务工具。Claude Code�
 
 DSH 沿用 `headless` 配置中的凭据设置。模型服务需要使用已保存的登录信息时，请在该配置中启用相应的认证插件。ARSI 不会自动开启已停用的凭据存储。
 
-内置 `agent.pi` 在 ARSI 进程内运行 SDK，本地文件和 Shell 工具继承宿主进程权限。需要限制访问范围时，请在隔离环境中运行该进程。
+内置 `agent.pi` 的常规任务和子任务将 `read`、`write` 和 `edit` 限于当前任务目录，拒绝链接和特殊文件。`bash` 要求 Linux 上的 `/usr/bin/bwrap` 和可用的命名空间。命令只能看到任务目录、独立临时目录、只读系统工具及最小运行环境，不能连接宿主网络。隔离不可用时命令失败，文件工具仍可用。此限制不涵盖 Watchdog 专用诊断、其他 Agent 后端、评测环境或进程内插件。
 
 在 Windows 上，RSI 会从独立 Codex 子进程的环境中移除桌面应用专用变量 `CODEX_WINDOWS_REGISTERED_CORE`，让工作区命令通过独立 CLI 的沙箱执行。
 

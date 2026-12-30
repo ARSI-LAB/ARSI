@@ -396,7 +396,7 @@ Codex and TRAE CLI receive task tools through their app servers. Claude Code, DS
 
 DSH uses the credential settings of its `headless` profile. If a provider needs a stored login, enable the corresponding authentication plugins in that profile. ARSI leaves disabled credential stores disabled.
 
-The built-in `agent.pi` runs the SDK in the ARSI process. Its local file and shell tools inherit the host process's permissions. To restrict access, run the process in a suitably isolated environment.
+The built-in `agent.pi` runs the SDK in the ARSI process. Regular tasks and subagents restrict `read`, `write` and `edit` to the task directory and reject links and special files. `bash` requires Linux with `/usr/bin/bwrap` and working namespaces. Commands see the project, private temporary storage, read-only system tools and a minimal environment, without host networking. If isolation is unavailable, commands fail and file tools remain available. This boundary excludes dedicated Watchdog inspection, other Agent backends, evaluation environments and in-process plugins.
 
 On Windows, RSI removes the Desktop-only `CODEX_WINDOWS_REGISTERED_CORE` variable from its standalone Codex child process so workspace commands can use the standalone sandbox.
 

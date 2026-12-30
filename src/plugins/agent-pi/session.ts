@@ -22,14 +22,7 @@ import {
   SessionManager,
   SettingsManager,
 } from '@earendil-works/pi-coding-agent';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-} from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   AgentInput,
@@ -40,7 +33,7 @@ import { object } from '../../shared/json.js';
 import { AgentSessionUnavailableError } from '../../contracts/runtime/errors.js';
 import { createProjectSubagentTool, readProjectRole } from './subagent.js';
 import { piObservations } from './observations.js';
-import { projectTools } from './project-tools.js';
+import { projectPath, projectSkills, projectTools } from './project-tools.js';
 import { configDefaults, type AgentPiConfig } from './schema.js';
 
 /** Resolve only for execution; persisted config keeps environment references. */
@@ -178,15 +171,10 @@ export async function createPiSession(
         });
         const cwd = await realpath(request.cwd);
         const agentDir = join(directory, 'agent');
-        const path = join(cwd, 'AGENTS.md');
-        const skills = join(cwd, '.agents', 'skills');
+        const path = projectPath(cwd, 'AGENTS.md');
         const agentsFiles = [{ path, content: await readFile(path, 'utf8') }];
         if (request.role !== undefined)
           agentsFiles.push(await readProjectRole(cwd, request.role));
-        const hasSkills = await lstat(skills).then(
-          (stat) => stat.isDirectory(),
-          () => false,
-        );
         const resourceLoader = new DefaultResourceLoader({
           cwd,
           agentDir,
@@ -196,7 +184,7 @@ export async function createPiSession(
           noContextFiles: true,
           noPromptTemplates: true,
           noThemes: true,
-          additionalSkillPaths: hasSkills ? [skills] : [],
+          additionalSkillPaths: projectSkills(cwd),
           agentsFilesOverride: () => ({ agentsFiles }),
           ...(config.textOnly
             ? {
@@ -210,7 +198,8 @@ export async function createPiSession(
           throw new Error('Text-only workers reject delegated tools');
         const inspect =
           watchdogAccess in context && context[watchdogAccess] === 'inspect';
-        const tools = config.textOnly || inspect ? [] : projectTools(cwd);
+        const tools =
+          config.textOnly || inspect ? [] : await projectTools(cwd, directory);
         if (!config.textOnly && !inspect && request.role === undefined) {
           const tool = await createProjectSubagentTool(
             cwd,
@@ -284,7 +273,7 @@ export async function createPiSession(
             ? { noTools: 'all' as const }
             : inspect
               ? { tools: ['read'] }
-              : {}),
+              : { noTools: 'builtin' as const }),
           customTools: tools,
           resourceLoader,
           sessionManager,

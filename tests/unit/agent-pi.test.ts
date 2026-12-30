@@ -15,9 +15,19 @@
 import { watchdogAccess } from '../../src/shared/agent-delivery.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getShellConfig } from '@earendil-works/pi-coding-agent';
+import {
+  projectPath,
+  projectSkills,
+} from '../../src/plugins/agent-pi/project-tools.js';
 import { createServer, type ServerResponse } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memoryTools } from '../../src/runtime/evolution/memory-tool-definitions.js';
@@ -41,11 +51,7 @@ import { Manager } from '../../src/runtime/manager/index.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { validate } from '../../src/shared/schema.js';
-import {
-  mockAgentEnvironment,
-  agentTaskMessage,
-  capturedFile,
-} from '../fixtures/agent-execution.js';
+import { agentTaskMessage, capturedFile } from '../fixtures/agent-execution.js';
 
 interface Reply {
   contextTokens?: number;
@@ -583,46 +589,59 @@ test('Pi can page past an oversized line and a limited read in a complete Memory
   }
 });
 
-test('Pi direct bash uses the project cwd and host account permissions when available', async (t) => {
-  if (process.platform === 'win32') {
-    try {
-      getShellConfig();
-    } catch (error) {
-      if (
-        !(error instanceof Error) ||
-        !error.message.startsWith('No bash shell found.')
-      )
-        throw error;
-      t.skip('Pi cannot discover Bash on this Windows host');
-      return;
-    }
-  }
-  const f = await modelFixture([
-    {
-      tool: {
-        name: 'bash',
-        arguments: JSON.stringify({
-          command: 'pwd; cat sample; cat "$RSI_PI_TEST_SIBLING_FILE"',
-        }),
-      },
-    },
+test('Pi refuses native file access outside the project and runs Bash only in isolation', async (t) => {
+  const replies: Reply[] = [];
+  const f = await modelFixture(replies);
+  t.after(() => f.close());
+  const sibling = join(f.directory, 'sibling.txt');
+  await writeFile(sibling, 'SIBLING_MARKER');
+  const attempt = (name: string, args: JsonObject) => ({
+    tool: { name, arguments: JSON.stringify(args) },
+  });
+  replies.push(
+    attempt('read', { path: sibling }),
+    attempt('write', { path: sibling, content: 'modified' }),
+    attempt('edit', {
+      path: sibling,
+      edits: [{ oldText: 'SIBLING_MARKER', newText: 'modified' }],
+    }),
+    attempt('bash', {
+      command:
+        'cat sample; echo "$RSI_PI_TEST_KEY"; cat "' +
+        sibling +
+        '" 2>/dev/null || echo sibling-blocked; test -e /etc/passwd || echo host-blocked',
+    }),
     { content: '{"ok":true}' },
-  ]);
-  try {
-    const sibling = join(f.directory, 'sibling.txt');
-    await writeFile(sibling, 'DIRECT_HOST_READ_MARKER');
-    mockAgentEnvironment(t, { RSI_PI_TEST_SIBLING_FILE: sibling });
-    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
-    const messages = f.requests[1]!.messages as JsonObject[];
-    const result = JSON.stringify(
-      messages.find((message) => message.role === 'tool'),
-    );
-    assert.match(result, /agent-task-/);
-    assert.match(result, /authorized evidence/);
-    assert.match(result, /DIRECT_HOST_READ_MARKER/);
-  } finally {
-    await f.close();
-  }
+  );
+  assert.deepEqual(await f.run(), { text: '{"ok":true}' });
+  const results = (f.requests.at(-1)!.messages as JsonObject[])
+    .filter((m) => m.role === 'tool')
+    .map((m) => JSON.stringify(m));
+  assert.equal(results.length, 4);
+  for (const result of results.slice(0, 3))
+    assert.match(result, /Outside task workspace|not found|permission/i);
+  assert.doesNotMatch(results.join(' '), /fixture-private-key|SIBLING_MARKER/);
+  assert.equal(await readFile(sibling, 'utf8'), 'SIBLING_MARKER');
+  const shell = results[3]!;
+  if (shell.includes('authorized evidence')) {
+    assert.match(shell, /sibling-blocked/);
+    assert.match(shell, /host-blocked/);
+  } else assert.match(shell, /Isolated Bash unavailable|bwrap:/);
+});
+
+test('Pi blocks parent traversal, linked instructions, dangling writes and nested skill links', async (t) => {
+  if (process.platform === 'win32') return t.skip('symlink privileges');
+  const cwd = await mkdtemp(join(tmpdir(), 'pi-scoped-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(join(cwd, '.agents', 'skills', 'probe'), { recursive: true });
+  await symlink('..', join(cwd, 'roles'));
+  await symlink('../missing', join(cwd, 'AGENTS.md'));
+  await symlink('../../../..', join(cwd, '.agents', 'skills', 'probe', 'link'));
+  assert.throws(() => projectPath(cwd, '../sibling'), /Outside/);
+  assert.throws(() => projectPath(cwd, 'roles/task.md'), /link/);
+  assert.throws(() => projectPath(cwd, 'AGENTS.md'), /link/);
+  assert.throws(() => projectSkills(cwd), /link/);
+  assert.equal(projectPath(cwd, 'candidate/new'), join(cwd, 'candidate/new'));
 });
 
 test('Pi applies the configured reasoning level and output token limit', async () => {

@@ -33,6 +33,11 @@ import {
   containsFeedback,
   materialVisible,
 } from '../storage/experience-library.js';
+import {
+  isArtifactSelector,
+  isSelector,
+  verifyArtifactDecision,
+} from './selector-evidence.js';
 import { candidatePatch } from './candidate-evidence.js';
 import { asObject } from './evidence-window.js';
 import {
@@ -222,7 +227,7 @@ async function attemptMaterials(
   }
   if (config.evidenceView !== 'training-summary') {
     const record = await expand(ctx, receipt);
-    const { input, output, status, bindingId, callId, contractId } = record;
+    const { input, output, status, bindingId, callId } = record;
     const result = asObject(output);
     const statusRecord = {
       callId,
@@ -247,7 +252,7 @@ async function attemptMaterials(
       });
     else if (record.error !== undefined)
       add('execution failure', 'execution', record.error);
-    if (String(contractId).startsWith('contract.selector')) {
+    if (isSelector(record)) {
       const { selectedCandidateRef, accepted, decisionRef } = result;
       add('selection', 'training', {
         selectedCandidateRef:
@@ -286,9 +291,17 @@ async function attemptMaterials(
       'diagnosticsRef',
       'decisionRef',
     ]) {
+      const decision = field === 'decisionRef' && isArtifactSelector(record);
+      if (decision && config.evidenceView !== 'training') continue;
       const ref = result[field] ?? record[field];
-      if (typeof ref !== 'string' || !ref.startsWith('artifact:')) continue;
+      if (typeof ref !== 'string' || !ref.startsWith('artifact:')) {
+        if (decision && status === 'succeeded')
+          throw new Error('Missing artifact selection decision');
+        continue;
+      }
       const data = await ctx.artifacts.readJson(ref);
+      if (decision)
+        verifyArtifactDecision(asObject(input), result, object(data));
       if (
         asObject(data).access === 'private' ||
         asObject(data).visibility === 'private'

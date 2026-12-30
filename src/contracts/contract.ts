@@ -19,6 +19,8 @@ import { validateSchemaDefinition } from '../shared/schema.js';
 /** A public abstract plugin type, independent of implementation and configuration. */
 export interface PluginContract {
   readonly id: string;
+  /** Opt in to validated candidate comparisons for artifact-based selection. */
+  readonly selectionEvidence?: 'artifact-decision';
   readonly input_schema: JsonSchema;
   readonly output_schema: JsonSchema;
 }
@@ -28,17 +30,24 @@ export function defineContract(value: unknown): PluginContract {
   const source = object(value, 'plugin contract');
   unknownKeys(
     source,
-    ['id', 'input_schema', 'output_schema'],
+    ['id', 'input_schema', 'output_schema', 'selectionEvidence'],
     'plugin contract',
   );
   const id = string(source.id, 'plugin contract.id');
+  const { selectionEvidence } = source;
+  if (
+    selectionEvidence !== undefined &&
+    selectionEvidence !== 'artifact-decision'
+  )
+    throw new Error(`${id}.selectionEvidence must be artifact-decision`);
   const schema = (value: unknown, label: string): JsonSchema => {
     const result = typeof value === 'boolean' ? value : object(value, label);
     validateSchemaDefinition(result, label);
     return structuredClone(result);
   };
-  return freezeSnapshot({
+  return freezeSnapshot<PluginContract>({
     id,
+    ...(selectionEvidence === undefined ? {} : { selectionEvidence }),
     input_schema: schema(source.input_schema, `${id}.input_schema`),
     output_schema: schema(source.output_schema, `${id}.output_schema`),
   });

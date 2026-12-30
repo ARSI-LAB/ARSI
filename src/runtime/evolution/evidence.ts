@@ -47,6 +47,7 @@ import type {
 } from '../../contracts/models/summary-evidence.js';
 import { redactJsonSecrets, secretValues } from '../../shared/secrets.js';
 import type { RuntimeEvolutionObserve } from './schema.js';
+import { isSelector } from './selector-evidence.js';
 import { projectCandidateEvidence } from './candidate-evidence.js';
 import { executionEvidencePackets } from '../services/facts/evidence-packets.js';
 import {
@@ -412,11 +413,8 @@ export async function collectEvolutionEvidence(
       status: call.record.status ?? null,
       path: call.record.path ?? null,
     };
-    const selector = String(call.record.contractId).startsWith(
-      'contract.selector',
-    );
     let record = call.record;
-    if (selector) {
+    if (isSelector(call.record)) {
       const output = { ...call.output };
       if (!includeTrainingFeedback || restrictedWorkspaces.has(id)) {
         delete output.selectedValue;
@@ -437,6 +435,8 @@ export async function collectEvolutionEvidence(
       record = { ...record, output };
     }
     if (withheldSelections.has(id)) {
+      // Custom output fields may quote held-out deliveries, even in a summary.
+      delete summary.output;
       record = {
         ...record,
         ...(record.error === undefined

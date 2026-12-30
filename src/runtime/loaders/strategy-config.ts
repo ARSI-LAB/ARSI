@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { lstat, readFile, realpath } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import { basename, isAbsolute, posix, relative, resolve, sep } from 'node:path';
 import type { JsonObject, JsonSchema } from '../../contracts/json.js';
 import {
@@ -35,6 +35,7 @@ import { Binding, mergeDeclarations } from './binding.js';
 import { pointerParent, resolvePaths } from './config.js';
 import {
   exists,
+  isDirectPath,
   privateFile,
   strategyFile,
   strategyLayout,
@@ -193,7 +194,7 @@ export async function sealStrategy(
       // Missing paths are reported by definition locking, when resources are required.
       if (!(await exists(original))) continue;
       if (
-        (await realpath(original)) !== original ||
+        !(await isDirectPath(original)) ||
         privateFile(basename(original)) ||
         original
           .split(sep)

@@ -85,6 +85,28 @@ export function privateFile(name: string): boolean {
   );
 }
 
+export async function isDirectPath(path: string): Promise<boolean> {
+  const canonical = await realpath(path);
+  if (canonical === path) return true;
+  if (process.platform !== 'win32') return false;
+  // Windows expands short names such as RUNNER~1 even without a link.
+  // Reject aliases of private files and check each ancestor for junctions.
+  const parts = path.split(sep);
+  if (
+    canonical
+      .split(sep)
+      .some((part, i) => part !== parts[i] && privateFile(part))
+  )
+    return false;
+  for (
+    let current = path;
+    current !== dirname(current);
+    current = dirname(current)
+  )
+    if ((await lstat(current)).isSymbolicLink()) return false;
+  return true;
+}
+
 export function containsPath(base: string, file: string): boolean {
   const path = relative(base, file);
   return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
@@ -174,7 +196,7 @@ export async function readStrategyFiles(
   const directory = resolve(path);
   if (
     !(await lstat(directory)).isDirectory() ||
-    (await realpath(directory)) !== directory
+    !(await isDirectPath(directory))
   )
     throw new Error('policy.path must be a directory without symbolic links');
   const layout = join(directory, layoutFile);
@@ -196,7 +218,7 @@ export async function readStrategyFiles(
   }
   let base = directory;
   for (const root of roots) {
-    if ((await realpath(root)) !== root)
+    if (!(await isDirectPath(root)))
       throw new Error('Strategy source cannot be a symbolic link');
     while (!containsPath(base, root)) {
       const parent = dirname(base);

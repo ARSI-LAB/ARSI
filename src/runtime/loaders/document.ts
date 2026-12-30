@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { readFile, realpath } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { dirname, resolve, relative, isAbsolute, sep } from 'node:path';
-import { privateFile } from './strategy-files.js';
+import { isDirectPath, privateFile } from './strategy-files.js';
 import { parseDocument } from 'yaml';
 import type { JsonValue } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
@@ -31,7 +31,7 @@ export async function readPolicyDocument(
     throw new Error('Metadata reference outside selected Strategy sources');
   if (local.split(sep).some(privateFile))
     throw new Error('Private file in Strategy metadata');
-  if ((await realpath(absolute)) !== absolute)
+  if (!(await isDirectPath(absolute)))
     throw new Error(
       'Metadata reference outside Strategy or through a symbolic link',
     );

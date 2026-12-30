@@ -132,9 +132,16 @@ test('Strategy snapshots preserve included modules, fail closed on links and res
       exclude: ['ignored.txt'],
     },
   };
-  await symlink(join(root, 'shared'), join(directory, 'escape'));
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  await symlink(join(root, 'shared'), join(directory, 'escape'), linkType);
   await assert.rejects(load(settings), /symlink|symbolic link/i);
   await rm(join(directory, 'escape'));
+  await symlink(join(root, 'shared'), join(root, 'alias'), linkType);
+  await assert.rejects(
+    load({ policy: { path: './search', include: ['../alias/data.ts'] } }),
+    /symbolic link/i,
+  );
+  await rm(join(root, 'alias'));
   const result = await load(settings);
   assert.equal(result.policy.id, 'policy.test');
   assert.ok(result.strategySource);

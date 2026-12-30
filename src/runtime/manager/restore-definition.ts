@@ -80,9 +80,6 @@ export async function restoreDefinition(
     );
   const isInitial =
     source.manifest.revision === object(locked.strategyOrigin).revision;
-  const trust = object(initial.policyExecution ?? {}).trust;
-  if ((!isInitial || locked.reflection) && trust !== 'strategy')
-    throw new Error('Missing locked Strategy trust');
   const permissions = parseConfig<StrategyPermissionsDeclaration>(
     strategyPermissionsSchema,
     initial.permissions ?? {},
@@ -120,7 +117,6 @@ export async function restoreDefinition(
   }
   signal.throwIfAborted();
   const loaded = await loadStrategyDirectory('.', registry, {
-    trust: 'strategy',
     runtimeDirectory,
     permissions,
     locked: source,

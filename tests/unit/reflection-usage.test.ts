@@ -195,7 +195,6 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
-      policyExecution: { trust: 'strategy' },
       reflection: { configFile: './reflection.yaml' },
       id: 'usage.recipe',
       watchdog: false,

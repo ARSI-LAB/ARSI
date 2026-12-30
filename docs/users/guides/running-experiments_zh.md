@@ -16,7 +16,7 @@
 | `arsi list plugins`                                                                  | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                          |
 | `arsi list policies`                                                                 | 列出已注册的 Policy ID，查看内置策略的描述、Schema、依赖和兼容插件。                       |
 | `arsi list recipes`                                                                  | 列出随包 Recipe 模板及其 Policy ID 和输入、输出 Schema。                                   |
-| `arsi policy check <directory> --trust-strategy`                                     | 仅在信任整个目录时使用。检查类型、绑定、配置和本地资源。                                   |
+| `arsi policy check <directory>`                                                      | 仅在信任整个目录时使用。检查类型、绑定、配置和本地资源。                                   |
 | `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]`              | 检查 Recipe 指定的同一目录，按需使用脚本化输入测试分支。                                   |
 | `arsi doctor <recipe.yaml>`                                                          | 检查生效配置、本地资源和运行前提，不运行实验。                                             |
 | `arsi run <recipe.yaml>`                                                             | 启动或续跑实验并保存记录。                                                                 |
@@ -38,15 +38,15 @@
 | `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | 将已封存的 Strategy 修订导出到新目录。                                                     |
 | `arsi help [command]`                                                                | 显示命令列表或指定命令的帮助。                                                             |
 
-`arsi list policies` 和 `arsi list recipes` 读取构建时从内置策略和随包模板生成的元数据。列出清单时不会执行 Policy 模块。外部策略只显示注册 ID。用 `arsi recipe inspect <recipe.yaml>` 查看实际绑定。加载本地目录前，先检查所有源码和依赖，再在 Recipe 中设置 `policyExecution: { trust: strategy }`。检查、诊断和运行都可能执行模块初始化代码，参见[信任与依赖配置](configuration_zh.md)。
+`arsi list policies` 和 `arsi list recipes` 读取构建时从内置策略和随包模板生成的元数据。列出清单时不会执行 Policy 模块。外部策略只显示注册 ID。用 `arsi recipe inspect <recipe.yaml>` 查看实际绑定。请先审查源码和依赖。查看实际配置、检查、诊断和运行都可能以宿主进程的权限执行模块初始化代码，参见[策略配置](configuration_zh.md)。
 
-`arsi reflection export review --to ./review-strategy` 默认导出当前生效版本。要导出初始版本、待激活提案等其他版本，用 `--revision` 指定 `arsi reflection list review` 中的 Strategy `revisionID`。导出不会改变生效版本。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
+`arsi reflection export review --to ./review-strategy` 默认导出当前生效版本。要导出初始版本、待激活提案等其他版本，用 `--revision` 指定 `arsi reflection list review` 中的 Strategy `revisionID`。导出不会改变生效版本。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }`。目标和凭据由新实验单独提供。
 
-用 `--trust-strategy` 检查可独立使用的目录。如果存在 `config.json`，检查时严格使用其中的配置。没有该文件时，仅在内存中应用初始默认值。如果所需的绑定、配置或资源由 Recipe 提供，请使用 `--recipe`。
+用 `arsi policy check ./review-strategy` 检查可独立使用的目录。如果存在 `config.json`，检查时严格使用其中的配置。没有该文件时，仅在内存中应用初始默认值。如果所需的绑定、配置或资源由 Recipe 提供，请使用 `--recipe`。
 
 共享源码的导出目录包含 `strategy.layout.json`。向 `arsi policy check` 和 `policy.path` 传入顶层目录，以便加载器解析相对导入。导入的 Schema 模块须包含在选中的源码中。Recipe 只写凭据引用，实际值通过环境变量提供。默认安装器要求锁定依赖图，本地依赖也要包含在快照内。使用工作区级包管理器配置需显式授予 `unrestricted` 权限。
 
-可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或首个失败文件，跳过包脚本，测试原始输出不会转给 Agent。临时目录不能隔离宿主访问，请仅授权可信代码。
+可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或首个失败文件，跳过包脚本，测试原始输出不会转给 Agent。临时目录不能隔离宿主访问，请仅运行可信的测试。
 
 ### 交互式 CLI
 
@@ -167,8 +167,8 @@ arsi run --id terminal-skills-01 --resume
 
 Runtime 加载已保存的 Strategy 修订和最近一次已发布的检查点，然后[再次调用 `run(ctx)`](writing-policies_zh.md#保存与恢复)。Policy 可以根据保存的状态选择下一步，也可以在新的尝试中继续保存的 Session。采样结果、分支选择和调用顺序都可能变化。先前的调用仍计入用量，新的调用可能重复产生外部影响。
 
-- 保留原来的信任设置、系统插件及其依赖的 Agent。恢复时需要提供当前生效版本使用的已注册业务插件。仅旧版本使用的扩展可以省略。Memory 使用实验绑定的经验库版本和授权历史。
-- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。此操作要求显式信任 Strategy。Runtime 会在切换前检查新版本能否使用已保存的状态。
+- 保留原有的依赖安装权限、验收协议、系统插件及其依赖的 Agent。恢复时需要提供当前生效版本使用的已注册业务插件。仅旧版本使用的扩展可以省略。Memory 使用实验绑定的经验库版本和授权历史。
+- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。Runtime 会加载指定目录，并在切换前检查新版本能否使用已保存的状态。
 - 恢复时可以复用匹配的已封存 Agent 交付结果和原有用量。若 Agent 执行结果未知，需先核实原操作的结果，才能再次请求模型。
 - 重试保留已记录的用量和原始开始时间。若实验耗尽预算，可以增加 Recipe 中的预算。
 - 清理完成后，恢复 `succeeded` 或 `degraded` 实验会返回已保存的记录和原有用量。需要继续执行新工作的，请新建实验。

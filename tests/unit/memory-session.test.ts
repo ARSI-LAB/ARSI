@@ -77,7 +77,6 @@ async function setup(
       id: 'test',
       watchdog: false,
       policy: { path: '.' },
-      policyExecution: { trust: 'strategy' },
       application: { plugin: 'test.application' },
       bindings: {
         driver: { plugin: 'test.driver' },

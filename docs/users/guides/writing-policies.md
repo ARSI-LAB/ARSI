@@ -7,13 +7,12 @@ English | [简体中文](writing-policies_zh.md) · [Getting started](../getting
 Select a registered `policy.id` or a directory relative to the Recipe. Recipes remain YAML. A Strategy directory needs `policy.ts`. Add `bindings.ts` for business plugins, regular TypeScript modules for shared code, and resources alongside them. The [Parameter Agent example](../../../examples/artifacts/inference/parameter-agent/policy.ts) uses this format.
 
 ```yaml
-policyExecution: { trust: strategy }
 policy:
   path: ./search
   config: { trials: 3 }
 ```
 
-Grant `strategy` trust only to code you trust to run in the experiment worker, including generated changes and their dependencies. The grant is required before loading local code or enabling Reflection. Node APIs use the worker's permissions. The dependency installer uses `permissions.dependencies: locked` by default. `registry` allows registry changes and `unrestricted` also allows other sources and installation scripts.
+Review the directory and its dependencies before setting `policy.path` or calling `Policy.load(directory, registry)`. Both can execute module initialization code in the calling process. Enabling Reflection also allows generated revisions to run. Node APIs use the host process's permissions. The dependency installer uses `permissions.dependencies: locked` by default. `registry` allows registry changes and `unrestricted` also allows other sources and installation scripts.
 
 Declare `description`, `require`, `defaults` and any Schemas in `definePolicy`. Use `inputSchema`, `configSchema`, `stateSchema` and `outputSchema` for the four Schemas. You can import larger definitions from a module such as [schemas.ts](../../../src/policies/harness2/schemas.ts).
 

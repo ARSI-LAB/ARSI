@@ -6,15 +6,13 @@ Reflection can propose changes to the [Policy](writing-policies.md), its busines
 
 ## Enable Reflection
 
-Reflection is off by default. To enable it, add these fields to your Recipe.
+Reflection is off by default. Add the following field to your Recipe to enable it.
 
 ```yaml
-policyExecution:
-  trust: strategy
 reflection: true
 ```
 
-This authorizes trusted code, including generated revisions, to run in the experiment worker with its native host permissions. Use an isolated host for code you cannot trust. The dependency installer defaults to `permissions.dependencies: locked`. Changing the install policy requires a separate explicit grant in the Recipe. See [configuration](configuration.md).
+Enabling Reflection allows the Runtime to load and execute generated revisions in the experiment worker with its host permissions. Use an isolated host for code you cannot trust. The dependency installer defaults to `permissions.dependencies: locked`. Changing the install policy requires a separate explicit grant in the Recipe. See [configuration](configuration.md).
 
 Business bindings can reuse the managed services authorized at startup. Runtime checks their addresses and credential references together when checking, activating or restoring a revision. Reloading modules must provide the selected implementations. Runtime uses the saved configuration even if a factory now returns different defaults. These checks apply to managed calls. Native Node.js access still runs with host permissions.
 
@@ -34,7 +32,7 @@ budget:
   evidenceBytes: 65536
 ```
 
-- Authorization covers the whole Strategy, including shared modules and all business plugins. A Reflection file containing the old `permissions` section is rejected. Remove that section only if you approve this scope. Evidence filters still control what the Agent can read.
+- Reflection can edit the whole Strategy, including shared modules and all business plugins. A Reflection file containing the old `permissions` section is rejected. Remove that section only if you approve this scope. Evidence filters still control what the Agent can read.
 - Without a preset the default interval is three normally completed Sessions. Failed or cancelled attempts do not count. Use `on: coordination` to also consider yields, checkpoints and explicit safe points. Steps group observations. They never schedule generation.
 - The default evidence view is `training`. The other views are `training-summary` and `execution`. Include and exclude filters for bindings and Steps can only narrow authorized evidence. Exclusions win. Use `window: cumulative` for earlier material or keep the default `incremental`.
 - Set `goal` to a local instruction file. `implementation.ref` selects a Reflection plugin, defaulting to `reflection.agent`. Its `implementation.config.agentRef` selects a binding backed by a registered Agent. Reflection keeps its initial Agent configuration even when the Strategy replaces or removes that business binding. The local time and evidence limits above share the enclosing experiment budget.
@@ -51,13 +49,13 @@ A custom [Reflection plugin](../../../src/contracts/plugin-types/reflection.ts) 
 
 ## Export and recover manually
 
-Export the active revision to a fresh directory. To select another sealed version, look up its `revisionID` in `arsi reflection list search-01` and add `--revision <revision-id>` to the export command. Edit that copy before running the last two commands. Keep the Policy ID, entry location and locked boundaries unchanged. Manual replacement requires explicit Strategy trust and an unfinished experiment.
+Export the active revision to a fresh directory. To select another sealed version, look up its `revisionID` in `arsi reflection list search-01` and add `--revision <revision-id>` to the export command. Edit that copy before running the last two commands. Keep the Policy ID, entry location and locked boundaries unchanged. Only unfinished experiments support manual replacement. Review the edited code and dependencies before checking or loading the replacement.
 
 ```sh
 arsi show search-01 --checkpoint
 arsi reflection export search-01 --to ./review
-arsi policy check ./review --trust-strategy
+arsi policy check ./review
 arsi run recipe.yaml --id search-01 --resume --replace-strategy ./review
 ```
 
-The Runtime checks the replacement and migrates saved state. A successful replacement invalidates a pending proposal based on the previous revision. A normal resume keeps the active revision and any pending proposal. Budget increases retain prior charges. Start a new experiment to change the target, baseline, system bindings, acceptance protocol or trust boundary. Earlier YAML and segmented TypeScript experiments support inspection only. See [Watchdog](watchdog.md) for recovery decisions.
+The Runtime checks the replacement and migrates saved state. A successful replacement invalidates a pending proposal based on the previous revision. A normal resume keeps the active revision and any pending proposal. Budget increases retain prior charges. Start a new experiment to change the target, baseline, system bindings, acceptance protocol or dependency permissions. Earlier YAML and segmented TypeScript experiments support inspection only. See [Watchdog](watchdog.md) for recovery decisions.

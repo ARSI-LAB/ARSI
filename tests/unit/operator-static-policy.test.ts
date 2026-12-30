@@ -35,7 +35,6 @@ test('static search compiles with the independent proposer and summarizer contra
     const policy = await Policy.load(
       resolve('src/policies/operator-search'),
       registry,
-      { trust: 'strategy' },
     );
     assert.deepEqual(Object.keys(policy.requirements).sort(), [
       'agent',

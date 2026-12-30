@@ -331,7 +331,6 @@ export async function validateManifest(
     equal(policy.id, 'policy.wikiskill', 'Policy');
     equal(config.maxRounds, rounds, 'rounds');
     equal(config.dataset, search, 'task IDs');
-    equal(object(data.policyExecution).trust, 'strategy', 'trust');
     equal(data.evaluationProtocol, protocol, 'evaluation protocol');
     equal(object(data.watchdog).mode, 'repair', 'Watchdog');
     const app = object(data.application);
@@ -418,7 +417,7 @@ export async function validateManifest(
         'training evidence',
       );
     if ('permissions' in reflection)
-      throw new Error('Use whole-Strategy authorization for Reflection');
+      throw new Error('Reflection does not accept a permissions field');
     equal(
       digest(await readFile(resolve(root, string(reflection.goal)), 'utf8')),
       declaration.goalDigest,

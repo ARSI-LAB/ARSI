@@ -50,9 +50,7 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
     registry.registerContract(gridProposerContract);
     registry.registerContract(inferencebenchContract);
     registry.registerContract(metricSelectorContract);
-    const policy = await Policy.load('src/policies/parameter/grid', registry, {
-      trust: 'strategy',
-    });
+    const policy = await Policy.load('src/policies/parameter/grid', registry);
     const evaluated: string[] = [];
     const proposed: number[] = [];
     const rates = [100, 12, 15, 15];

@@ -171,7 +171,7 @@ export async function validateRuntimeEvolution(
   if (kind === 'reflection' && Object.hasOwn(raw, 'permissions'))
     throw new Error(
       label +
-        ': reflection.permissions is no longer supported. Remove it only after authorizing edits to the whole Strategy.',
+        ': reflection.permissions is no longer supported. Enabling Reflection allows edits to the whole Strategy.',
     );
   const parsed =
     kind === 'memory'
@@ -346,7 +346,6 @@ export async function validateRuntimeEvolution(
           '../loaders/strategy-directory.js'
         );
         const loaded = await loadStrategyDirectory(location, registry, {
-          trust: 'strategy',
           runtimeDirectory: source.runtimeDirectory,
         });
         internal = loaded.policy;

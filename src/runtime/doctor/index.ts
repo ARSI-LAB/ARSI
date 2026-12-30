@@ -271,7 +271,6 @@ export async function doctorRecipe(
         id: 'reflection.strategy',
         status: 'passed',
         details: {
-          trust: recipe.policyExecution!.trust,
           dependencies: recipe.permissions?.dependencies ?? 'locked',
         },
       });

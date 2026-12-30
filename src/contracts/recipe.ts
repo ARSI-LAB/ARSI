@@ -22,14 +22,6 @@ import {
   type RuntimeEvolutionDeclaration,
 } from './runtime-evolution.js';
 
-/** Strategy trust covers loading, checking, testing and executing generated code. */
-export const policyExecutionSchema: JsonObject = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['trust'],
-  properties: { trust: { enum: ['strategy'] } },
-};
-
 export type StrategyDependencyPermission =
   | 'locked'
   | 'registry'
@@ -82,7 +74,6 @@ export const watchdogConfigSchema: JsonSchema = {
 };
 
 export interface RecipeDeclaration {
-  policyExecution?: { trust: 'strategy' };
   permissions?: StrategyPermissionsDeclaration;
   evaluationProtocol?: EvaluationProtocol;
   schemaVersion: 'rsi.recipe/v1';
@@ -132,7 +123,6 @@ export const recipeDeclarationSchema: JsonSchema = {
   type: 'object',
   properties: {
     schemaVersion: { const: 'rsi.recipe/v1' },
-    policyExecution: policyExecutionSchema,
     permissions: strategyPermissionsSchema,
     evaluationProtocol: evaluationProtocolSchema,
     id: { type: 'string', minLength: 1 },

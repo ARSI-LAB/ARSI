@@ -132,7 +132,7 @@ Before committing a new candidate, the Application checks the actual file change
 
 ### Reflection
 
-Set `policyExecution: { trust: strategy }` in the Recipe before enabling Reflection with `reflection: true`. Reflection can revise the TypeScript Policy and its business plugins, including Evaluators. Operator Search requests review after each completed Session and uses cumulative evidence. See the [Reflection guide](reflection.md).
+Set `reflection: true` in the Recipe to enable Reflection. Reflection can revise the TypeScript Policy and its business plugins, including Evaluators. Operator Search requests review after each completed Session and uses cumulative evidence. See the [Reflection guide](reflection.md).
 
 ### Inference configuration candidates
 

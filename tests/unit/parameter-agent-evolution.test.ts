@@ -307,7 +307,6 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       JSON.stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
-        policyExecution: { trust: 'strategy' },
         id: 'parameter-evolution',
         description: 'Tune the batch size.',
         application: {

@@ -2,20 +2,14 @@
 
 ## Initial authoring in the user's workspace
 
-1. [Design the search](policy-design.md) and select plugins by contract. Write `policy/policy.ts` or adapt the [minimal Policy](../assets/minimal/policy/policy.ts). Its [Recipe](../assets/minimal/recipe.yaml) uses an extension to register the directory. To select your own local directory, use the following fields in `recipe.yaml`.
-2. Review code and resource paths before granting trust. Strategy modules execute in the ARSI process with the host's access, including during authorized inspection.
-
-```yaml
-policyExecution: { trust: strategy }
-policy: { path: ./policy }
-```
-
-3. Run `arsi policy check policy --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml`. Supply the same plugin directories on both commands and on launch. To check the directory alone, explicitly trust it with `arsi policy check policy --trust-strategy`.
+1. [Design the search](policy-design.md) and select plugins by contract. Write `policy/policy.ts` or adapt the [minimal Policy](../assets/minimal/policy/policy.ts). Its [Recipe](../assets/minimal/recipe.yaml) uses an extension to register the directory. To select your own local directory, set `policy: { path: ./policy }` in `recipe.yaml`.
+2. Review the code, dependencies and resource paths first. Checking a directory, inspecting a Recipe and running diagnostics can execute module initialization code with the host process's permissions.
+3. Run `arsi policy check policy --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml`. Supply the same plugin directories on both commands and on launch. To check the directory alone, run `arsi policy check policy`.
 4. Check ties, infeasible candidates and stopping rules using the [example cases](../assets/minimal/policy-cases.yaml). Run `arsi policy check policy --recipe recipe.yaml --cases policy-cases.yaml` with the same plugin directories. Match replies by binding and input. Supply scalar metrics and comparable workload keys so the configured metric selector can compute each decision. Cases test the orchestration under controlled inputs.
 
 ## Compose the calls
 
-Inspect the chosen operation's `input_schema` and `output_schema`. Pass only the declared fields. Supply experiment settings in the Recipe. Trusted Policies can use TypeScript and Node.js APIs with the host process's permissions. Invoke business plugins through their declared bindings and let the Runtime manage experiment records.
+Inspect the chosen operation's `input_schema` and `output_schema`. Pass only the declared fields. Supply experiment settings in the Recipe. Policies can use TypeScript and Node.js APIs with the host process's permissions. The separate `permissions.dependencies` setting controls dependency installation and defaults to `locked`. Invoke business plugins through their declared bindings and let the Runtime manage experiment records.
 
 - Measure `ctx.application.initialCandidate` first. `contract.agentbench` needs a `candidateRef` and `taskIds`. `contract.inferencebench` needs a `candidateRef`. Both return a `measurementRef`. Use comparable workloads and keep each candidate paired with its measurement.
 - For fixed JSON settings use `proposer.grid` with `contract.proposer-grid`. Configure `path` and `searchSpace` on the binding. Start with `{ parent: ctx.application.initialCandidate, cursor: 0 }`, advance to `nextCursor` and stop at `exhausted` or the agreed cap, even if no point qualified. Reuse an identical baseline reference on the same workload.
@@ -64,4 +58,4 @@ The Runtime groups observations by Session. Write an explicit note with `await c
 
 The Runtime resolves initial settings from the Strategy and Recipe into `config.json` beside `policy.ts`. Edit `config.json` directly to change a draft's Policy settings or plugin bindings. Defaults only apply at initialization.
 
-After explicit execution trust, Reflection can propose changes to this Strategy, including business plugins and their bindings. Inspect the actual entry path in the candidate. A local Strategy might expose `candidate/policy/policy.ts` while a built-in may have another relative path. Use `checkStrategy` before `submitStrategy`. If the checked draft has Node tests in `tests/**/*.test.ts` next to the entry, request `testStrategy` to run them in a temporary directory. Check again after editing the draft. The Runtime coordinates activation at a safe point. A proposed change alone does not prove that subsequent work used the new version. Inspect the revision on later calls and their outputs.
+Enabling Reflection allows it to propose changes to the Strategy, including business plugins and their bindings. The Runtime can check and run generated code with the experiment worker's permissions. Inspect the actual entry path in the candidate. A local Strategy might expose `candidate/policy/policy.ts` while a built-in may have another relative path. Use `checkStrategy` before `submitStrategy`. If the checked draft has Node tests in `tests/**/*.test.ts` next to the entry, request `testStrategy` to run them in a temporary directory. Check again after editing the draft. The Runtime coordinates activation at a safe point. A proposed change alone does not prove that subsequent work used the new version. Inspect the revision on later calls and their outputs.

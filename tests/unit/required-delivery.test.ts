@@ -209,7 +209,6 @@ test('TS comparisons are checked when the Recipe requests final delivery', async
   const file = join(f.manager.rootDirectory, 'recipe.yaml');
   const recipe = parse(await readFile(file, 'utf8'));
   recipe.policy = { path: '.' };
-  recipe.policyExecution = { trust: 'strategy' };
   await writeFile(file, stringify(recipe));
   await writeFile(
     join(f.manager.rootDirectory, 'policy.ts'),

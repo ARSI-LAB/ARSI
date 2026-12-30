@@ -35,7 +35,7 @@ Use `observe` for a small JSON view. Runtime redacts this view and marks unavail
 
 When a local analyzer sends `trainingAnalysis` to a Proposer, read the cited training measurements through `ctx.facts`, use `ctx.callId` as `sourceCallId`, and retain `trainingAnalysis` in `observe`. Runtime checks the proposal parent, evidence, read receipts and analysis source.
 
-Set `policyExecution: { trust: strategy }` in the Recipe before loading a local Strategy or enabling Reflection. This allows module initialization, checks, migrations and execution of the Strategy, including generated revisions. The code runs in the Runtime process with the host’s filesystem, network, subprocess and environment access. Use host isolation for code you cannot trust.
+Selecting a local Strategy with `policy.path` allows the Runtime to load and execute it, including its plugins. Enabling Reflection extends this to generated revisions. Module initialization can run during checks and migration. The code runs in the Runtime process with the host’s filesystem, network, subprocess and environment access. Use host isolation for code you cannot trust.
 
 Business plugins can call configured bindings and managed services within the experiment budget. You do not need per-plugin service grants. `inject` supplies named handles. Dynamic calls through `ctx.invoke` can use other business bindings too. Runtime reserves names starting with `_` for internal operations. The installer defaults to `permissions.dependencies: locked`. Changing this setting affects dependency installation only.
 

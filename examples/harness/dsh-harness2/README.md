@@ -10,7 +10,7 @@ Prepare Node 24, project dependencies, working [arsi-evaluator](https://github.c
 
 Run `arsi run examples/harness/dsh-harness2/recipe.yaml` from the project root. Run facts, candidates, measurements, and receipts are stored in `.rsi/`. A successful native evaluation exit does not mean the answer is correct. Inspect the Measurement's technical status, coverage, per-task results, and delivery artifacts.
 
-Harness² groups each task in a Session. Memory consolidates experience at normal completion. Reflection reviews the Strategy after every third Session using the Recipe's explicit trust grant. Set `memory: false` or `reflection: false` in the Recipe to disable a capability. Reflection uses the generic goal and a 60-minute local timeout. Both modules select verifier-blind `execution` evidence and reuse the Recipe's optimizer `agent` binding. Memory skips the anonymous selector.
+Harness² groups each task in a Session. Memory consolidates experience at normal completion. Reflection reviews the Strategy after every third Session. Generated revisions can run with the experiment worker's permissions. Set `memory: false` or `reflection: false` in the Recipe to disable a capability. Reflection uses the generic goal and a 60-minute local timeout. Both modules select verifier-blind `execution` evidence and reuse the Recipe's optimizer `agent` binding. Memory skips the anonymous selector.
 
 Use `arsi reflection apply <revisionID> --to ./revised-resources` to export changes to built-in resources. To apply a revision in place, configure Recipe-owned `prompt` and `skills` paths for the resources you intend to revise, then run `arsi reflection apply <revisionID>`.
 

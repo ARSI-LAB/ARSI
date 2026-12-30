@@ -8,7 +8,7 @@ ARSI 用于运行改进 Agent 和 AI 基础设施的实验。搜索过程产生�
 
 | 组件                                 | 职责                                                                                       |
 | ------------------------------------ | ------------------------------------------------------------------------------------------ |
-| Recipe（实验配方）                   | 选择 Application 和 Policy，绑定插件，配置预算并授权执行。                                 |
+| Recipe（实验配方）                   | 选择 Application 和 Policy，绑定插件，配置预算和依赖安装权限。                             |
 | Application（应用）                  | 初始化优化对象，检查并提交允许的修改，获取和释放执行实例。                                 |
 | Policy（策略程序）                   | 在 `policy.ts` 中用普通 TypeScript 函数、分支、循环和 Promise 实现算法。                   |
 | Strategy（优化策略）                 | 将 Policy 及其业务插件、绑定、资源、测试和依赖作为一个整体进行版本管理。                   |
@@ -31,7 +31,7 @@ flowchart TB
   R --> V[可选的独立验收]
 ```
 
-[Recipe](../guides/configuration_zh.md) 可以用 ID 选择内置 Policy，也可以用路径选择本地策略目录。Recipe 和静态配置可继续使用 YAML。可执行的 Policy 统一使用 TypeScript。加载本地代码或启用 Reflection 前，需要显式设置 `policyExecution: { trust: strategy }`。授权覆盖后续修订，代码在实验工作进程内运行，具有该进程的主机权限。
+[Recipe](../guides/configuration_zh.md) 可以用 ID 选择内置 Policy，也可以用路径选择本地策略目录。Recipe 和静态配置可继续使用 YAML。可执行的 Policy 统一使用 TypeScript。指定本地目录即允许 Runtime 加载和执行其中的代码。启用 Reflection 后，Runtime 也可以加载并执行生成的修订。实验中的策略代码在工作进程内运行，具有该进程的宿主权限。
 
 ## Contract、Schema 与 Binding
 

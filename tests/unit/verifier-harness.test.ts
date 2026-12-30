@@ -596,7 +596,6 @@ async function verify(
         memory: false,
         reflection: false,
         application: { plugin: 'test.application' },
-        policyExecution: { trust: 'strategy' },
         policy: {
           path: '.',
           config: {

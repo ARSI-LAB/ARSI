@@ -72,9 +72,9 @@ Memory and Reflection reuse the Recipe's `agent` binding. Both default to the
 `training` evidence view, which provides full redacted execution traces and
 authorized training feedback from the proposal and its evaluation. Both exclude
 validation measurements and Pareto selection records. Memory is delivered to
-the proposer. The Recipe authorizes Reflection to review the Strategy after
-every third completed Session. Its business plugins include the mutation
-Proposer.
+the proposer. Reflection reviews the Strategy and its mutation Proposer after
+every third completed Session. Generated revisions can run with the
+experiment worker's permissions.
 
 ## Algorithm shape
 

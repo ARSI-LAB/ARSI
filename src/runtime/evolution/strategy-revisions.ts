@@ -139,7 +139,6 @@ export class StrategyRevisions {
           { flag: 'wx' },
         );
       const loaded = await loadStrategyDirectory(temporary, this.registry, {
-        trust: 'strategy',
         check: true,
         permissions: this.recipe.permissions,
         runtimeDirectory: this.directory,
@@ -176,7 +175,6 @@ export class StrategyRevisions {
       throw new Error('Stale Strategy parent');
     const source = await this.read(target);
     const loaded = await loadStrategyDirectory('.', this.registry, {
-      trust: 'strategy',
       locked: source,
       application: object(this.recipe.application.toJSON()),
       runtimeDirectory: this.directory,

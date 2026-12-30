@@ -49,7 +49,7 @@ arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 
-Use `arsi policy check policy --recipe recipe.yaml` to verify selection, bindings, configuration and trust. Standalone inspection requires `--trust-strategy`. Review code before granting trust. See [TypeScript Policy authoring](typescript-policy.md).
+Use `arsi policy check policy --recipe recipe.yaml` to verify selection, bindings and configuration. Use `arsi policy check policy` to check the directory alone. Both commands load Strategy code with the host process's permissions. Review the source and dependencies first. See [TypeScript Policy authoring](typescript-policy.md).
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
@@ -80,9 +80,9 @@ After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run 
 
 ## Resume an existing experiment
 
-Use `--resume --id <experiment-id>` from the original working directory. Keep the same Recipe and execution trust. The Runtime resumes the active Strategy and committed state. Calls after the last checkpoint can repeat and existing charges remain.
+Use `--resume --id <experiment-id>` from the original working directory. Keep the same Recipe. The Runtime resumes the active Strategy and committed state. Calls after the last checkpoint can repeat and existing charges remain.
 
-Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. Runtime calls `run(ctx)` again with saved state. New samples and branches may differ. If an Agent delivery has an uncertain outcome, reconcile it before retrying. Use `--resume --replace-strategy ./reviewed-strategy` only to request a checked replacement for an unfinished experiment with explicit Strategy trust.
+Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. Runtime calls `run(ctx)` again with saved state. New samples and branches may differ. If an Agent delivery has an uncertain outcome, reconcile it before retrying. Use `--resume --replace-strategy ./reviewed-strategy` to request a checked replacement for an unfinished experiment. Review the replacement first because the check loads its code.
 
 After abrupt process death, the experiment lock may remain temporarily. The Runtime refreshes it every 10 seconds and considers it stale after 60 seconds. Confirm the previous owner has exited, allow the stale interval to pass with a small margin, then retry. A lock error before execution may leave the persisted experiment status as `running`. Inspect the error and new execution evidence.
 

@@ -331,7 +331,6 @@ test('Doctor isolates an overlapping baseline from Strategy includes and normal 
   t.after(f.dispose);
   const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
   object(recipe.application).config = { baseline: f.root };
-  recipe.policyExecution = { trust: 'strategy' };
   recipe.policy = { path: './strategy', include: ['../config.json'] };
   // This baseline file would fail parsing if it entered the temporary Strategy.
   await writeFile(join(f.root, 'config.json'), '{');
@@ -906,7 +905,6 @@ test('doctor retains Recipe schema, Policy, binding, budget and Reflection valid
       {
         name: 'unknown Reflection field',
         change(recipe) {
-          recipe.policyExecution = { trust: 'strategy' };
           recipe.reflection = { configFile: 'missing.yaml' };
         },
         reason: /reflection|configFile/i,

@@ -52,7 +52,6 @@ export async function watchdogFixture(
   const path = join(root, 'recipe.yaml');
   const recipe = {
     schemaVersion: 'rsi.recipe/v1',
-    policyExecution: { trust: 'strategy' },
     id: 'wd',
     application: { plugin: 'test.watchdog-app' },
     policy: { id: live ? 'policy.watchdog-live' : 'policy.watchdog-test' },

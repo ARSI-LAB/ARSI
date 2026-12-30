@@ -35,7 +35,7 @@ export default defineBindings({ rank });
 
 当本地分析插件向 Proposer 传递 `trainingAnalysis` 时，请通过 `ctx.facts` 读取引用的训练测量，在 `sourceCallId` 中填写 `ctx.callId`，并让 `observe` 保留 `trainingAnalysis`。Runtime 核对当前提案的父候选、证据、读取记录和分析来源。
 
-加载本地 Strategy 或启用 Reflection 前，在 Recipe 中显式设置 `policyExecution: { trust: strategy }`。授权范围涵盖 Strategy 和后续生成版本的模块初始化、检查、迁移与执行。代码与 Runtime 同进程，拥有宿主的文件系统、网络、子进程和环境变量访问权限。运行不可信代码时，请在宿主环境中隔离。
+通过 `policy.path` 选择本地 Strategy 即允许 Runtime 加载和执行策略及其插件。启用 Reflection 后，Runtime 也可以加载并执行生成的修订。检查和迁移时也可能执行模块初始化代码。代码与 Runtime 同进程，拥有宿主的文件系统、网络、子进程和环境变量访问权限。运行不可信代码时，请在宿主环境中隔离。
 
 业务插件可以在实验预算内使用已配置的业务绑定和受管服务，无需逐项授权。`inject` 提供具名句柄，插件也可以通过 `ctx.invoke` 动态调用其他业务绑定。以 `_` 开头的名称由 Runtime 保留。安装器默认使用 `permissions.dependencies: locked`，该设置仅控制依赖安装。
 

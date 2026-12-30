@@ -173,7 +173,6 @@ export async function managerFixture(
       stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
-        policyExecution: { trust: 'strategy' },
         ...(options.reflection !== undefined
           ? { reflection: options.reflection }
           : {}),

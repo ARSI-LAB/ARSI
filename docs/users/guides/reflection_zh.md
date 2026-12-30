@@ -9,12 +9,10 @@ Reflection 可以提议修改 [Policy](writing-policies_zh.md)、业务插件、
 Reflection 默认关闭。在 Recipe 中加入以下字段即可启用。
 
 ```yaml
-policyExecution:
-  trust: strategy
 reflection: true
 ```
 
-这项授权允许受信任的代码及生成的修订在实验工作进程内使用宿主权限。请在隔离环境中处理不可信代码。依赖安装器默认使用 `permissions.dependencies: locked`。放宽安装权限需要在 Recipe 中另行显式授权。详见[配置指南](configuration_zh.md)。
+启用 Reflection 即允许 Runtime 在实验工作进程内加载并执行生成的修订，代码拥有该进程的宿主权限。请在隔离环境中处理不可信代码。依赖安装器默认使用 `permissions.dependencies: locked`。放宽安装权限需要在 Recipe 中另行显式授权。详见[配置指南](configuration_zh.md)。
 
 业务绑定可以复用启动时已授权的受管服务。Runtime 在检查、激活和恢复版本时一并核对服务地址与凭据引用。模块重新加载时必须提供已选定的实现。即使工厂返回的默认值发生变化，Runtime 也使用已保存的配置。这些检查只覆盖受管调用，原生 Node.js 访问仍拥有宿主权限。
 
@@ -34,7 +32,7 @@ budget:
   evidenceBytes: 65536
 ```
 
-- 授权范围覆盖整个 Strategy，包括共享模块和全部业务插件。旧 Reflection 配置中的 `permissions` 字段会导致加载失败。仅在同意上述修改范围后移除该字段。证据过滤规则仍然限制 Agent 能够读取的材料。
+- Reflection 可以修改整个 Strategy，包括共享模块和全部业务插件。旧 Reflection 配置中的 `permissions` 字段会导致加载失败。仅在同意上述修改范围后移除该字段。证据过滤规则仍然限制 Agent 能够读取的材料。
 - 无预设时，默认每正常完成三个 Session 检查一次。失败和取消的 Attempt 不计入。使用 `on: coordination` 还可在让出执行权、保存检查点和显式安全点时检查。Step 只用于归组观测记录。
 - 默认的证据视图为 `training`，也可选 `training-summary` 和 `execution`。绑定与 Step 的包含和排除条件只能缩小已授权的范围，排除条件优先。需要查看更早的材料时使用 `window: cumulative`，默认值为 `incremental`。
 - `goal` 可指向本地目标说明文件。`implementation.ref` 选择 Reflection 插件，默认使用 `reflection.agent`。通过 `implementation.config.agentRef` 选择使用已注册 Agent 的绑定。即使 Strategy 替换或删除该业务绑定，Reflection 仍沿用初始的 Agent 配置。示例中的局部时间和证据上限仍受实验总预算约束。
@@ -51,13 +49,13 @@ budget:
 
 ## 导出与手动恢复
 
-将生效版本导出到新目录。要选择其他已封存版本，先用 `arsi reflection list search-01` 查找 `revisionID`，然后在导出命令中加上 `--revision <revision-id>`。编辑副本后执行最后两条命令。保持 Policy ID、入口位置和锁定边界不变。手动替换需要显式授予 Strategy 信任权限，且实验尚未完成。
+将生效版本导出到新目录。要选择其他已封存版本，先用 `arsi reflection list search-01` 查找 `revisionID`，然后在导出命令中加上 `--revision <revision-id>`。编辑副本后执行最后两条命令。保持 Policy ID、入口位置和锁定边界不变。仅未完成的实验支持手动替换。检查或加载替换版本前，请先审查修改后的代码和依赖。
 
 ```sh
 arsi show search-01 --checkpoint
 arsi reflection export search-01 --to ./review
-arsi policy check ./review --trust-strategy
+arsi policy check ./review
 arsi run recipe.yaml --id search-01 --resume --replace-strategy ./review
 ```
 
-Runtime 会检查替换版本并迁移保存的状态。替换成功后，基于旧版本的待激活提案失效。普通恢复会保留生效版本和待激活提案。提高预算时保留已有开销。修改目标、基线、系统绑定、验收协议或信任边界需要新建实验。历史 YAML 和旧分段 TypeScript 实验仅支持查看。恢复决策详见 [Watchdog](watchdog_zh.md)。
+Runtime 会检查替换版本并迁移保存的状态。替换成功后，基于旧版本的待激活提案失效。普通恢复会保留生效版本和待激活提案。提高预算时保留已有开销。修改目标、基线、系统绑定、验收协议或依赖安装权限需要新建实验。历史 YAML 和旧分段 TypeScript 实验仅支持查看。恢复决策详见 [Watchdog](watchdog_zh.md)。

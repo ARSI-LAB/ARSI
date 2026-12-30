@@ -75,7 +75,7 @@ flowchart TD
 
 1. **加载注册。** CLI 沿用正常 Runtime 注册流程，加载内置组件、`~/.arsi/plugins/<name>/index.mjs` 中的用户扩展，以及 `--plugin-dir` 指定的扩展。
 2. **加载生效 Recipe。** `Recipe.load` 校验 Schema、绑定、契约兼容性、Policy 编译、预算和已启用的 Memory 和 Reflection 资源。
-   - 本地 Strategy 与策略演化要求显式授权 `policyExecution.trust: strategy`。检查会加载受信任的 TypeScript 模块。
+   - 运行 Doctor 前请先审查所选 Strategy 及其依赖。加载 Recipe 时可能以宿主进程的权限执行 TypeScript 模块初始化代码。
    - 探测使用合并 Policy 默认配置与 Recipe 覆盖后的配置。
    - 将 Strategy 放在基线等 Application 资源目录之外。如果基线目录包含 Strategy，Doctor 仍可报告 Application 的路径错误，并继续检查其他绑定。正式运行会在封存 Strategy 前拒绝这种目录重叠。
    - 加载失败时输出失败诊断，不再执行组件探测。

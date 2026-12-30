@@ -59,7 +59,6 @@ test('policy.parameter-agent loads default evolution resources with either Refle
   const declaration = {
     schemaVersion: 'rsi.recipe/v1',
     id: 'parameter-defaults',
-    policyExecution: { trust: 'strategy' },
     application: { plugin: 'custom.application' },
     policy: { id: 'policy.parameter-agent', config: {} as JsonObject },
     bindings: {
@@ -92,12 +91,6 @@ test('policy.parameter-agent loads default evolution resources with either Refle
     assert.deepEqual(reloaded.reflection, loaded.reflection);
   }
 
-  const { policyExecution, ...untrusted } = declaration;
-  assert.equal(policyExecution.trust, 'strategy');
-  await assert.rejects(
-    Recipe.fromJSON({ ...untrusted, reflection: true }, registry, options),
-    /policyExecution.trust/,
-  );
   declaration.policy.config = { maxTrials: null };
   await assert.rejects(
     Recipe.fromJSON(declaration, registry, options),

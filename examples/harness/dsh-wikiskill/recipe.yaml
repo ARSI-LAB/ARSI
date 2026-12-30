@@ -1,6 +1,5 @@
 schemaVersion: rsi.recipe/v1
 id: dsh-wikiskill
-policyExecution: { trust: strategy }
 reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.harness

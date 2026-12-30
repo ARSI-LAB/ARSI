@@ -74,7 +74,6 @@ export async function prepareOperatorFixture(): Promise<{
           baseline: { directory: './baseline' },
         },
       },
-      policyExecution: { trust: 'strategy' },
       policy: { path: './measurement', config: { caseIds: ['fixed'] } },
       bindings: {
         evaluator: {

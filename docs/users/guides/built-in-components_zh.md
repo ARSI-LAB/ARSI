@@ -132,7 +132,7 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 
 ### Reflection
 
-在 Recipe 中显式授权 `policyExecution: { trust: strategy }` 后，可用 `reflection: true` 开启 Reflection。Reflection 可以修订 TypeScript Policy 及其使用的业务插件，包括 Evaluator。Operator Search 在每个 Session 正常结束后请求反思，并使用累计证据。见 [Reflection 使用指南](reflection_zh.md)。
+在 Recipe 中设置 `reflection: true` 即可启用 Reflection。Reflection 可以修订 TypeScript Policy 及其使用的业务插件，包括 Evaluator。Operator Search 在每个 Session 正常结束后请求反思，并使用累计证据。见 [Reflection 使用指南](reflection_zh.md)。
 
 ### 推理配置候选
 

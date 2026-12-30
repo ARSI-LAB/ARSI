@@ -390,7 +390,6 @@ test('arsi run reports grid configuration and execution constraint failures dire
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
         id: 'grid-cli',
-        policyExecution: { trust: 'strategy' },
         policy: { path: './strategy' },
         application: {
           plugin: 'application.kernel',

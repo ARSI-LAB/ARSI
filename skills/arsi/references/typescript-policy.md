@@ -39,8 +39,10 @@ export default definePolicy({
     const candidateRef = ctx.application.initialCandidate;
     if (!ctx.state.measurementRef) {
       await ctx.session.run('baseline', async () => {
-        const result = await ctx.step('evaluate', () =>
-          ctx.invoke('evaluator', { candidateRef, taskIds: ['prompt-check'] }),
+        const result = await ctx.invoke(
+          'evaluator',
+          { candidateRef, taskIds: ['prompt-check'] },
+          { step: 'evaluate' },
         );
         ctx.state.measurementRef = result.measurementRef;
       });
@@ -50,7 +52,7 @@ export default definePolicy({
 });
 ```
 
-A Session groups related work and reaches a safe point when it finishes normally. Before the callback returns, write the cursor, incumbent and other continuation data into JSON state. Algorithm rounds belong to the Policy. Optional Steps label calls for inspection and evidence filters. Nested Steps form a slash-separated path.
+A Session groups related work and reaches a safe point when it finishes normally. Before the callback returns, write the cursor, incumbent and other continuation data into JSON state. Algorithm rounds belong to the Policy. Optional Steps label calls for inspection and evidence filters. Use the `step` option for a single call or `ctx.step` to group several operations. Nested Steps form a slash-separated path.
 
 Use `await ctx.checkpoint('label')` to commit intermediate state. Recovery re-enters `run(ctx)` using the last committed version and state. Uncommitted work can run again. Use `ctx.once(key, initialize)` for expensive initialization with a JSON result. Use bounded concurrency and await every operation. Propagate cancellation and keep file cleanup in a `finally` block.
 

@@ -22,6 +22,8 @@ import {
 } from '../../src/contracts/index.js';
 import {
   definePolicy,
+  jsonArray,
+  jsonObject,
   type PolicyContext,
 } from '../../src/contracts/typescript-policy.js';
 import { Policy } from '../../src/runtime/policy/index.js';
@@ -42,6 +44,16 @@ const options = (controller = new AbortController()) => ({
   application: { initialCandidate: 'base' },
   context: new RuntimeContext().extend({ signal: controller.signal }),
   async checkpoint() {},
+});
+
+test('JSON helpers narrow the original state containers and reject other values', () => {
+  const state: JsonObject = { trial: { history: [] } };
+  const trial = jsonObject(state.trial);
+  jsonArray(trial.history).push(1);
+  assert.deepEqual(state.trial, { history: [1] });
+  assert.throws(() => jsonObject([]), /Expected a Policy object/);
+  assert.throws(() => jsonObject(null), /Expected a Policy object/);
+  assert.throws(() => jsonArray({}), /Expected a Policy array/);
 });
 
 test('a checkpoint drains siblings and preserves two independent equal calls', async () => {

@@ -37,6 +37,7 @@ import type {
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
 import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
+export { jsonArray, jsonObject } from './json.js';
 
 type Contracts = {
   'contract.verifier': [VerifierInput, VerifierOutput];
@@ -93,6 +94,12 @@ type SchemaObject<S> = S extends { properties: infer P }
     }
   : JsonObject;
 
+export interface PolicyInvokeOptions {
+  signal?: AbortSignal;
+  /** Run this call in a named Step nested under the current Step, if any. */
+  step?: string;
+}
+
 export interface PolicyContext<
   R extends Requirements = Requirements,
   State extends object = JsonObject,
@@ -128,12 +135,12 @@ export interface PolicyContext<
   invoke<K extends keyof R & string>(
     binding: K,
     input: Operation<R[K]>[0],
-    options?: { signal?: AbortSignal },
+    options?: PolicyInvokeOptions,
   ): Promise<Operation<R[K]>[1]>;
   invoke<T = JsonObject>(
     binding: string,
     input: unknown,
-    options?: { signal?: AbortSignal },
+    options?: PolicyInvokeOptions,
   ): Promise<T>;
   step<T>(name: string, callback: () => T | Promise<T>): Promise<T>;
   once<T extends JsonValue>(

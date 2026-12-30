@@ -31,9 +31,11 @@ export default definePolicy({
   async run(ctx) {
     while (ctx.state.completed < ctx.config.trials) {
       await ctx.session.run('trial', async () => {
-        await ctx.step('sample', async () => {
-          await ctx.invoke('sample', { index: ctx.state.completed });
-        });
+        await ctx.invoke(
+          'sample',
+          { index: ctx.state.completed },
+          { step: 'sample' },
+        );
         ctx.state.completed++;
         ctx.reportProgress({
           name: 'trials',
@@ -46,6 +48,10 @@ export default definePolicy({
   },
 });
 ```
+
+单次调用可以写成 `ctx.invoke(binding, input, { step: 'sample' })`，与 `ctx.step('sample', () => ctx.invoke(binding, input))` 的 Step 范围相同。需要组合多个操作或嵌套步骤时使用 `ctx.step`。也可以用 `{ step: 'sample', signal }` 同时指定步骤和取消信号。
+
+从 `arsi/policy` 导入 `jsonObject(value)` 和 `jsonArray(value)`，可以检查 JSON 值是否为对象或数组。类型不符时会抛出异常，成功时返回原对象或数组。对 `ctx.state` 中这些值的修改会进入下一个检查点。
 
 在 `search/bindings.ts` 里绑定 `ctx.invoke` 使用的名称。Recipe 替换插件时丢弃原插件的配置。策略默认值中的相对路径以 `policy.ts` 所在目录为基准，从其他模块导入的默认值也遵循这一规则。Recipe 覆盖的路径以 Recipe 所在目录为基准。
 

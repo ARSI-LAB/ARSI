@@ -19,6 +19,7 @@ import { join } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type {
   PolicyContext,
+  PolicyInvokeOptions,
   StrategyFacts,
   StrategyArtifacts,
 } from '../../contracts/typescript-policy.js';
@@ -280,8 +281,12 @@ export async function runStrategy(
     function invoke<T = JsonObject>(
       binding: string,
       payload: unknown,
-      opts?: { signal?: AbortSignal },
+      opts?: PolicyInvokeOptions,
     ): Promise<T> {
+      if (opts?.step !== undefined)
+        return ctx.step(opts.step, () =>
+          invoke<T>(binding, payload, { signal: opts.signal }),
+        );
       return scope.run(async () => {
         opts?.signal?.throwIfAborted();
         const parts = execution.stepPath().map(encodeURIComponent);

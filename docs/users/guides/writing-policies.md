@@ -31,9 +31,11 @@ export default definePolicy({
   async run(ctx) {
     while (ctx.state.completed < ctx.config.trials) {
       await ctx.session.run('trial', async () => {
-        await ctx.step('sample', async () => {
-          await ctx.invoke('sample', { index: ctx.state.completed });
-        });
+        await ctx.invoke(
+          'sample',
+          { index: ctx.state.completed },
+          { step: 'sample' },
+        );
         ctx.state.completed++;
         ctx.reportProgress({
           name: 'trials',
@@ -46,6 +48,10 @@ export default definePolicy({
   },
 });
 ```
+
+For a single call, `ctx.invoke(binding, input, { step: 'sample' })` has the same Step scope as `ctx.step('sample', () => ctx.invoke(binding, input))`. Use `ctx.step` to group several operations or nest Steps. You can pass a cancellation signal alongside the Step name with `{ step: 'sample', signal }`.
+
+Use `jsonObject(value)` and `jsonArray(value)` from `arsi/policy` to check the shape of a JSON value. Both throw on a mismatch and return the original object or array on success. Changes to values in `ctx.state` are visible to the next checkpoint.
 
 In `search/bindings.ts`, bind the name used by `ctx.invoke`. Replacing a plugin in a Recipe drops the old plugin's configuration. Relative paths in Strategy defaults resolve from the directory containing `policy.ts`, including defaults imported from other modules. Recipe overrides resolve from the Recipe directory.
 

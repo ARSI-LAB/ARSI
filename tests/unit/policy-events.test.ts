@@ -17,6 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import type { JsonObject } from '../../src/contracts/index.js';
+import type { PolicyContext } from '../../src/contracts/typescript-policy.js';
 import { object } from '../../src/shared/json.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import type { PolicyOptions } from '../../src/runtime/policy/index.js';
@@ -52,6 +53,55 @@ function options(context: Context): PolicyOptions {
   };
 }
 
+test('invoke steps keep independent nested paths and emit completion only on success', async (t) => {
+  const context = new Context();
+  t.after(() => context.fiber.dispose());
+  const steps: string[] = [];
+  const calls: string[] = [];
+  context.on('rsi/policy-step-completed', ({ stepPath }) => {
+    steps.push(stepPath);
+  });
+  const policy = Policy.fromStrategy(
+    {
+      async run(ctx: PolicyContext) {
+        return ctx.step('outer', async () => {
+          await assert.rejects(
+            ctx.invoke(
+              'worker',
+              {},
+              { step: 'cancelled', signal: AbortSignal.abort() },
+            ),
+            { name: 'AbortError' },
+          );
+          return Promise.all([
+            ctx.invoke('worker', { n: 1 }, { step: 'left' }),
+            ctx.step('right', () => ctx.invoke('worker', { n: 2 })),
+          ]);
+        });
+      },
+    },
+    'policy.ts',
+    {
+      contract() {
+        throw new Error('Unexpected contract');
+      },
+    },
+  );
+  const output = await policy.execute({
+    ...options(context),
+    async invoke(_binding, input, path) {
+      calls.push(path);
+      return input;
+    },
+  });
+  assert.deepEqual(output, [{ n: 1 }, { n: 2 }]);
+  assert.equal(calls.length, 2);
+  assert.match(calls[0]!, /^steps\/outer\/left\/call-/);
+  assert.match(calls[1]!, /^steps\/outer\/right\/call-/);
+  assert.equal(steps.pop(), 'outer');
+  assert.deepEqual(steps.sort(), ['outer/left', 'outer/right']);
+});
+
 test('Session completion publishes its saved state before event delivery and recovery starts a new run', async (t) => {
   const context = new Context();
   t.after(() => context.fiber.dispose());
@@ -60,9 +110,7 @@ test('Session completion publishes its saved state before event delivery and rec
   const policy = Policy.fromStrategy(
     {
       id: 'policy.events',
-      async run(
-        ctx: import('../../src/contracts/typescript-policy.js').PolicyContext,
-      ) {
+      async run(ctx: PolicyContext) {
         if (!ctx.state.done)
           await ctx.session.run('search', async () => {
             ctx.state.done = true;

@@ -893,6 +893,8 @@ try {
  assert.ok((await readFile(new URL('references/typescript-policy.md',skill),'utf8')).includes('policy.ts'));
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
+ const reference=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/runtime-api.md',installed)));
+ assert.ok((await readFile(reference,'utf8')).includes('ctx.safePoint()'));
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));
  const projectContext=runtime.manager.experimentContext('consumer').extend({callId:'consumer',directory:${JSON.stringify(outside)}});
  const project=await prepareAgentProject(projectContext,'Delegate an inspection.',{},[],[{name:'reviewer',description:'Inspect evidence',prompt:reviewer}]);

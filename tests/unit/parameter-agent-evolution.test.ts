@@ -61,7 +61,10 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       'Revised method: distinguish graph coverage from batch capacity.';
     const reflectionGoal = customized
       ? '# Scenario reflection goal'
-      : '# Improve the selected plugin resources';
+      : await readFile(
+          'src/plugins/reflection-agent/goals/generic/prompt.md',
+          'utf8',
+        );
     const events: string[] = [];
     let proposals = 0;
     let memories = 0;
@@ -163,8 +166,17 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
             const instructions = await readFile(join(cwd, 'AGENTS.md'), 'utf8');
             if (metadata.evidenceIndex) {
               reflections++;
-              if (customized)
-                assert.ok(string(request.message).includes(reflectionGoal));
+              const message = string(request.message);
+              assert.ok(message.includes(reflectionGoal.trim()));
+              assert.match(instructions, /context\/runtime-api\.md/);
+              const reference = await readFile(
+                join(cwd, 'context/runtime-api.md'),
+                'utf8',
+              );
+              assert.match(reference, /ctx\.safePoint\(\)/);
+              assert.ok(!instructions.includes(reference.trim()));
+              assert.ok(!message.includes(reference.trim()));
+              assert.deepEqual(request.capture, ['candidate']);
               events.push('reflection');
               assert.equal(
                 metadata.evidenceView,
@@ -259,8 +271,8 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       'Research supported configuration changes.',
     );
     await mkdir(join(root, 'scene'));
-    await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
     if (customized) {
+      await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
       await writeFile(
         join(root, 'scene/memory.yaml'),
         JSON.stringify({

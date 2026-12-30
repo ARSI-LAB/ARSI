@@ -41,6 +41,8 @@ budget:
 
 ## 从证据到激活
 
+内置 `reflection.agent` 的[提示词](../../../src/plugins/reflection-agent/prompt.md)和[默认目标](../../../src/plugins/reflection-agent/goals/generic/prompt.md)引导 Agent 追查问题根因，考虑调整搜索算法、数据流或插件。Agent 可以在工作区的 `context/runtime-api.md` 按需查阅 [Runtime API 参考](../../../src/plugins/reflection-agent/runtime-api.md)。该文件位于可编辑的 `candidate/` 目录之外，只有读取时才会把正文传给模型。自定义提示词也可以引用同一路径。
+
 生成提案时 Policy 会等待。证据窗口为空或已有待激活提案时跳过生成。Agent 在独立副本中编辑，通过 `diffStrategy` 查看变动，用 `checkStrategy` 检查，修正诊断后重新检查。`testStrategy` 可按需运行已检查副本中的 `tests/**/*.test.ts`。只有 `submitStrategy` 能封存刚刚通过检查的草稿。检查后继续编辑需要重检。
 
 自定义 [Reflection 插件](../../../src/contracts/plugin-types/reflection.ts) 会收到 `draftId`、单一父版本 `parentRevision`、可编辑副本的 `resourceRef`、目标、证据引用和编辑约束。插件返回 `{ status: 'edited' | 'no-change', reason: string }` 描述草稿。编辑后未成功调用 `submitStrategy`，Strategy 会维持原状。提交已落盘后，即使插件随后报错，提交仍然有效。可以分别查看失败的调用和激活决定。更新自定义插件时，将 `parentRevisionRefs` 映射替换为 `parentRevision`，用 `edited` 表示草稿已编辑，并删除返回值中的 `proposal` 字段。

@@ -150,8 +150,21 @@ for (const id of ['proposer.agent', 'reflection.agent', 'selector.artifact']) {
       'utf8',
     );
     assert.match(instructions, /supplied evidence/);
-    if (id === 'reflection.agent')
+    if (id === 'reflection.agent') {
       assert.match(instructions, /reflection-reviewer/);
+      assert.match(
+        await readFile(
+          join(
+            f.root,
+            'probe/agent-projects',
+            projects[0]!,
+            'project/context/runtime-api.md',
+          ),
+          'utf8',
+        ),
+        /ctx\.safePoint\(\)/,
+      );
+    }
     assert.deepEqual(await working.runtime.facts.list('experiments'), []);
     assert.deepEqual(await working.runtime.facts.list('measurements'), []);
 

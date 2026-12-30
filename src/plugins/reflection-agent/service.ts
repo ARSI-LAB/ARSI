@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import type { RuntimeEvolutionAgentConfig } from './schema.js';
 import type {
@@ -39,7 +40,18 @@ export const createReflectionAgent: OperationDefinition<
   ReflectionOutput,
   RuntimeEvolutionAgentConfig
 >['create'] = async (config, ctx) => {
-  ctx.event?.on('rsi/doctor', checkReflectionAgent);
+  const referenceFiles = {
+    'context/runtime-api.md': await readFile(
+      new URL('./runtime-api.md', import.meta.url),
+      {
+        encoding: 'utf8',
+        signal: ctx.signal,
+      },
+    ),
+  };
+  ctx.event?.on('rsi/doctor', (request) =>
+    checkReflectionAgent(request, referenceFiles),
+  );
   return {
     async execute(input, context) {
       const evidence = await evolutionContext(
@@ -61,6 +73,7 @@ export const createReflectionAgent: OperationDefinition<
         `${message}\n\nUse diffStrategy to inspect changes. Run checkStrategy on the candidate, correct any diagnostics, then call submitStrategy for the exact checked content. A final message or file edit alone never publishes a revision.`,
         {
           ...evidence,
+          files: { ...evidence.files, ...referenceFiles },
           input: {
             ...evidence.input,
             draftId: input.draftId,

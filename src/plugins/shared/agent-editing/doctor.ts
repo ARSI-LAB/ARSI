@@ -26,6 +26,7 @@ type CheckedRole = { role: AgentRole; promptField: string };
 export function agentEditorDoctorRules<C extends AgentEditingConfig>(
   context: DoctorContext,
   checkedRoles: (config: C) => readonly CheckedRole[] = () => [],
+  referenceFiles: Record<string, string> = {},
 ): DoctorRule[] {
   context.signal.throwIfAborted();
   const config = parseConfig<C>(
@@ -47,7 +48,7 @@ export function agentEditorDoctorRules<C extends AgentEditingConfig>(
     await prepareAgentProject(
       context.runtime.extend({ signal }),
       prompt,
-      {},
+      referenceFiles,
       skills,
       roles.map(({ role }) => role),
     );

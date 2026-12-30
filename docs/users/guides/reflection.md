@@ -41,6 +41,8 @@ budget:
 
 ## From evidence to activation
 
+The built-in `reflection.agent` [instructions](../../../src/plugins/reflection-agent/prompt.md) and [default goal](../../../src/plugins/reflection-agent/goals/generic/prompt.md) ask the Agent to trace a limitation to its cause and consider changes to the search algorithm, data flow or plugins. The Agent can consult the [Runtime API reference](../../../src/plugins/reflection-agent/runtime-api.md) at `context/runtime-api.md` in its project. The file stays outside the editable `candidate/` directory and its contents are loaded into the model's context only when read. A custom prompt can point to the same path.
+
 The Policy waits during generation. An empty window or a pending proposal skips generation. The Agent works in a separate copy. It can inspect changes with `diffStrategy`, run `checkStrategy`, fix diagnostics and check again. `testStrategy` runs the checked copy's `tests/**/*.test.ts` files on demand. Only `submitStrategy` seals the exact checked draft. Editing a file after checking requires another check.
 
 A custom [Reflection plugin](../../../src/contracts/plugin-types/reflection.ts) receives `draftId`, a single `parentRevision`, the editable copy’s `resourceRef`, the goal, evidence references and edit constraints. It returns `{ status: 'edited' | 'no-change', reason: string }` to describe the draft. An edit without a successful `submitStrategy` leaves the Strategy unchanged. A submission that was already recorded survives a later plugin error. The failed call and the activation decision remain separately inspectable. When updating a custom plugin, replace the `parentRevisionRefs` map with `parentRevision`, use `edited` for draft changes and omit the old `proposal` field.

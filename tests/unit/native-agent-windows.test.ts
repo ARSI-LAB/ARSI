@@ -60,6 +60,11 @@ test(
         );
         assert.deepEqual(JSON.parse(result.stdout), args);
       }
+      await writeFile(shim, '@node "%~dp0\\package\\cli.js" %*\r\n');
+      assert.deepEqual(await nativeAgentCommand(shim), {
+        command: process.execPath,
+        args: [script],
+      });
       await writeFile(shim, '@ECHO off\r\necho unsupported\r\n');
       await assert.rejects(
         nativeAgentCommand(shim),

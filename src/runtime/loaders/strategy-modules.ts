@@ -23,6 +23,8 @@ import { build } from 'esbuild';
 import type { StrategyDependencyPermission } from '../../contracts/recipe.js';
 import type { JsonObject } from '../../contracts/json.js';
 import type { FileTreeArtifact } from '../../contracts/models/file-tree.js';
+import { findExecutable } from '../../plugins/shared/doctor/executable.js';
+import { nativeAgentCommand } from '../../plugins/shared/native-agent/executable.js';
 import { canonical, object, string, digest } from '../../shared/json.js';
 import { exists, strategyFile } from './strategy-files.js';
 
@@ -202,19 +204,21 @@ export async function installStrategyPackages(
   }
   const pnpm = process.env.npm_execpath;
   const launcher =
-    pnpm && /(?:^|[/\\])pnpm(?:\.[cm]?js)?$/.test(pnpm) ? pnpm : undefined;
+    pnpm && /(?:^|[/\\])pnpm(?:\.(?:[cm]?js|exe|cmd))?$/i.test(pnpm)
+      ? pnpm
+      : undefined;
   const env = {
     ...process.env,
     pnpm_config_manage_package_manager_versions: 'false',
   };
   const options = { cwd: directory, timeout: 120000, signal, env };
   try {
-    if (launcher) {
-      if (/\.[cm]?js$/.test(launcher))
-        await execute(process.execPath, [launcher, ...args], options);
-      else await execute(launcher, args, options);
-    } else {
-      // Standalone CLI invocations do not inherit the host's package manager.
+    // Standalone CLI invocations do not inherit the host's package manager.
+    const corepack = launcher
+      ? undefined
+      : await findExecutable('corepack', process.cwd());
+    const command = await nativeAgentCommand(launcher ?? corepack ?? 'pnpm');
+    if (corepack) {
       const path = join(
         sdk,
         extension === '.ts' ? '..' : '../..',
@@ -223,20 +227,9 @@ export async function installStrategyPackages(
       const manager = string(
         object(JSON.parse(await readFile(path, 'utf8'))).packageManager,
       );
-      try {
-        await execute('corepack', [manager, ...args], options);
-      } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
-        await execute('pnpm', args, options);
-      }
+      args.unshift(manager);
     }
+    await execute(command.command, [...command.args, ...args], options);
   } catch (error) {
     signal?.throwIfAborted();
     const code =

@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema, call, list, record } from '../../shared.js';
+import { jsonArray, jsonObject, definePolicy } from 'arsi/policy';
+import { candidateInputSchema } from '../../shared.js';
 import {
   searchDefaults,
   searchResultSchema,
@@ -48,44 +48,56 @@ export default definePolicy({
     const { state } = ctx;
     const parent = await baseline(ctx);
     if (!state.searchStateRef) {
-      const initialized = await call(ctx, 'initialize', 'proposer', {
-        action: 'initialize',
-        parent,
-      });
+      const initialized = await ctx.invoke(
+        'proposer',
+        {
+          action: 'initialize',
+          parent,
+        },
+        { step: 'initialize' },
+      );
       state.searchStateRef = initialized.stateRef;
       await ctx.checkpoint('initialized');
     }
     const limit = Number(ctx.config.maxTrials);
-    const history = list(state.history);
+    const history = jsonArray(state.history);
     while (!state.stopReason && history.length < limit) {
       await ctx.session.run('trial', async () => {
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          action: 'suggest',
-          stateRef: state.searchStateRef,
-        });
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            action: 'suggest',
+            stateRef: state.searchStateRef,
+          },
+          { step: 'propose' },
+        );
         if (!proposal.work) {
           state.searchStateRef = proposal.stateRef;
-          state.stopReason = record(proposal.result).reason;
+          state.stopReason = jsonObject(proposal.result).reason;
           return;
         }
-        const work = record(proposal.work);
-        const evaluation = record(list(work.evaluations)[0]);
+        const work = jsonObject(proposal.work);
+        const evaluation = jsonObject(jsonArray(work.evaluations)[0]);
         const { measurementRef, decisionRef } = await trial(
           ctx,
           evaluation.candidateRef,
           work.parameters,
         );
         // Rejected trials also inform the next search distribution.
-        const feedback = await call(ctx, 'observe', 'proposer', {
-          action: 'observe',
-          stateRef: proposal.stateRef,
-          workId: work.id,
-          feedback: {
-            kind: 'evaluation',
-            measurementRefs: [measurementRef],
-            decisionRef,
+        const feedback = await ctx.invoke(
+          'proposer',
+          {
+            action: 'observe',
+            stateRef: proposal.stateRef,
+            workId: work.id,
+            feedback: {
+              kind: 'evaluation',
+              measurementRefs: [measurementRef],
+              decisionRef,
+            },
           },
-        });
+          { step: 'observe' },
+        );
         state.searchStateRef = feedback.stateRef;
         ctx.reportProgress({
           name: 'trials',

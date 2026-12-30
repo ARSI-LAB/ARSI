@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema, call, list, record } from '../../shared.js';
+import { jsonArray, jsonObject, definePolicy } from 'arsi/policy';
+import { candidateInputSchema } from '../../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 import { baseline } from '../search.js';
 
@@ -55,7 +55,7 @@ export default definePolicy({
     state.measurement ??= state.baselineMeasurement;
     state.feasible ??= state.baselineFeasible;
     state.proposalRounds ??= 0;
-    const trials = list((state.trials ??= []));
+    const trials = jsonArray((state.trials ??= []));
     const result = () => ({
       status: state.feasible ? 'selected' : 'no-feasible-configuration',
       stopReason:
@@ -71,7 +71,7 @@ export default definePolicy({
       candidateFeasible: state.feasible,
       trials,
     });
-    const pending = list((state.pending ??= []));
+    const pending = jsonArray((state.pending ??= []));
     while (
       pending.length ||
       (trials.length < limit && Number(state.proposalRounds) < limit)
@@ -84,59 +84,68 @@ export default definePolicy({
           Number(config.candidatesPerRound),
           limit - trials.length,
         );
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          parent: state.incumbent,
-          goal: config.goal,
-          maxCandidates,
-          evidenceRefs: [
-            state.baselineMeasurement,
-            ...trials.map((t) => record(t).measurementRef),
-          ],
-          sources: [
-            { candidateRef: initial },
-            ...trials.map((t) => ({ candidateRef: record(t).candidateRef })),
-          ],
-          observations: {
-            baselineCandidateRef: initial,
-            baselineMeasurementRef: state.baselineMeasurement,
-            incumbentMeasurementRef: state.measurement,
-            trials,
-            selection: config.selection,
-            previousNoChangeReason: state.previousNoChangeReason ?? null,
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            parent: state.incumbent,
+            goal: config.goal,
+            maxCandidates,
+            evidenceRefs: [
+              state.baselineMeasurement,
+              ...trials.map((t) => jsonObject(t).measurementRef),
+            ],
+            sources: [
+              { candidateRef: initial },
+              ...trials.map((t) => ({
+                candidateRef: jsonObject(t).candidateRef,
+              })),
+            ],
+            observations: {
+              baselineCandidateRef: initial,
+              baselineMeasurementRef: state.baselineMeasurement,
+              incumbentMeasurementRef: state.measurement,
+              trials,
+              selection: config.selection,
+              previousNoChangeReason: state.previousNoChangeReason ?? null,
+            },
+            editConstraints: {
+              allowedPaths: [config.parameterFile],
+              maxChangedFiles: 1,
+            },
           },
-          editConstraints: {
-            allowedPaths: [config.parameterFile],
-            maxChangedFiles: 1,
-          },
-        });
+          { step: 'propose' },
+        );
         state.previousNoChangeReason =
           proposal.status === 'no-change' ? proposal.rationale : null;
         if (proposal.status !== 'no-change') {
           const candidates =
             proposal.status === 'batch'
-              ? list(proposal.candidates)
+              ? jsonArray(proposal.candidates)
               : [proposal];
           pending.push(
             ...candidates
               .slice(0, maxCandidates)
-              .map((item) => record(item).candidateRef),
+              .map((item) => jsonObject(item).candidateRef),
           );
           await ctx.checkpoint('proposed');
         }
       }
       while (pending.length) {
         const candidateRef = pending[0];
-        const { measurementRef } = await call(ctx, 'evaluate', 'evaluator', {
-          candidateRef,
-        });
-        const { accepted, candidateFeasible, reason } = await call(
-          ctx,
-          'select',
+        const { measurementRef } = await ctx.invoke(
+          'evaluator',
+          {
+            candidateRef,
+          },
+          { step: 'evaluate' },
+        );
+        const { accepted, candidateFeasible, reason } = await ctx.invoke(
           'selector',
           {
             incumbentMeasurementRef: state.measurement,
             candidateMeasurementRef: measurementRef,
           },
+          { step: 'select' },
         );
         trials.push({
           candidateRef,

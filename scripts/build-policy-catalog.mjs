@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { mkdir, writeFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { registerBuiltins } from '../src/runtime/builtins.ts';
 import { Registry } from '../src/runtime/registry/index.ts';
@@ -40,14 +40,7 @@ try {
   await registerBuiltins(registry);
   const policies = {};
   for (const id of registry.catalog().policies) {
-    const directory = registry.policy(id);
-    const policy = await declaration(directory, id);
-    policies[id] = {
-      directory: relative(join(root, 'src/policies'), directory)
-        .split(sep)
-        .join('/'),
-      policy,
-    };
+    policies[id] = await declaration(registry.policy(id), id);
   }
   const templates = {};
   for (const { pack, file, policyFile } of starters) {

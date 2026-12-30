@@ -14,17 +14,13 @@
 
 import {
   definePolicy,
+  jsonArray,
+  jsonObject,
   type JsonObject,
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import {
-  candidateInputSchema,
-  call,
-  initialCandidate,
-  list,
-  record,
-} from '../shared.js';
+import { candidateInputSchema, initialCandidate } from '../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 import { assess, measure, profile } from './assessment.js';
 
@@ -32,10 +28,14 @@ async function initialize(ctx: PolicyContext, initial: string): Promise<void> {
   const { state } = ctx;
   if (!state.baseline) {
     const baseline = await measure(ctx, 'evaluate_baseline', initial);
-    const check = await call(ctx, 'check_baseline', 'selector', {
-      incumbentMeasurementRef: baseline.measurementRef,
-      candidateMeasurementRef: baseline.measurementRef,
-    });
+    const check = await ctx.invoke(
+      'selector',
+      {
+        incumbentMeasurementRef: baseline.measurementRef,
+        candidateMeasurementRef: baseline.measurementRef,
+      },
+      { step: 'check_baseline' },
+    );
     Object.assign(state, {
       baseline: baseline.measurementRef,
       bestCandidateRef: initial,
@@ -79,7 +79,7 @@ async function initialize(ctx: PolicyContext, initial: string): Promise<void> {
   }
   state.fullBaseline = replay.measurementRef;
   if (state.partialOutput)
-    record(state.partialOutput).bestMeasurementRef = replay.measurementRef;
+    jsonObject(state.partialOutput).bestMeasurementRef = replay.measurementRef;
   await ctx.checkpoint('full-call-baseline');
 }
 
@@ -88,21 +88,25 @@ async function staticAttempt(
   initial: string,
 ): Promise<void> {
   const { state, config } = ctx;
-  const attempts = list(state.attempts);
+  const attempts = jsonArray(state.attempts);
   const attempt = attempts.length + 1;
   const phase = 'static';
   const historyRef = state.staticHistoryRef;
   const measured = await ctx.once('static/' + attempt, async () => {
-    const proposal = await call(ctx, 'propose', 'proposer', {
-      action: 'propose',
-      entryCandidateRef: initial,
-      baselineMeasurementRef: state.baseline,
-      attempt,
-      goal: config.goal,
-      analysisRef: state.analysisRef,
-      historyRef,
-      phase,
-    });
+    const proposal = await ctx.invoke(
+      'proposer',
+      {
+        action: 'propose',
+        entryCandidateRef: initial,
+        baselineMeasurementRef: state.baseline,
+        attempt,
+        goal: config.goal,
+        analysisRef: state.analysisRef,
+        historyRef,
+        phase,
+      },
+      { step: 'propose' },
+    );
     state.analysisRef = proposal.analysisRef;
     if (proposal.reasonCode === 'no-static-issues') {
       return null;
@@ -119,16 +123,20 @@ async function staticAttempt(
     return;
   }
   const { proposal, result } = measured;
-  const summary = await call(ctx, 'summarize', 'summarizer', {
-    action: 'summarize',
-    phase,
-    attempt,
-    entryCandidateRef: initial,
-    historyRef,
-    actions: result.actions,
-    analysisRef: proposal.analysisRef,
-    ...result.summary,
-  });
+  const summary = await ctx.invoke(
+    'summarizer',
+    {
+      action: 'summarize',
+      phase,
+      attempt,
+      entryCandidateRef: initial,
+      historyRef,
+      actions: result.actions,
+      analysisRef: proposal.analysisRef,
+      ...result.summary,
+    },
+    { step: 'summarize' },
+  );
   state.staticHistoryRef = summary.historyRef;
   attempts.push({
     attempt,
@@ -181,7 +189,7 @@ async function prepareMetrics(ctx: PolicyContext): Promise<void> {
   );
   keepProfile(state, initial);
   if (initial.collectionStatus === 'completed' && state.staticExploration) {
-    const source = record(state.staticExploration);
+    const source = jsonObject(state.staticExploration);
     if (source.candidateRef !== state.bestCandidateRef) {
       const diagnostic = await profile(
         ctx,
@@ -189,7 +197,7 @@ async function prepareMetrics(ctx: PolicyContext): Promise<void> {
         source.candidateRef,
         source.assessmentMeasurementRef,
       );
-      list(state.rejectedProfiles).push(source.candidateRef);
+      jsonArray(state.rejectedProfiles).push(source.candidateRef);
       if (diagnostic.collectionStatus === 'completed')
         state.exploration = {
           ...source,
@@ -202,7 +210,7 @@ async function prepareMetrics(ctx: PolicyContext): Promise<void> {
 
 async function metricsRound(ctx: PolicyContext): Promise<void> {
   const { state, config } = ctx;
-  const rounds = list(state.metricsRounds);
+  const rounds = jsonArray(state.metricsRounds);
   const round = rounds.length + 1;
   const phase = 'metrics';
   const historyRef = state.metricHistoryRef;
@@ -211,18 +219,22 @@ async function metricsRound(ctx: PolicyContext): Promise<void> {
   const incumbentMeasurementRef = state.bestMeasurementRef;
   const diagnosticMeasurementRef = state.diagnosticMeasurementRef;
   const { proposal, result } = await ctx.once('metrics/' + round, async () => {
-    const proposal = await call(ctx, 'metrics_propose', 'proposer', {
-      action: 'propose',
-      phase,
-      parentCandidateRef,
-      incumbentMeasurementRef,
-      diagnosticMeasurementRef,
-      exploration: state.exploration,
-      round,
-      historyRef,
-      staticHistoryRef,
-      goal: config.goal,
-    });
+    const proposal = await ctx.invoke(
+      'proposer',
+      {
+        action: 'propose',
+        phase,
+        parentCandidateRef,
+        incumbentMeasurementRef,
+        diagnosticMeasurementRef,
+        exploration: state.exploration,
+        round,
+        historyRef,
+        staticHistoryRef,
+        goal: config.goal,
+      },
+      { step: 'metrics_propose' },
+    );
     state.analysisRef = proposal.analysisRef;
     state.exploration = null;
     const result = await assess(ctx, proposal, incumbentMeasurementRef, {
@@ -234,7 +246,7 @@ async function metricsRound(ctx: PolicyContext): Promise<void> {
     return { proposal, result };
   });
   const { candidateRef, measurementRef, ratio, accepted } = result;
-  const rejected = list(state.rejectedProfiles);
+  const rejected = jsonArray(state.rejectedProfiles);
   const noImprovement = Number(state.noImprovementCount);
   const plateau = Number(config.maxNoImprovement);
   let candidateDiagnosticMeasurementRef: JsonValue = null;
@@ -282,18 +294,22 @@ async function metricsRound(ctx: PolicyContext): Promise<void> {
   } else if (result.summary.outcome === 'verified-no-gain')
     state.noImprovementCount = noImprovement + 1;
 
-  const summary = await call(ctx, 'metrics_summarize', 'summarizer', {
-    action: 'summarize',
-    actions: result.actions,
-    analysisRef: proposal.analysisRef,
-    phase,
-    parentCandidateRef,
-    incumbentMeasurementRef,
-    historyRef,
-    round,
-    ...result.summary,
-    candidateDiagnosticMeasurementRef,
-  });
+  const summary = await ctx.invoke(
+    'summarizer',
+    {
+      action: 'summarize',
+      actions: result.actions,
+      analysisRef: proposal.analysisRef,
+      phase,
+      parentCandidateRef,
+      incumbentMeasurementRef,
+      historyRef,
+      round,
+      ...result.summary,
+      candidateDiagnosticMeasurementRef,
+    },
+    { step: 'metrics_summarize' },
+  );
   state.metricHistoryRef = summary.historyRef;
   rounds.push({
     round,
@@ -345,14 +361,19 @@ async function delivery(
     );
     state.finalMeasurement = final.measurementRef;
     if (state.partialOutput)
-      record(state.partialOutput).finalMeasurementRef = state.finalMeasurement;
+      jsonObject(state.partialOutput).finalMeasurementRef =
+        state.finalMeasurement;
     await ctx.checkpoint('final-measurement');
   }
   if (!state.finalChoice) {
-    const choice = await call(ctx, 'decide_delivery', 'deliverySelector', {
-      incumbentMeasurementRef: state.fullBaseline,
-      candidateMeasurementRef: state.finalMeasurement,
-    });
+    const choice = await ctx.invoke(
+      'deliverySelector',
+      {
+        incumbentMeasurementRef: state.fullBaseline,
+        candidateMeasurementRef: state.finalMeasurement,
+      },
+      { step: 'decide_delivery' },
+    );
     state.finalChoice = choice;
     state.partialOutput = {
       bestCandidateRef: choice.selectedCandidateRef,
@@ -363,11 +384,11 @@ async function delivery(
     };
     await ctx.checkpoint('delivery');
   }
-  const choice = record(state.finalChoice);
+  const choice = jsonObject(state.finalChoice);
   const a = Number(choice.candidateValue),
     b = Number(choice.incumbentValue);
   return {
-    ...record(state.partialOutput),
+    ...jsonObject(state.partialOutput),
     finalTimingStable: choice.candidateFeasible
       ? Math.abs(a - b) / ((a + b) / 2) <= 0.05
       : null,
@@ -464,7 +485,7 @@ export default definePolicy({
     while (
       state.phase === 'static' &&
       state.stopReason === 'max-attempts' &&
-      list(state.attempts).length < Number(config.maxAttempts)
+      jsonArray(state.attempts).length < Number(config.maxAttempts)
     ) {
       await ctx.session.run('static', () => staticAttempt(ctx, initial));
     }
@@ -472,7 +493,7 @@ export default definePolicy({
       if (state.phase === 'static') await prepareMetrics(ctx);
       while (
         state.stopReason === 'max-rounds' &&
-        list(state.metricsRounds).length < Number(config.maxRounds)
+        jsonArray(state.metricsRounds).length < Number(config.maxRounds)
       ) {
         await ctx.session.run('metrics', () => metricsRound(ctx));
       }

@@ -14,17 +14,13 @@
 
 import {
   definePolicy,
+  jsonArray,
+  jsonObject,
   type JsonObject,
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import {
-  candidateInputSchema,
-  call,
-  initialCandidate,
-  list,
-  record,
-} from '../shared.js';
+import { candidateInputSchema, initialCandidate } from '../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 
 async function evaluate(
@@ -33,10 +29,14 @@ async function evaluate(
   candidateRef: JsonValue,
   taskIds: JsonValue,
 ): Promise<JsonValue> {
-  const { measurementRef } = await call(ctx, step, 'evaluator', {
-    candidateRef,
-    taskIds,
-  });
+  const { measurementRef } = await ctx.invoke(
+    'evaluator',
+    {
+      candidateRef,
+      taskIds,
+    },
+    { step },
+  );
   return measurementRef;
 }
 
@@ -46,8 +46,8 @@ async function feedback(
 ): Promise<JsonObject> {
   if (work.kind === 'evaluation') {
     const measurementRefs = [];
-    for (const value of list(work.evaluations)) {
-      const { candidateRef, taskIds } = record(value);
+    for (const value of jsonArray(work.evaluations)) {
+      const { candidateRef, taskIds } = jsonObject(value);
       measurementRefs.push(
         await evaluate(ctx, 'evaluate_selection', candidateRef, taskIds),
       );
@@ -59,23 +59,29 @@ async function feedback(
     'proposal',
     async () => {
       if (work.proposalInput) {
-        const { parent, goal, editConstraints } = record(work.proposalInput);
+        const { parent, goal, editConstraints } = jsonObject(
+          work.proposalInput,
+        );
         const evidence = await ctx.once('parent/' + String(work.id), () =>
           evaluate(ctx, 'evaluate_parent', parent, work.taskIds),
         );
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          parent,
-          goal,
-          editConstraints,
-          evidenceRefs: [evidence],
-        });
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            parent,
+            goal,
+            editConstraints,
+            evidenceRefs: [evidence],
+          },
+          { step: 'propose' },
+        );
         return { proposal, parentMeasurementRefs: [evidence] };
       }
       // A crossover compares the new child against both genetic parents.
-      const proposal = record(work.proposalResult);
+      const proposal = jsonObject(work.proposalResult);
       const parentMeasurementRefs = [];
       if (proposal.status === 'created') {
-        for (const parent of list(work.parentRefs)) {
+        for (const parent of jsonArray(work.parentRefs)) {
           parentMeasurementRefs.push(
             await evaluate(ctx, 'evaluate_merge_parent', parent, work.taskIds),
           );
@@ -107,13 +113,17 @@ async function completeWork(
 ): Promise<JsonObject> {
   let current = plan;
   while (current.work) {
-    const work = record(current.work);
-    current = await call(ctx, 'observe', 'evolutionProposer', {
-      action: 'observe',
-      stateRef: current.stateRef,
-      workId: work.id,
-      feedback: await feedback(ctx, work),
-    });
+    const work = jsonObject(current.work);
+    current = await ctx.invoke(
+      'evolutionProposer',
+      {
+        action: 'observe',
+        stateRef: current.stateRef,
+        workId: work.id,
+        feedback: await feedback(ctx, work),
+      },
+      { step: 'observe' },
+    );
   }
   return current;
 }
@@ -158,30 +168,38 @@ export default definePolicy({
   async run(ctx) {
     const { state } = ctx;
     if (!state.evolution) {
-      const dataset = record(ctx.config.dataset);
-      const initial = await call(ctx, 'initialize', 'evolutionProposer', {
-        action: 'initialize',
-        parent: initialCandidate(ctx),
-        feedbackTaskIds: dataset.trainTaskIds,
-        selectionTaskIds: dataset.validationTaskIds,
-      });
+      const dataset = jsonObject(ctx.config.dataset);
+      const initial = await ctx.invoke(
+        'evolutionProposer',
+        {
+          action: 'initialize',
+          parent: initialCandidate(ctx),
+          feedbackTaskIds: dataset.trainTaskIds,
+          selectionTaskIds: dataset.validationTaskIds,
+        },
+        { step: 'initialize' },
+      );
       state.evolution = await completeWork(ctx, initial);
       state.limit = initial.iterationLimit;
       state.iterations = 0;
       await ctx.checkpoint('initial_evaluation');
     }
     while (
-      !record(state.evolution).done &&
+      !jsonObject(state.evolution).done &&
       Number(state.iterations) < Number(state.limit)
     ) {
       if (ctx.session.resumable)
         await ctx.session.resume(ctx.session.resumable.id);
       else await ctx.session.start('optimize');
       {
-        const plan = await call(ctx, 'prepare', 'evolutionProposer', {
-          action: 'suggest',
-          stateRef: record(state.evolution).stateRef,
-        });
+        const plan = await ctx.invoke(
+          'evolutionProposer',
+          {
+            action: 'suggest',
+            stateRef: jsonObject(state.evolution).stateRef,
+          },
+          { step: 'prepare' },
+        );
         state.evolution = await completeWork(ctx, plan);
         state.iterations = Number(state.iterations) + 1;
         ctx.reportProgress({
@@ -192,6 +210,6 @@ export default definePolicy({
       }
       await ctx.session.end();
     }
-    return record(record(state.evolution).result);
+    return jsonObject(jsonObject(state.evolution).result);
   },
 });

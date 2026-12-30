@@ -13,19 +13,40 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema, call, list, record } from '../shared.js';
-import {
-  searchSkills,
-  skillConfigSchema,
-  skillDefaults,
-} from '../skill-search.js';
+import { candidateInputSchema } from '../shared.js';
+import { searchSkills } from './skill-search.js';
+
+const taskIds = {
+  type: 'array',
+  items: { type: 'string', minLength: 1 },
+  uniqueItems: true,
+};
+const nonemptyTaskIds = { ...taskIds, minItems: 1 };
 
 export default definePolicy({
   id: 'policy.wikiskill',
   description:
     'Optimize native Agent skills with candidate evaluation and persistent Wiki memory.',
   inputSchema: candidateInputSchema,
-  configSchema: skillConfigSchema('wiki'),
+  configSchema: {
+    type: 'object',
+    properties: {
+      maxRounds: { type: 'integer', minimum: 0, maximum: 100000, default: 3 },
+      stopAtScore: { type: ['number', 'null'], default: null },
+      dataset: {
+        type: 'object',
+        properties: {
+          trainTaskIds: nonemptyTaskIds,
+          validationTaskIds: nonemptyTaskIds,
+          testTaskIds: { ...taskIds, default: [] },
+        },
+        required: ['trainTaskIds', 'validationTaskIds', 'testTaskIds'],
+        additionalProperties: false,
+      },
+    },
+    required: ['dataset'],
+    additionalProperties: false,
+  },
   outputSchema: {
     type: 'object',
     properties: {
@@ -44,23 +65,37 @@ export default definePolicy({
     evaluator: 'contract.agentbench',
     selector: 'contract.selector-metrics',
   },
-  defaults: skillDefaults('./proposer.md', 'test'),
-  async run(ctx) {
-    const { state } = ctx;
-    await searchSkills(ctx, 'wiki');
-    const taskIds = list(record(ctx.config.dataset).testTaskIds);
-    if (taskIds.length && !state.testMeasurement) {
-      const test = await call(ctx, 'test', 'evaluator', {
-        candidateRef: state.incumbent,
-        taskIds,
-      });
-      state.testMeasurement = test.measurementRef;
-      await ctx.checkpoint('test');
-    }
-    return {
-      candidateRef: state.incumbent,
-      measurementRef: state.measurement,
-      testMeasurementRef: state.testMeasurement ?? null,
-    };
+  defaults: {
+    memory: {
+      evidence: {
+        excludeSteps: ['baseline', 'baseline_score', 'validate', 'test'],
+      },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    bindings: {
+      agent: {
+        plugin: 'agent.pi',
+        config: {
+          model: '${MODEL_NAME}',
+          base_url: '${MODEL_ENDPOINT}',
+          api_key: '${MODEL_API_KEY}',
+          retries: 3,
+          retryBaseDelayMs: 2000,
+        },
+      },
+      proposer: {
+        plugin: 'proposer.agent',
+        config: {
+          agentRef: 'agent',
+          prompt: './proposer.md',
+          evidenceView: 'training-summary',
+        },
+      },
+      selector: {
+        plugin: 'selector.metric',
+        config: { metric: 'successRate', direction: 'maximize' },
+      },
+    },
   },
+  run: searchSkills,
 });

@@ -1074,13 +1074,15 @@ try {
     config:{maxCandidates:2},
     restore,
     checkpoint:async value=>writeFile('grid.json',JSON.stringify(value)),
-    async invoke(name,input) {
+    async invoke(name,input,path) {
       if (name==='proposer') {
+        assert.ok(path.startsWith('steps/propose/call-'));
         if (!resume && input.cursor===1) throw new Error('Stop after a saved trial');
         proposed.push(input.cursor);
         return {status:'candidate',candidateRef:'c'+input.cursor,nextCursor:input.cursor+1,totalCandidates:2,parameters:{x:input.cursor}};
       }
       if (name==='evaluator') {
+        assert.ok(path.startsWith(resume?'steps/evaluate_candidate/call-':'steps/baseline/call-'));
         evaluated.push(input.candidateRef);
         return {measurementRef:'m'+input.candidateRef.slice(1)};
       }

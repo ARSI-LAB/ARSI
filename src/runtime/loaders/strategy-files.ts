@@ -31,7 +31,7 @@ import {
   isAbsolute,
   matchesGlob,
 } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { builtinPolicies } from '../builtin-policies.js';
 import {
   parseFileTree,
   validateFileTreePath,
@@ -50,7 +50,6 @@ interface SourceLayout {
   tree: FileTreeArtifact;
 }
 
-const builtins = fileURLToPath(new URL('../../policies/', import.meta.url));
 const excluded = new Set([
   '.git',
   '.rsi',
@@ -178,21 +177,12 @@ export async function readStrategyFiles(
     throw new Error('policy.path must be a directory without symbolic links');
   const layout = join(directory, layoutFile);
   const entry = await strategyEntry(directory);
-  const roots = [directory, ...include.map((name) => resolve(directory, name))];
-  const builtin = containsPath(builtins, directory);
-  if (builtin) {
-    for (const item of [
-      'shared.ts',
-      'parameter/search.ts',
-      'skill-search.ts',
-      ...(directory === join(builtins, 'gym-rsi')
-        ? ['wikiskill/proposer.md']
-        : []),
-    ]) {
-      const source = resolve(builtins, item);
-      if (await exists(source)) roots.push(source);
-    }
-  }
+  const builtin = builtinPolicies.get(directory);
+  const roots = [
+    directory,
+    ...include.map((name) => resolve(directory, name)),
+    ...(builtin?.include ?? []),
+  ];
   let base = directory;
   for (const root of roots) {
     if ((await realpath(root)) !== root)

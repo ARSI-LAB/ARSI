@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema, call, list } from '../../shared.js';
+import { jsonArray, definePolicy } from 'arsi/policy';
+import { candidateInputSchema } from '../../shared.js';
 import {
   searchDefaults,
   searchResultSchema,
@@ -50,13 +50,17 @@ export default definePolicy({
     const { state } = ctx;
     const parent = await baseline(ctx);
     const limit = Number(ctx.config.maxCandidates);
-    const history = list(state.history);
+    const history = jsonArray(state.history);
     while (!state.exhausted && history.length < limit) {
       await ctx.session.run('trial', async () => {
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          parent,
-          cursor: state.cursor ?? 0,
-        });
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            parent,
+            cursor: state.cursor ?? 0,
+          },
+          { step: 'propose' },
+        );
         if (proposal.status !== 'candidate') {
           state.exhausted = true;
           return;

@@ -13,12 +13,7 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import {
-  candidateInputSchema,
-  successSelector,
-  call,
-  initialCandidate,
-} from '../shared.js';
+import { candidateInputSchema, initialCandidate } from '../shared.js';
 
 export default definePolicy({
   id: 'policy.greedy',
@@ -67,7 +62,10 @@ export default definePolicy({
           evidenceView: 'training-summary',
         },
       },
-      selector: successSelector,
+      selector: {
+        plugin: 'selector.metric',
+        config: { metric: 'successRate', direction: 'maximize' },
+      },
     },
   },
   async run(ctx) {
@@ -76,10 +74,14 @@ export default definePolicy({
     const limit = Number(config.maxRounds);
     if (!state.measurement) {
       state.incumbent = initialCandidate(ctx);
-      const baseline = await call(ctx, 'baseline', 'evaluator', {
-        candidateRef: state.incumbent,
-        taskIds,
-      });
+      const baseline = await ctx.invoke(
+        'evaluator',
+        {
+          candidateRef: state.incumbent,
+          taskIds,
+        },
+        { step: 'baseline' },
+      );
       state.measurement = baseline.measurementRef;
       state.round = 0;
       state.lastCandidate = null;
@@ -88,20 +90,32 @@ export default definePolicy({
 
     while (Number(state.round) < limit) {
       await ctx.session.run('search', async () => {
-        const proposal = await call(ctx, 'propose', 'proposer', {
-          parent: state.incumbent,
-          goal: config.goal,
-          evidenceRefs: [state.measurement],
-        });
+        const proposal = await ctx.invoke(
+          'proposer',
+          {
+            parent: state.incumbent,
+            goal: config.goal,
+            evidenceRefs: [state.measurement],
+          },
+          { step: 'propose' },
+        );
         if (proposal.status !== 'no-change') {
-          const result = await call(ctx, 'measure', 'evaluator', {
-            candidateRef: proposal.candidateRef,
-            taskIds,
-          });
-          const choice = await call(ctx, 'select', 'selector', {
-            incumbentMeasurementRef: state.measurement,
-            candidateMeasurementRef: result.measurementRef,
-          });
+          const result = await ctx.invoke(
+            'evaluator',
+            {
+              candidateRef: proposal.candidateRef,
+              taskIds,
+            },
+            { step: 'measure' },
+          );
+          const choice = await ctx.invoke(
+            'selector',
+            {
+              incumbentMeasurementRef: state.measurement,
+              candidateMeasurementRef: result.measurementRef,
+            },
+            { step: 'select' },
+          );
           state.lastCandidate = proposal.candidateRef;
           state.incumbent = choice.selectedCandidateRef;
           state.measurement = choice.measurementRef;

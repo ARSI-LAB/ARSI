@@ -10,11 +10,13 @@ Use these commands to inspect the available components:
 - `arsi list plugins`: View plugin descriptions, contracts, and input, output, and configuration Schemas.
 - `arsi list policies`: View Policy descriptions, Schemas, required contracts, and plugins that satisfy those contracts.
 
-Built-in registrations are defined in the [built-in registry](../../../src/runtime/builtins.ts). Matching contracts indicate compatible interfaces; check whether a plugin's functionality suits your task before selecting it.
+The [built-in registry](../../../src/runtime/builtins.ts) registers plugins and loads the [list of Policy directories and shared sources](../../../src/runtime/builtin-policies.ts). Matching contracts indicate compatible interfaces. Check whether a plugin's functionality suits your task before selecting it.
 
 ## Policy
 
 Each built-in search Policy is a TypeScript Strategy. The Recipe selects it by ID. The `policy.ts` entry declares the Schemas, required contracts, defaults and execution logic. Policies can import shared declarations from TypeScript modules. The Policy owns search limits such as `maxRounds`. It records the incumbent and search cursor in state before a Session completes. A successful Session automatically reaches a safe point where the Runtime can switch Strategies. Recovery uses the latest committed state. Work since that checkpoint can run again.
+
+A Strategy snapshot includes the Policy's own directory and the shared files declared for it. [WikiSkill](../../../src/policies/wikiskill/skill-search.ts) and [Gym RSI](../../../src/policies/gym-rsi/skill-search.ts) each own their search loop and proposer prompt. Editing one Policy's exported search code or prompt leaves the other Policy unchanged.
 
 Use the following guides to configure each Policy.
 

@@ -15,12 +15,10 @@
 import { readFile } from 'node:fs/promises';
 import { findPackageJSON } from 'node:module';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { builtinPolicies } from '../../runtime/builtin-policies.js';
 import type { JsonObject } from '../../contracts/index.js';
 import type { Registry } from '../../runtime/registry/index.js';
 import { object, string } from '../../shared/json.js';
-
-const builtins = fileURLToPath(new URL('../../policies/', import.meta.url));
 
 /** Discovery must not import or inspect registered Strategy sources. */
 export async function bundledMetadata(
@@ -39,11 +37,8 @@ export async function describeCatalog(
   const catalog = registry.catalog();
   const metadata = await bundledMetadata('policies');
   const policies = catalog.policies.map((id): JsonObject => {
-    if (!Object.hasOwn(metadata, id)) return { id };
-    const entry = object(metadata[id]);
-    if (registry.policy(id) !== join(builtins, string(entry.directory)))
-      return { id };
-    const policy = object(entry.policy);
+    if (builtinPolicies.get(registry.policy(id))?.id !== id) return { id };
+    const policy = object(metadata[id]);
     const requirements = object(policy.require);
     return {
       id,

@@ -625,7 +625,10 @@ test('co-located system configuration, goals and plugin resources stay out of th
   });
   t.after(() => recipe.localRegistry?.dispose());
   assert.equal(recipe.reflection?.goal, 'fixed goal');
-  assert.equal(recipe.memory?.config.guide, join(f.policyDir, 'guide.md'));
+  assert.equal(
+    recipe.memory?.config.guide,
+    await realpath(join(f.policyDir, 'guide.md')),
+  );
   const files = strategyLayout(recipe.strategySource!).tree.files.map(
     (f) => f.path,
   );

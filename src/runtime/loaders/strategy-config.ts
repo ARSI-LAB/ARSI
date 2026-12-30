@@ -35,7 +35,7 @@ import { Binding, mergeDeclarations } from './binding.js';
 import { pointerParent, resolvePaths } from './config.js';
 import {
   exists,
-  isDirectPath,
+  directSourcePath,
   privateFile,
   strategyFile,
   strategyLayout,
@@ -194,7 +194,7 @@ export async function sealStrategy(
       // Missing paths are reported by definition locking, when resources are required.
       if (!(await exists(original))) continue;
       if (
-        !(await isDirectPath(original)) ||
+        !(await directSourcePath(original)) ||
         privateFile(basename(original)) ||
         original
           .split(sep)

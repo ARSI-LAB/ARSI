@@ -40,6 +40,7 @@ import {
 } from '../../contracts/models/file-tree.js';
 import { digest, object, string } from '../../shared/json.js';
 import { secretValues } from '../../shared/secrets.js';
+import { canonicalDestinationPath } from '../evolution/resources.js';
 import type { StrategySource } from './strategy.js';
 
 export const directoryStrategyFormat = 'rsi.strategy-directory/v1';
@@ -85,10 +86,12 @@ export function privateFile(name: string): boolean {
   );
 }
 
-export async function isDirectPath(path: string): Promise<boolean> {
+export async function directSourcePath(
+  path: string,
+): Promise<string | undefined> {
   const canonical = await realpath(path);
-  if (canonical === path) return true;
-  if (process.platform !== 'win32') return false;
+  if (canonical === path) return canonical;
+  if (process.platform !== 'win32') return;
   // Windows expands short names such as RUNNER~1 even without a link.
   // Reject aliases of private files and check each ancestor for junctions.
   const parts = path.split(sep);
@@ -97,14 +100,14 @@ export async function isDirectPath(path: string): Promise<boolean> {
       .split(sep)
       .some((part, i) => part !== parts[i] && privateFile(part))
   )
-    return false;
+    return;
   for (
     let current = path;
     current !== dirname(current);
     current = dirname(current)
   )
-    if ((await lstat(current)).isSymbolicLink()) return false;
-  return true;
+    if ((await lstat(current)).isSymbolicLink()) return;
+  return canonical;
 }
 
 export function containsPath(base: string, file: string): boolean {
@@ -193,15 +196,12 @@ export async function readStrategyFiles(
   systemPaths: readonly string[] = [],
   diagnoseResources?: ReadonlySet<string>,
 ): Promise<SourceLayout> {
-  const directory = resolve(path);
-  if (
-    !(await lstat(directory)).isDirectory() ||
-    !(await isDirectPath(directory))
-  )
+  const directory = await directSourcePath(resolve(path));
+  if (!directory || !(await lstat(directory)).isDirectory())
     throw new Error('policy.path must be a directory without symbolic links');
   const layout = join(directory, layoutFile);
   const entry = await strategyEntry(directory);
-  const roots = [directory, ...include.map((name) => resolve(directory, name))];
+  const sources = include.map((name) => resolve(directory, name));
   const builtin = containsPath(builtins, directory);
   if (builtin) {
     for (const item of [
@@ -213,19 +213,32 @@ export async function readStrategyFiles(
         : []),
     ]) {
       const source = resolve(builtins, item);
-      if (await exists(source)) roots.push(source);
+      if (await exists(source)) sources.push(source);
     }
   }
+  const roots = [directory];
   let base = directory;
-  for (const root of roots) {
-    if (!(await isDirectPath(root)))
-      throw new Error('Strategy source cannot be a symbolic link');
+  for (const source of sources) {
+    const root = await directSourcePath(source);
+    if (!root) throw new Error('Strategy source cannot be a symbolic link');
+    roots.push(root);
     while (!containsPath(base, root)) {
       const parent = dirname(base);
       if (parent === base)
         throw new Error('Strategy sources must share a filesystem root');
       base = parent;
     }
+  }
+  // The Recipe and the registered Policy may use different Windows names for
+  // the same directory. Compare excluded resources in the source namespace.
+  if (process.platform === 'win32') {
+    systemPaths = await Promise.all(systemPaths.map(canonicalDestinationPath));
+    if (diagnoseResources)
+      diagnoseResources = new Set(
+        await Promise.all(
+          Array.from(diagnoseResources, canonicalDestinationPath),
+        ),
+      );
   }
   const seen = new Set<string>();
   const files: FileTreeFile[] = [];

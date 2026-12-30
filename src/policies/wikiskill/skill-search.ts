@@ -19,7 +19,6 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { initialCandidate } from '../shared.js';
 
 const goal =
   'Improve reusable skills using observed training outcomes and Wiki evidence, while preserving unrelated behavior.';
@@ -48,7 +47,10 @@ export async function searchSkills(ctx: PolicyContext): Promise<JsonObject> {
     return result.measurementRef;
   };
   if (!state.initialMeasurement) {
-    state.incumbent = initialCandidate(ctx);
+    const initial = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+    if (typeof initial !== 'string' || !initial)
+      throw new Error('Expected an initial candidate reference');
+    state.incumbent = initial;
     state.initialMeasurement = await evaluate(
       'baseline',
       state.incumbent,

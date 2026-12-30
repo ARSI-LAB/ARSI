@@ -20,7 +20,6 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { candidateInputSchema, initialCandidate } from '../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 
 async function evaluate(
@@ -132,7 +131,11 @@ export default definePolicy({
   id: 'policy.gepa',
   description:
     'GEPA reflective prompt evolution over a modular file target. Candidates are sampled from the instance-wise Pareto frontier, mutated with sampled execution feedback, merged through ancestry-aware crossover, and compared against their genetic parents before selection scoring.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema,
   outputSchema,
   require: {
@@ -169,11 +172,14 @@ export default definePolicy({
     const { state } = ctx;
     if (!state.evolution) {
       const dataset = jsonObject(ctx.config.dataset);
+      const parent = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+      if (typeof parent !== 'string' || !parent)
+        throw new Error('Expected an initial candidate reference');
       const initial = await ctx.invoke(
         'evolutionProposer',
         {
           action: 'initialize',
-          parent: initialCandidate(ctx),
+          parent,
           feedbackTaskIds: dataset.trainTaskIds,
           selectionTaskIds: dataset.validationTaskIds,
         },

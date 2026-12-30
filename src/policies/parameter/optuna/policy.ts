@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { jsonArray, jsonObject, definePolicy } from 'arsi/policy';
-import { candidateInputSchema } from '../../shared.js';
 import {
   searchDefaults,
   searchResultSchema,
@@ -26,7 +25,11 @@ export default definePolicy({
   id: 'policy.parameter-optuna',
   description:
     'Optimize parameters with Optuna proposals and metric-based candidate selection.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema: {
     type: 'object',
     additionalProperties: false,
@@ -80,6 +83,7 @@ export default definePolicy({
         const evaluation = jsonObject(jsonArray(work.evaluations)[0]);
         const { measurementRef, decisionRef } = await trial(
           ctx,
+          parent,
           evaluation.candidateRef,
           work.parameters,
         );
@@ -107,7 +111,7 @@ export default definePolicy({
       });
     }
     return {
-      ...result(ctx, state.stopReason ?? 'max-trials'),
+      ...result(ctx, parent, state.stopReason ?? 'max-trials'),
       searchStateRef: state.searchStateRef,
     };
   },

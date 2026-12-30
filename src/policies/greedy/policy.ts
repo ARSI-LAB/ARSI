@@ -13,13 +13,16 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema, initialCandidate } from '../shared.js';
 
 export default definePolicy({
   id: 'policy.greedy',
   description:
     'Keep a proposal only when it improves the incumbent on the same tasks.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema: {
     type: 'object',
     additionalProperties: false,
@@ -73,7 +76,11 @@ export default definePolicy({
     const taskIds = config.unitIds;
     const limit = Number(config.maxRounds);
     if (!state.measurement) {
-      state.incumbent = initialCandidate(ctx);
+      const initial =
+        ctx.input.candidateRef ?? ctx.application.initialCandidate;
+      if (typeof initial !== 'string' || !initial)
+        throw new Error('Expected an initial candidate reference');
+      state.incumbent = initial;
       const baseline = await ctx.invoke(
         'evaluator',
         {

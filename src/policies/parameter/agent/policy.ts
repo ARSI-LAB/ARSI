@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { jsonArray, jsonObject, definePolicy } from 'arsi/policy';
-import { candidateInputSchema } from '../../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 import { baseline } from '../search.js';
 
@@ -21,7 +20,11 @@ export default definePolicy({
   id: 'policy.parameter-agent',
   description:
     'Search configuration candidates with Agent proposals, measured selection and optional runtime evolution.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema,
   outputSchema,
   require: {

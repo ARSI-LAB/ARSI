@@ -18,7 +18,6 @@ import {
   jsonObject,
   type JsonValue,
 } from 'arsi/policy';
-import { candidateInputSchema, initialCandidate } from '../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 
 async function mapSlots<T, U>(
@@ -58,7 +57,11 @@ export default definePolicy({
   id: 'policy.harness2',
   description:
     'Optimize agent harnesses through invariant, domain and composition proposals with memory and reflection.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema,
   outputSchema,
   require: {
@@ -98,7 +101,9 @@ export default definePolicy({
   },
   async run(ctx) {
     const { state, config } = ctx;
-    const parent = initialCandidate(ctx);
+    const parent = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+    if (typeof parent !== 'string' || !parent)
+      throw new Error('Expected an initial candidate reference');
     const tasks = jsonArray(jsonObject(config.dataset).taskIds);
     const slots = Array.from({ length: Number(config.k) }, (_, index) => index);
     const width = Number(config.concurrency);

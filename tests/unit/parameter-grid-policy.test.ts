@@ -58,7 +58,7 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
     const rates = [100, 12, 15, 15];
     let checkpoint: JsonObject = {};
     const options = {
-      application: {},
+      application: { initialCandidate: 'application-default' },
       context: new RuntimeContext().extend({
         signal: new AbortController().signal,
       }),
@@ -103,6 +103,16 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
         };
       },
     };
+    await assert.rejects(
+      policy.execute({
+        ...options,
+        application: {},
+        input: {},
+        config: { maxCandidates: 1 },
+      }),
+      /Expected an initial candidate reference/,
+    );
+    assert.deepEqual(evaluated, []);
     const output = object(
       await policy.execute({
         input: { candidateRef: 'c0' },
@@ -112,6 +122,7 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
     );
     assert.deepEqual(proposed, [0, 1, 2, 3]);
     assert.deepEqual(evaluated, ['c0', 'c1', 'c2', 'c3']);
+    assert.equal(output.baselineCandidateRef, 'c0');
     assert.equal(output.baselineMeasurementRef, 'm0');
     assert.equal(output.candidateRef, 'c2');
     assert.equal(output.stopReason, 'search-exhausted');
@@ -130,11 +141,13 @@ test('autotune evaluates each grid point, adopts the first feasible point and re
     );
     const limited = object(
       await policy.execute({
-        input: { candidateRef: 'c0' },
-        config: { maxCandidates: 1 },
         ...options,
+        application: { initialCandidate: 'c0' },
+        input: {},
+        config: { maxCandidates: 1 },
       }),
     );
+    assert.equal(limited.baselineCandidateRef, 'c0');
     assert.equal(limited.status, 'no-feasible-configuration');
     assert.equal(limited.candidateRef, null);
     assert.equal(limited.stopReason, 'max-candidates');

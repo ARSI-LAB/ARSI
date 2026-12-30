@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema } from '../shared.js';
 import { searchSkills } from './skill-search.js';
 
 const taskIds = {
@@ -27,7 +26,11 @@ export default definePolicy({
   id: 'policy.gym-rsi',
   description:
     'Search on disjoint Gym train_full training and validation tasks. Feasible validation ties advance even when the selector retains the incumbent. Gym compares the final challenger with the original on the locked holdout.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema: {
     type: 'object',
     properties: {

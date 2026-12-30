@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { jsonArray, definePolicy } from 'arsi/policy';
-import { candidateInputSchema } from '../../shared.js';
 import {
   searchDefaults,
   searchResultSchema,
@@ -26,7 +25,11 @@ export default definePolicy({
   id: 'policy.parameter-grid',
   description:
     'Search a parameter grid and select candidates by measured metrics.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema: {
     type: 'object',
     additionalProperties: false,
@@ -65,7 +68,7 @@ export default definePolicy({
           state.exhausted = true;
           return;
         }
-        await trial(ctx, proposal.candidateRef, proposal.parameters);
+        await trial(ctx, parent, proposal.candidateRef, proposal.parameters);
         state.cursor = proposal.nextCursor;
         state.exhausted =
           Number(proposal.nextCursor) >= Number(proposal.totalCandidates);
@@ -76,6 +79,10 @@ export default definePolicy({
         });
       });
     }
-    return result(ctx, state.exhausted ? 'search-exhausted' : 'max-candidates');
+    return result(
+      ctx,
+      parent,
+      state.exhausted ? 'search-exhausted' : 'max-candidates',
+    );
   },
 });

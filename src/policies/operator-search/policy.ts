@@ -20,7 +20,6 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { candidateInputSchema, initialCandidate } from '../shared.js';
 import { configSchema, outputSchema } from './schemas.js';
 import { assess, measure, profile } from './assessment.js';
 
@@ -427,7 +426,11 @@ export default definePolicy({
   id: 'policy.operator-search',
   description:
     'Search and repair kernel implementations for one operator case, then verify the delivery candidate.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema,
   outputSchema,
   require: {
@@ -480,7 +483,9 @@ export default definePolicy({
   },
   async run(ctx) {
     const { state, config } = ctx;
-    const initial = initialCandidate(ctx);
+    const initial = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+    if (typeof initial !== 'string' || !initial)
+      throw new Error('Expected an initial candidate reference');
     if (!state.fullBaseline) await initialize(ctx, initial);
     while (
       state.phase === 'static' &&

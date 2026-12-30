@@ -19,7 +19,6 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { initialCandidate } from '../shared.js';
 
 const goal =
   'Improve reusable skills using observed training outcomes and Wiki evidence, while preserving unrelated behavior.';
@@ -34,7 +33,9 @@ export async function searchSkills(ctx: PolicyContext): Promise<JsonObject> {
     throw new Error(
       'Task split overlap: duplicate task IDs across training and validation',
     );
-  const initial = initialCandidate(ctx);
+  const initial = ctx.input.candidateRef ?? ctx.application.initialCandidate;
+  if (typeof initial !== 'string' || !initial)
+    throw new Error('Expected an initial candidate reference');
   const evaluate = async (
     step: string,
     candidateRef: JsonValue,

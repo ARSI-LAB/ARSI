@@ -759,10 +759,10 @@ export async function runGepa(options: {
     policyId = 'policy.gepa-custom-routes';
     policyPath = join(root, 'custom-policy');
     await cp(template, policyPath, { recursive: true });
-    await cp(resolve(template, '../shared.ts'), join(policyPath, 'shared.ts'));
-    let source = (await readFile(join(template, 'policy.ts'), 'utf8'))
-      .replace('../shared.js', './shared.js')
-      .replace('policy.gepa', policyId);
+    let source = (await readFile(join(template, 'policy.ts'), 'utf8')).replace(
+      'policy.gepa',
+      policyId,
+    );
     for (const [name, alias] of Object.entries(bindingNames)) {
       // Rename declaration keys, calls and agentRef without touching plugin or contract IDs.
       source = source

@@ -16,7 +16,9 @@
 
 所有内置搜索 Policy 都使用 TypeScript Strategy。Recipe 通过 ID 选择策略。策略入口 `policy.ts` 声明 Schema、依赖契约、默认配置和执行逻辑。策略可以从 TypeScript 模块导入共享声明。Policy 自行管理 `maxRounds` 等搜索上限，在 Session 结束前将当前选择和搜索进度写入状态。Session 正常结束时自动进入安全点，Runtime 可以在此交接策略执行权。恢复从最近提交的状态开始，之后尚未提交的工作可能再次执行。
 
-策略快照包含策略自己的目录及为它声明的共享文件。[WikiSkill](../../../src/policies/wikiskill/skill-search.ts) 和 [Gym RSI](../../../src/policies/gym-rsi/skill-search.ts) 各自维护搜索循环和提案提示词。修改其中一个策略导出的搜索代码或提示词，不会影响另一个策略。
+每个内置搜索策略都声明自己的输入 Schema。策略优先使用 `policy.input.candidateRef`，未指定时使用 Application 的初始候选。
+
+每个内置策略的快照都包含策略目录。三个参数搜索策略还会额外包含[共享搜索模块](../../../src/policies/parameter/search.ts)。[WikiSkill](../../../src/policies/wikiskill/skill-search.ts) 和 [Gym RSI](../../../src/policies/gym-rsi/skill-search.ts) 各自维护搜索循环和提案提示词。修改其中一个策略导出的搜索代码或提示词，不会影响另一个策略。
 
 各 Policy 的配置和运行方式见下表。
 

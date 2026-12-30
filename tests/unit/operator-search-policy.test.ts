@@ -265,7 +265,7 @@ test('operator search inherits policy prompt paths while resolving recipe overri
   const f = await setup(t);
   const recipe = await Recipe.load(f.recipePath, f.registry);
   const directory = string(recipe.bindings.proposer!.config.promptsDirectory);
-  assert.ok(directory.endsWith(join('operator-search', 'prompts-triton')));
+  assert.equal(directory, join(recipe.policy.directory, 'prompts-triton'));
   assert.equal(
     recipe.bindings.summarizer!.config.promptFile,
     join(directory, 'summarize.md'),
@@ -320,7 +320,7 @@ for (const [format, directory, generationGuidance] of [
       ),
     );
     const frozen = string(recipe.bindings.proposer!.config.promptsDirectory);
-    assert.ok(frozen.endsWith(join('operator-search', directory)));
+    assert.equal(frozen, join(recipe.policy.directory, directory));
     assert.equal(
       recipe.bindings.summarizer!.config.promptFile,
       join(frozen, 'summarize.md'),

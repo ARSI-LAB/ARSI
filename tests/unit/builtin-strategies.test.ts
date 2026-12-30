@@ -53,10 +53,12 @@ test('built-in snapshots exclude other strategies’ search code and prompts', a
     const outside = tree.files
       .map((file) => file.path)
       .filter((path) => posix.relative(directory, path).startsWith('../'));
-    if (id === 'policy.memory.dreaming') assert.deepEqual(outside, []);
-    else if (id.startsWith('policy.parameter-'))
-      assert.deepEqual(outside, ['parameter/search.ts', 'shared.ts']);
-    else assert.deepEqual(outside, ['shared.ts'], id);
+    if (id.startsWith('policy.parameter-')) {
+      assert.deepEqual(outside, ['search.ts'], id);
+    } else {
+      assert.equal(entry, 'policy.ts', id);
+      assert.deepEqual(outside, [], id);
+    }
     if (id === 'policy.gym-rsi' || id === 'policy.wikiskill') {
       const paths = tree.files.map((file) => file.path);
       assert.ok(paths.includes(posix.join(directory, 'skill-search.ts')));

@@ -22,7 +22,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
   applicationContract,
@@ -187,7 +187,8 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
                 assert.ok(names.includes(tool), tool);
               if (reflections !== 1)
                 return { text: 'No further prompt changes' };
-              const strategy = join(cwd, 'candidate/parameter/agent');
+              const entry = string(object(metadata.editConstraints).entry);
+              const strategy = join(cwd, 'candidate', dirname(entry));
               const file = join(strategy, 'config.json');
               const settings = object(JSON.parse(await readFile(file, 'utf8')));
               const bindings = object(settings.bindings);

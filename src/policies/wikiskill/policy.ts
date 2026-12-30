@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { definePolicy } from 'arsi/policy';
-import { candidateInputSchema } from '../shared.js';
 import { searchSkills } from './skill-search.js';
 
 const taskIds = {
@@ -27,7 +26,11 @@ export default definePolicy({
   id: 'policy.wikiskill',
   description:
     'Optimize native Agent skills with candidate evaluation and persistent Wiki memory.',
-  inputSchema: candidateInputSchema,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: { candidateRef: { type: 'string', minLength: 1 } },
+  },
   configSchema: {
     type: 'object',
     properties: {

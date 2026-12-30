@@ -18,7 +18,6 @@ import {
   type JsonValue,
   type PolicyContext,
 } from 'arsi/policy';
-import { initialCandidate } from '../shared.js';
 
 export function searchDefaults(plugin: string): JsonObject {
   return {
@@ -64,7 +63,10 @@ export function searchResultSchema(
 // The baseline can be expensive. Save its reference independently of selection.
 export async function baseline(ctx: PolicyContext): Promise<string> {
   const { state } = ctx;
-  const candidateRef = initialCandidate(ctx);
+  const candidateRef =
+    ctx.input.candidateRef ?? ctx.application.initialCandidate;
+  if (typeof candidateRef !== 'string' || !candidateRef)
+    throw new Error('Expected an initial candidate reference');
   if (!state.baselineMeasurement) {
     const result = await ctx.invoke(
       'evaluator',
@@ -96,12 +98,13 @@ export async function baseline(ctx: PolicyContext): Promise<string> {
 
 export async function trial(
   ctx: PolicyContext,
+  baselineCandidateRef: string,
   candidateRef: JsonValue,
   parameters: JsonValue,
 ): Promise<JsonObject> {
   const { state } = ctx;
   let measurementRef = state.baselineMeasurement;
-  if (candidateRef !== initialCandidate(ctx)) {
+  if (candidateRef !== baselineCandidateRef) {
     const measurement = await ctx.invoke(
       'evaluator',
       { candidateRef },
@@ -130,13 +133,17 @@ export async function trial(
   return { measurementRef, decisionRef: selection.decisionRef };
 }
 
-export function result(ctx: PolicyContext, stopReason: JsonValue): JsonObject {
+export function result(
+  ctx: PolicyContext,
+  baselineCandidateRef: string,
+  stopReason: JsonValue,
+): JsonObject {
   const { state } = ctx;
   return {
     status:
       state.bestCandidate === null ? 'no-feasible-configuration' : 'selected',
     stopReason,
-    baselineCandidateRef: initialCandidate(ctx),
+    baselineCandidateRef,
     baselineMeasurementRef: state.baselineMeasurement,
     candidateRef: state.bestCandidate,
     measurementRef: state.bestMeasurement,

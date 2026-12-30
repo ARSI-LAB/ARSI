@@ -305,6 +305,8 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
 
 如果现有契约都不适用，可通过 `defineContract({ id, input_schema, output_schema })` 定义新契约，让插件的 `contract` 指向该对象，并在自定义 Policy 的 `require` 中填写新契约 ID。
 
+自定义选择器可在契约中声明 `selectionEvidence: 'artifact-decision'`，让候选对比和训练视图下的 Memory 识别选择结果。输入 `candidates` 中的每一项都包含 `candidateRef` 与 `measurementRef`。返回选中的这对引用及 `decisionRef`，后者指向包含 `kind: 'artifact-decision'`、`candidates`、`selectedIndex` 和 `reason` 的 JSON 产物。产物中每对引用需恰好出现一次，并用 `originalIndex` 标明在输入中的位置。可以重新排序，`selectedIndex` 指向产物中的位置。两个下标均从零开始。ARSI 会对照调用记录校验候选和选择结果，并应用与内置选择器一致的证据可见性限制。仅返回 `decisionRef` 不会将普通插件标记为选择器。
+
 `registerOperation(definition)` 会同时注册插件及其契约；也可用 `registerContract(contract)` 单独注册契约。
 
 - 加载 Policy 前需完成注册，同一契约 ID 的 Schema 必须一致。Policy 的注册步骤见[编写 Policy](writing-policies_zh.md#注册-policy)。

@@ -25,6 +25,11 @@ import { secretValues, redactText } from '../../shared/secrets.js';
 import { excerpt } from '../../shared/excerpt.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
 import { evidenceReadLimit } from '../services/facts/evidence.js';
+import {
+  isArtifactSelector,
+  isSelector,
+  verifyArtifactDecision,
+} from './selector-evidence.js';
 import { ArtifactSizeError } from '../storage/index.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
@@ -147,57 +152,23 @@ async function artifactDecision(
 ): Promise<JsonObject> {
   const ref = string(call.output.decisionRef);
   const decision = object(await context.artifacts.readJson(ref));
-  if (
-    decision.kind !== 'artifact-decision' ||
-    !Array.isArray(decision.candidates) ||
-    !Number.isSafeInteger(decision.selectedIndex) ||
-    !Array.isArray(call.input.candidates)
-  )
-    throw new Error('Invalid artifact selection decision');
-  const source = call.input.candidates;
-  const used = new Set<number>();
-  const candidates = decision.candidates.map((raw) => {
-    const candidate = object(raw);
-    const index = candidate.originalIndex;
-    if (
-      typeof index !== 'number' ||
-      !Number.isSafeInteger(index) ||
-      index < 0 ||
-      index >= source.length ||
-      used.has(index)
-    )
-      throw new Error('Invalid artifact selection candidate index');
-    used.add(index);
-    const supplied = object(source[index]);
-    if (
-      supplied.candidateRef !== candidate.candidateRef ||
-      supplied.measurementRef !== candidate.measurementRef
-    )
-      throw new Error(
-        'Artifact selection does not match the observed candidates',
-      );
-    return {
-      candidateRef: string(candidate.candidateRef),
-      measurementRef: string(candidate.measurementRef),
-    };
-  });
-  const chosen = candidates[Number(decision.selectedIndex)];
-  if (
-    used.size !== source.length ||
-    !chosen ||
-    chosen.candidateRef !== call.output.candidateRef ||
-    chosen.measurementRef !== call.output.measurementRef
-  )
-    throw new Error('Artifact selection does not match the observed result');
+  const { candidates, chosen } = verifyArtifactDecision(
+    call.input,
+    call.output,
+    decision,
+  );
   return {
     callId: call.record.callId!,
     decisionRef: ref,
     selectedCandidateRef: chosen.candidateRef,
     selectedMeasurementRef: chosen.measurementRef,
     candidates,
-    selectionReason: withholdReason
-      ? null
-      : redactText(string(decision.reason), secrets),
+    selectionReason:
+      withholdReason ||
+      decision.access === 'private' ||
+      decision.visibility === 'private'
+        ? null
+        : redactText(string(decision.reason), secrets),
   };
 }
 
@@ -312,6 +283,7 @@ export async function projectCandidateEvidence(
         if (typeof ref === 'string') refs.add(ref);
       }
     if (
+      !isSelector(call.record) &&
       typeof call.input.candidateRef === 'string' &&
       typeof call.output.measurementRef === 'string'
     ) {
@@ -332,7 +304,10 @@ export async function projectCandidateEvidence(
         measurementRef: call.output.measurementRef,
       });
     }
-    if (call.record.pluginId === 'selector.artifact' && call.output.decisionRef)
+    if (
+      isArtifactSelector(call.record) &&
+      (call.output.decisionRef || call.record.status === 'succeeded')
+    )
       selections.push(
         await artifactDecision(
           context,

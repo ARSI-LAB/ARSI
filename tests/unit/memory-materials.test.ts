@@ -17,13 +17,18 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  defineContract,
+  RuntimeContext,
+  type JsonObject,
+} from '../../src/contracts/index.js';
 import type { MemorySelection } from '../../src/runtime/evolution/memory-history.js';
 import { MemoryMaterials } from '../../src/runtime/evolution/memory-materials.js';
 import type { MemoryConfig } from '../../src/runtime/evolution/schema.js';
 import { projectEvidenceFiles } from '../../src/runtime/services/facts/evidence-files.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
-import { digest } from '../../src/shared/json.js';
+import { digest, string } from '../../src/shared/json.js';
 
 const config: MemoryConfig = {
   plugin: 'memory.experience',
@@ -58,6 +63,109 @@ const selected: MemorySelection = new Map([
     },
   ],
 ]);
+
+test('an opted-in selector persists its evidence contract and exposes verified training materials', async (t) => {
+  const pair = { candidateRef: 'new', measurementRef: 'measured' };
+  const contract = defineContract({
+    id: 'example.compare',
+    input_schema: { type: 'object' },
+    output_schema: { type: 'object' },
+    selectionEvidence: 'artifact-decision',
+  });
+  assert.throws(
+    () => defineContract({ ...contract, selectionEvidence: 'unknown' }),
+    /selectionEvidence/,
+  );
+  const fixture = await managerFixture(async () => ({}), {
+    plugins: [
+      {
+        id: 'example.choose',
+        contract,
+        configSchema: { type: 'object' },
+        async create() {
+          return {
+            async execute(_input, ctx) {
+              const decisionRef = await ctx.artifacts.putJson({
+                kind: 'artifact-decision',
+                candidates: [{ ...pair, originalIndex: 0 }],
+                selectedIndex: 0,
+                reason: 'Accepted the faster candidate',
+              });
+              return { ...pair, decisionRef };
+            },
+            async dispose() {},
+          };
+        },
+      },
+    ],
+    bindings: { choose: { plugin: 'example.choose', config: {} } },
+    policy: {
+      steps: [
+        {
+          id: 'drive',
+          type: 'invoke',
+          use: 'choose',
+          with: { candidates: [pair] },
+        },
+      ],
+    },
+  });
+  t.after(() => fixture.dispose());
+  await fixture.run();
+  const receipts = await fixture.manager.facts.list('calls');
+  const receipt = receipts.find((row) => row.bindingId === 'choose');
+  assert.ok(receipt);
+  assert.equal(receipt.selectionEvidence, 'artifact-decision');
+  assert.ok(receipts.some((row) => !('selectionEvidence' in row)));
+  const ctx = new RuntimeContext().extend({
+    experimentId: 'test',
+    signal: t.signal,
+    artifacts: fixture.manager.artifactsFor('test'),
+  });
+  const id = string(receipt.callId);
+  const list = (evidenceView: MemoryConfig['evidenceView'], record = receipt) =>
+    new MemoryMaterials(
+      ctx,
+      { ...config, evidenceView },
+      new Map([
+        [
+          id,
+          {
+            callId: id,
+            summary: {},
+            fingerprint: 'test',
+            attempts: [
+              { key: id, retryOf: null, receipt: record, objects: [] },
+            ],
+            callMeasurements: new Map(),
+          },
+        ],
+      ]),
+    ).list('test', id);
+  const { materials } = await list('training');
+  const selection = materials.find(
+    (item) => item.material.name === 'selection',
+  );
+  assert.equal(
+    JSON.parse(selection!.material.text).selectedCandidateRef,
+    'new',
+  );
+  assert.match(
+    materials.find((item) => item.material.name === 'decision')!.material.text,
+    /Accepted the faster candidate/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(await list('execution')),
+    /Accepted the faster candidate/,
+  );
+  await assert.rejects(
+    list('training', {
+      ...receipt,
+      input: { candidates: [{ ...pair, measurementRef: 'swapped' }] },
+    }),
+    /does not match the observed candidates/,
+  );
+});
 
 test('overlapping analyzers share one authorized read and own independent material lists', async (t) => {
   let reads = 0;

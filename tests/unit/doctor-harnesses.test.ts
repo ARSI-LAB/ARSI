@@ -520,7 +520,7 @@ test('identical scripted Recipe checks stay deterministic across two conversatio
   verifyReport(reduceLatency);
 });
 
-test('Doctor checks a named Memory library without creating it and verifies Strategy trust', async (t) => {
+test('Doctor checks a named Memory library without creating it and reports Strategy dependency permissions', async (t) => {
   const f = await fixture(t, 'dsh-harness2');
   delete object(f.data.bindings).domainProposer;
   f.data.reflection = true;
@@ -536,10 +536,11 @@ test('Doctor checks a named Memory library without creating it and verifies Stra
     'passed',
     JSON.stringify(report.checks),
   );
-  const targets = report.checks.find(
+  const strategy = report.checks.find(
     (check) => check.id === 'reflection.strategy',
   );
-  assert.equal(targets?.status, 'passed');
+  assert.equal(strategy?.status, 'passed');
+  assert.deepEqual(strategy?.details, { dependencies: 'locked' });
   const path = join(f.runtime.manager.directory, 'memory', 'team');
   await assert.rejects(access(path), { code: 'ENOENT' });
   await mkdir(path, { recursive: true });

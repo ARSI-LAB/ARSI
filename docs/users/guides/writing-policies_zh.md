@@ -7,13 +7,12 @@
 可以通过 `policy.id` 选择已注册的策略，也可以使用相对于 Recipe 的目录。Recipe 仍使用 YAML。Strategy 目录只要求有 `policy.ts`。业务插件可以放在 `bindings.ts`，共享逻辑可以写成普通 TypeScript 模块，资源也可以随目录提供。参见 [Parameter Agent 示例](../../../examples/artifacts/inference/parameter-agent/policy.ts)。
 
 ```yaml
-policyExecution: { trust: strategy }
 policy:
   path: ./search
   config: { trials: 3 }
 ```
 
-仅对可信代码授予 `strategy` 权限，包括实验工作进程中运行的生成代码和依赖。加载本地代码或启用 Reflection 前必须显式授权。Node API 沿用进程权限。依赖安装器默认使用 `permissions.dependencies: locked`。`registry` 允许修改来自仓库的依赖，`unrestricted` 还允许其他来源和安装脚本。
+设置 `policy.path` 或调用 `Policy.load(directory, registry)` 前，请审查目录及其依赖。两种加载方式都可能在调用进程内执行模块初始化代码。启用 Reflection 后，还允许运行生成的修订。Node API 使用宿主进程的权限。依赖安装器默认使用 `permissions.dependencies: locked`。`registry` 允许修改来自仓库的依赖，`unrestricted` 还允许其他来源和安装脚本。
 
 在 `definePolicy` 中声明 `description`、`require`、`defaults` 和所需的 Schema。输入、配置、状态和输出分别使用 `inputSchema`、`configSchema`、`stateSchema` 和 `outputSchema`。较大的声明可以从 [schemas.ts](../../../src/policies/harness2/schemas.ts) 等模块导入。
 

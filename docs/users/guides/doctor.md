@@ -75,7 +75,7 @@ flowchart TD
 
 1. **Load registrations.** The CLI uses the usual Runtime registration to load built-in components, user extensions in `~/.arsi/plugins/<name>/index.mjs` and extensions specified by `--plugin-dir`.
 2. **Load the effective Recipe.** `Recipe.load` validates Schemas, bindings, contract compatibility, Policy compilation, budgets and enabled Memory and Reflection resources.
-   - Local Strategies and evolution require explicit `policyExecution.trust: strategy`. Checks load trusted TypeScript modules.
+   - Review the selected Strategy and dependencies before running Doctor. Loading the Recipe can execute TypeScript module initialization code with the host process’s permissions.
    - Probes use the configuration produced by merging Policy defaults and Recipe overrides.
    - Keep the Strategy outside Application resource directories such as the baseline. If a baseline contains the Strategy, Doctor can report path errors for the Application and continue checking other bindings. A run rejects the overlap before sealing the Strategy.
    - A loading error produces a failed diagnostic and stops component probes.

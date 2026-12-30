@@ -1,6 +1,5 @@
 schemaVersion: rsi.recipe/v1
 id: operator-transpose-copy-metrics-search
-policyExecution: { trust: strategy }
 reflection: true
 application:
   plugin: application.kernel

@@ -12,7 +12,7 @@
 
 助手在确实需要另一位 Agent 参与时，用 `arsi list plugins` 查看支持的 `contract.agent` 插件，再用自己的工具检查执行环境。找到可执行文件只说明程序存在。助手会说明可选方案、数据去向、费用和仍需核实的条件。你可以选择工具或委托助手推荐。能够直接在本机比较的方案可以省去额外的模型调用。
 
-新实验默认由你的 Agent 编写两份文件。[TypeScript Policy](../../../skills/arsi/references/typescript-policy.md)（`policy.ts`）定义先测什么、哪些结果应淘汰、何时停止和如何选出最终方案。`recipe.yaml` 通过 `policy.path` 选择其所在目录，通过 `policyExecution: { trust: strategy }` 授权执行，并指定数据、插件和预算。启动前可以核对实际配置，包括原做法和备选方案、数据划分、验收规则、执行方式、模型、时间和用量上限、并发数、影响范围和仍未验证的事项。修改条件后可以重新核对方案。启动和定时巡检分别确认。以上对话由 Skill 引导，直接执行 CLI 命令不会弹出确认提示。
+新实验默认由你的 Agent 编写两份文件。[TypeScript Policy](../../../skills/arsi/references/typescript-policy.md)（`policy.ts`）定义先测什么、哪些结果应淘汰、何时停止和如何选出最终方案。`recipe.yaml` 通过 `policy.path` 选择其所在目录，并指定数据、插件和预算。启动前可以核对实际配置，包括原做法和备选方案、数据划分、验收规则、执行方式、模型、时间和用量上限、并发数、影响范围和仍未验证的事项。修改条件后可以重新核对方案。启动和定时巡检分别确认。以上对话由 Skill 引导，直接执行 CLI 命令不会弹出确认提示。
 
 助手会从已安装的插件和可信团队扩展中[选择组件](../../../skills/arsi/references/plugin-selection.md)。即使内置 Policy 能处理同类任务，助手也会把这次约定的规则写进本地 TS 文件。如果缺少业务评分能力，只补充相应的[本地插件](writing-plugins_zh.md)。如果你明确要求使用指定 Policy、复现模板、只调配置或续跑，助手会保留指定流程。
 

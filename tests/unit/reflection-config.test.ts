@@ -155,7 +155,6 @@ async function fixture(t: TestContext, agents = ['backend']) {
   const decl = {
     schemaVersion: 'rsi.recipe/v1',
     id: 'probe',
-    policyExecution: { trust: 'strategy' },
     application: { plugin: 'application.test' },
     policy: { id: 'evolution' },
   };

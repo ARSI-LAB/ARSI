@@ -50,7 +50,7 @@ async function setup(t: TestContext) {
   });
   const data = {
     schemaVersion: 'rsi.recipe/v1',
-    id: 'trusted',
+    id: 'local-strategy',
     application: { plugin: 'application.fixture' },
     policy: { path: './search' },
     memory: false,
@@ -58,11 +58,10 @@ async function setup(t: TestContext) {
     watchdog: false,
   };
   const load = async (changes: Record<string, unknown> = {}) => {
-    const result = await Recipe.fromJSON(
-      { ...data, policyExecution: { trust: 'strategy' }, ...changes },
-      registry,
-      { sourcePath, runtimeDirectory },
-    );
+    const result = await Recipe.fromJSON({ ...data, ...changes }, registry, {
+      sourcePath,
+      runtimeDirectory,
+    });
     if (result.localRegistry) t.after(() => result.localRegistry?.dispose());
     return result;
   };
@@ -77,8 +76,8 @@ async function setup(t: TestContext) {
   };
 }
 
-test('Strategy loading authorizes execution before running policy or bindings modules', async (t) => {
-  const { directory, root, load, registry, sourcePath, data } = await setup(t);
+test('selecting a local Strategy loads its module after Recipe validation', async (t) => {
+  const { directory, root, load, registry } = await setup(t);
   const probe = join(root, 'executed');
   await writeFile(
     join(directory, 'policy.ts'),
@@ -89,22 +88,19 @@ test('Strategy loading authorizes execution before running policy or bindings mo
   `,
   );
   await assert.rejects(
-    Recipe.fromJSON(data, registry, { sourcePath }),
-    /policyExecution/,
+    load({ policyExecution: { trust: 'strategy' } }),
+    /additional properties.*policyExecution/,
   );
   await assert.rejects(
-    load({ policyExecution: { trust: 'cooperative' }, reflection: true }),
-    /policyExecution/,
-  );
-  const { Policy } = await import('../../src/runtime/policy/policy.js');
-  await assert.rejects(
-    Policy.load(directory, registry, JSON.parse('{"trust":true}')),
-    /Explicit Strategy trust/,
+    load({ trustStrategy: true }),
+    /additional properties.*trustStrategy/,
   );
   await assert.rejects(access(probe), { code: 'ENOENT' });
   const recipe = await load();
   assert.equal(recipe.policy.id, 'policy.test');
   assert.equal(await readFile(probe, 'utf8'), 'ran');
+  const { Policy } = await import('../../src/runtime/policy/policy.js');
+  assert.equal((await Policy.load(directory, registry)).id, recipe.policy.id);
 });
 
 test('Strategy snapshots preserve included modules, fail closed on links and restore without the original directory', async (t) => {
@@ -246,7 +242,6 @@ test('invalid types are reported before top-level code executes', async (t) => {
   );
   await assert.rejects(
     loadStrategyDirectory(directory, registry, {
-      trust: 'strategy',
       runtimeDirectory,
       check: true,
     }),
@@ -292,7 +287,6 @@ test('dependency changes require permissions and a local package installs only i
   );
   await assert.rejects(
     loadStrategyDirectory(directory, registry, {
-      trust: 'strategy',
       runtimeDirectory,
       parent: initial.strategySource,
     }),
@@ -337,7 +331,6 @@ test('locked revisions can edit package metadata and formatting without changing
   );
   const revise = () =>
     loadStrategyDirectory(directory, registry, {
-      trust: 'strategy',
       runtimeDirectory,
       parent: initial.strategySource,
     });
@@ -421,11 +414,11 @@ test('a retry with a different directory or dependency level refuses the locked 
     { permissions: { dependencies: 'unrestricted' } },
   ]) {
     await assert.rejects(
-      Recipe.fromJSON(
-        { ...data, policyExecution: { trust: 'strategy' }, ...changes },
-        registry,
-        { sourcePath, runtimeDirectory, lockedStrategy },
-      ),
+      Recipe.fromJSON({ ...data, ...changes }, registry, {
+        sourcePath,
+        runtimeDirectory,
+        lockedStrategy,
+      }),
       /locked Strategy/,
     );
   }
@@ -731,7 +724,6 @@ test('the same source cannot silently re-evaluate its binding factory with diffe
     '../../src/runtime/loaders/strategy-directory.js'
   );
   const first = await loadStrategyDirectory(directory, registry, {
-    trust: 'strategy',
     runtimeDirectory,
     check: true,
   });
@@ -739,7 +731,6 @@ test('the same source cannot silently re-evaluate its binding factory with diffe
   await writeFile(settings, 'two');
   await assert.rejects(
     loadStrategyDirectory(directory, registry, {
-      trust: 'strategy',
       runtimeDirectory,
       locked: first.source,
     }),

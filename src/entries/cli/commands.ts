@@ -156,11 +156,7 @@ export async function runCommand(
     .description('Check trusted Strategy directories and Recipe bindings')
     .command('check <directory>')
     .description(
-      'Type-check and load a trusted Strategy without starting an experiment',
-    )
-    .option(
-      '--trust-strategy',
-      'Authorize loading a trusted directory without a Recipe',
+      'Type-check a trusted Strategy and execute its module initialization without starting an experiment',
     )
     .option(
       '--recipe <file>',
@@ -173,7 +169,7 @@ export async function runCommand(
     .action(
       (
         file: string,
-        options: { recipe?: string; cases?: string; trustStrategy?: boolean },
+        options: { recipe?: string; cases?: string },
         command: Command,
       ) =>
         runJson(command, async (runtime) => {
@@ -194,17 +190,12 @@ export async function runCommand(
               ...(checked.cases && { cases: checked.cases }),
             };
           }
-          if (!options.trustStrategy)
-            throw new Error(
-              'Checking a Strategy runs trusted code. Use --trust-strategy or --recipe with policyExecution.trust: strategy.',
-            );
           const { checkStrategyDirectory } = await import(
             '../../runtime/loaders/strategy-directory.js'
           );
           return {
             valid: true,
             ...(await checkStrategyDirectory(directory, runtime.registry, {
-              trust: 'strategy',
               runtimeDirectory: runtime.manager.directory,
               signal: context.signal,
             })),

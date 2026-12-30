@@ -455,12 +455,11 @@ test('a missing legacy measurement leaves the rest of the summary readable', asy
   await assert.rejects(show(), SyntaxError);
 });
 
-test('catalog and unauthorized checks never evaluate a Strategy module', async (t) => {
+test('catalog discovery skips module initialization and an explicit directory check runs it', async (t) => {
   const { context, openRuntime } = commandFixture(t);
   const { registry } = await openRuntime([]);
   const directory = await mkdtemp(join(home, 'policy-'));
   const marker = join(home, 'module-initialized');
-  const recipe = join(home, 'unauthorized.yaml');
   await writeFile(
     join(directory, 'policy.ts'),
     `
@@ -470,33 +469,11 @@ test('catalog and unauthorized checks never evaluate a Strategy module', async (
    export default definePolicy({id:'test.local',async run(){return {}}});
  `,
   );
-  await writeFile(
-    recipe,
-    JSON.stringify({
-      schemaVersion: 'rsi.recipe/v1',
-      id: 'unauthorized',
-      policy: { path: directory },
-      application: { plugin: 'example' },
-    }),
-  );
   registry.registerPolicy('test.local', directory);
   const catalog = await runCommand(['list', 'policies'], context);
   assert.deepEqual(JSON.parse(catalog.stdout!), [{ id: 'test.local' }]);
-  await assert.rejects(
-    runCommand(['policy', 'check', directory], context),
-    /trust-strategy/,
-  );
-  await assert.rejects(
-    runCommand(['policy', 'check', directory, '--recipe', recipe], context),
-    /policyExecution/,
-  );
-  const report = await runCommand(['doctor', recipe, '--json'], context);
-  assert.equal(report.exitCode, 1);
   await assert.rejects(readFile(marker), { code: 'ENOENT' });
-  const checked = await runCommand(
-    ['policy', 'check', directory, '--trust-strategy'],
-    context,
-  );
+  const checked = await runCommand(['policy', 'check', directory], context);
   assert.equal(JSON.parse(checked.stdout!).id, 'test.local');
   assert.equal(await readFile(marker, 'utf8'), 'ran');
 });
@@ -504,8 +481,7 @@ test('catalog and unauthorized checks never evaluate a Strategy module', async (
 test('standalone Policy checks validate defaults once and require complete, self-contained revision settings', async (t) => {
   const { context } = commandFixture(t);
   const directory = await mkdtemp(join(home, 'policy-settings-'));
-  const check = () =>
-    runCommand(['policy', 'check', directory, '--trust-strategy'], context);
+  const check = () => runCommand(['policy', 'check', directory], context);
   const settings = join(directory, 'config.json');
   await writeFile(
     join(directory, 'policy.ts'),

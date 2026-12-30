@@ -234,7 +234,6 @@ test('operator search shares its benchmark task and schedules opt-in Reflection 
     undefined,
   );
   declaration.reflection = true;
-  declaration.policyExecution = { trust: 'strategy' };
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });

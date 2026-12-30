@@ -156,7 +156,6 @@ test('metrics proposals use Strategy revisions after each measured Session', asy
   };
   runtime.registry.registerOperation(agent);
   const recipe = parseDocument(await readFile(fixture.recipePath, 'utf8'));
-  recipe.set('policyExecution', { trust: 'strategy' });
   recipe.set('reflection', { configFile: './reflection.yaml' });
   await writeFile(
     join(fixture.root, 'example', 'reflection.yaml'),

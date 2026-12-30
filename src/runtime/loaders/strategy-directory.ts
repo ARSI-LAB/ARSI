@@ -47,7 +47,6 @@ export {
 export { testStrategy } from './strategy-tests.js';
 
 export interface StrategyDirectoryOptions {
-  trust: 'strategy';
   runtimeDirectory?: string;
   include?: readonly string[];
   exclude?: readonly string[];
@@ -249,12 +248,8 @@ async function loadDefinition(
 export async function loadStrategyDirectory(
   path: string,
   registry: Registry,
-  options: StrategyDirectoryOptions,
+  options: StrategyDirectoryOptions = {},
 ): Promise<LoadedStrategy> {
-  if (options.trust !== 'strategy')
-    throw new Error(
-      'Explicit policyExecution.trust: strategy is required before loading code',
-    );
   const directory = resolve(
     basename(path) === 'policy.ts' ? dirname(path) : path,
   );
@@ -389,10 +384,7 @@ export async function loadStrategyDirectory(
 export async function checkStrategyDirectory(
   directory: string,
   registry: Registry,
-  options: Pick<
-    StrategyDirectoryOptions,
-    'trust' | 'runtimeDirectory' | 'signal'
-  >,
+  options: Pick<StrategyDirectoryOptions, 'runtimeDirectory' | 'signal'> = {},
 ): Promise<{ id: string; digest: string }> {
   const loaded = await loadStrategyDirectory(directory, registry, {
     ...options,
@@ -428,7 +420,6 @@ export async function restoreStrategyDirectory(
   )
     throw new Error('Invalid locked Strategy dependency permission');
   return loadStrategyDirectory('.', registry, {
-    trust: 'strategy',
     runtimeDirectory,
     locked: source,
     permissions: { dependencies: permission },

@@ -111,7 +111,6 @@ export async function wikiFixture(options: {
         evaluator: { plugin: 'wiki.grader' },
         selector: { plugin: 'wiki.selector' },
       },
-      policyExecution: { trust: 'strategy' },
       ...options.patch,
     }),
   );

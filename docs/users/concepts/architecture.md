@@ -8,7 +8,7 @@ ARSI runs experiments that improve agents and AI infrastructure. A search produc
 
 | Component           | Responsibility                                                                                                               |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| Recipe              | Select the Application and Policy, bind plugins, configure budgets and authorize execution.                                  |
+| Recipe              | Select the Application and Policy, bind plugins, configure budgets and set dependency permissions.                           |
 | Application         | Initialize the target, validate and commit allowed edits, and acquire and release execution instances.                       |
 | Policy              | Implement the algorithm in `policy.ts` using ordinary TypeScript functions, branches, loops and promises.                    |
 | Strategy            | Group the Policy with its business plugins, bindings, resources, tests and dependencies under a version.                     |
@@ -31,7 +31,7 @@ flowchart TB
   R --> V[Optional independent acceptance]
 ```
 
-A [Recipe](../guides/configuration.md) can select a built-in Policy by ID or a local Strategy directory by path. YAML remains available for Recipes and static configuration. Executable Policies use TypeScript. Before loading local code or enabling Reflection, explicitly authorize `policyExecution: { trust: strategy }`. This includes future revisions. The code runs in the experiment worker with the worker’s host permissions.
+A [Recipe](../guides/configuration.md) can select a built-in Policy by ID or a local Strategy directory by path. YAML remains available for Recipes and static configuration. Executable Policies use TypeScript. Selecting a local directory allows the Runtime to load and execute its code. Enabling Reflection extends this to generated revisions. During an experiment, Strategy code runs inside the worker with the worker’s host permissions.
 
 ## Contract, Schema, and Binding
 

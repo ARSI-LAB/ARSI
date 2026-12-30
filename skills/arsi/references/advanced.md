@@ -29,7 +29,7 @@ For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/
 
 ## Configure runtime evolution in a Recipe
 
-Follow the [Recipe rules](recipes.md#memory-and-reflection). Omit both keys by default. Enable a requested module with `true`. Reflection also requires `policyExecution: { trust: strategy }`. The examples above demonstrate custom settings for short runs. Do not copy their files or trigger frequencies into new Recipes without an explicit customization request. When both modules match the same serial boundary, Memory runs first and Reflection second.
+Follow the [Recipe rules](recipes.md#memory-and-reflection). Omit both keys by default. Enable a requested module with `true`. Enabling Reflection allows the Runtime to check and run generated revisions with the experiment worker's permissions. The examples above demonstrate custom settings for short runs. Do not copy their files or trigger frequencies into new Recipes without an explicit customization request. When both modules match the same serial boundary, Memory runs first and Reflection second.
 
 Put workflow-specific Memory settings such as `evidence` and `targets` under `defaults.memory` in `definePolicy`. The [Memory starter](../assets/evolution/memory-policy/policy.ts) uses `targets: { include: ['proposer'] }`. The Recipe accepts a boolean or a configuration file. A Recipe file replaces all Policy settings for that module. Paths in Policy defaults resolve from the directory containing `policy.ts`. Paths in a module configuration file resolve from that file’s directory.
 

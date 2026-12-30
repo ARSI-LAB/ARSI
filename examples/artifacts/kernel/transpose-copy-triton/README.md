@@ -42,7 +42,7 @@ The Policy defaults to ngo-agent’s Triton-Ascend guidance for this operator. I
 `bindings.proposer.config.promptsDirectory` and a separate summary prompt
 through `bindings.summarizer.config.promptFile`. The Recipe selects the local
 [prompts directory](./prompts-triton) and its [summary prompt](./prompts-triton/summarize.md).
-Relative paths resolve from the Recipe directory. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe’s `agent` binding and `training` evidence view. Memory consolidates experience at normal completion. Each static attempt and metrics round forms one Session. The Recipe authorizes Strategy evolution with `policyExecution: { trust: strategy }` and enables Reflection to review cumulative evidence after each completed Session. See the [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml).
+Relative paths resolve from the Recipe directory. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe’s `agent` binding and `training` evidence view. Memory consolidates experience at normal completion. Each static attempt and metrics round forms one Session. The Recipe sets `reflection: true` to review cumulative evidence after each completed Session. Generated revisions can run with the experiment worker’s permissions. See the [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml).
 
 A custom proposer directory must contain `diagnose.md`, `diagnose-metrics.md`,
 `generate.md`, `generate-metrics.md`, and `repair.md`. Keep `prompts-triton/` alongside the Recipe when copying or

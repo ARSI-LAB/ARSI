@@ -4,7 +4,7 @@ The [`parameter-agent` Recipe](recipe.yaml) measures a vLLM Ascend baseline with
 AISBench. An agent proposes serving parameter changes, and RSI tests them on
 the same workload to select a configuration based on throughput and latency.
 
-Memory and Reflection reuse the Recipe’s Codex `agent` and read `training` evidence, including execution traces and measured feedback. The Recipe explicitly authorizes Strategy evolution. Reflection reviews the Policy and its business plugins after every third completed Session. The tuning prompt (`prompts/tuning.md`), skill directory (`skills/vllm-ascend-tuning`) and subagent prompts (`roles/*.md`) belong to the Proposer binding.
+Memory and Reflection reuse the Recipe’s Codex `agent` and read `training` evidence, including execution traces and measured feedback. The Recipe enables Reflection to review the Policy and its business plugins after every third completed Session. Generated revisions can run with the experiment worker’s permissions. The tuning prompt (`prompts/tuning.md`), skill directory (`skills/vllm-ascend-tuning`) and subagent prompts (`roles/*.md`) belong to the Proposer binding.
 
 ## Usage
 

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { PolicyContext } from '../../contracts/typescript-policy.js';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import type {
   JsonObject,
   JsonValue,
@@ -293,41 +293,27 @@ export class Policy {
     });
   }
 
-  static async load(
-    path: string,
-    registry: ContractResolver,
-    options?: { trust: 'strategy' },
-  ): Promise<Policy> {
+  /** Loading a local Strategy executes its module initialization in this process. */
+  static async load(path: string, registry: ContractResolver): Promise<Policy> {
     if (
-      !path.endsWith('.yaml') &&
-      !path.endsWith('.yml') &&
-      (!path.endsWith('.ts') || (path.endsWith('/policy.ts') && options))
-    ) {
-      const { Registry: RuntimeRegistry } = await import(
-        '../registry/index.js'
+      path.endsWith('.yaml') ||
+      path.endsWith('.yml') ||
+      (path.endsWith('.ts') && basename(path) !== 'policy.ts')
+    )
+      throw new Error(
+        'Expected a TypeScript Strategy directory with policy.ts',
       );
-      if (!(registry instanceof RuntimeRegistry))
-        throw new Error('Strategy requires Runtime registry');
-      if (
-        options?.trust !== 'strategy' &&
-        !registry
-          .catalog()
-          .policies.some((id) => resolve(registry.policy(id)) === resolve(path))
-      )
-        throw new Error(
-          'Explicit Strategy trust required before module loading',
-        );
-      const { loadStrategyDirectory } = await import(
-        '../loaders/strategy-directory.js'
-      );
-      const loaded = await loadStrategyDirectory(path, registry, {
-        trust: 'strategy',
-      });
-      await loaded.registry.dispose();
-      return loaded.policy;
-    }
-    throw new Error('Expected a TypeScript Strategy directory with policy.ts');
+    const { Registry: RuntimeRegistry } = await import('../registry/index.js');
+    if (!(registry instanceof RuntimeRegistry))
+      throw new Error('Strategy requires Runtime registry');
+    const { loadStrategyDirectory } = await import(
+      '../loaders/strategy-directory.js'
+    );
+    const loaded = await loadStrategyDirectory(path, registry);
+    await loaded.registry.dispose();
+    return loaded.policy;
   }
+
   async execute(options: PolicyExecutionOptions): Promise<JsonValue> {
     return runStrategy(this, options);
   }

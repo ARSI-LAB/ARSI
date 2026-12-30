@@ -28,7 +28,6 @@ import { isResourceUrl } from '../../shared/paths.js';
 import { basename, dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
-  policyExecutionSchema,
   strategyPermissionsSchema,
   recipeDeclarationSchema,
   type WatchdogConfig,
@@ -146,7 +145,6 @@ export class Recipe {
   readonly request: string;
   readonly requestedRuntime: JsonObject | undefined;
   readonly application: Binding;
-  readonly policyExecution?: RecipeDeclaration['policyExecution'];
   readonly permissions?: RecipeDeclaration['permissions'];
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
@@ -184,7 +182,6 @@ export class Recipe {
     sourcePath: string;
     request: string;
     application: Binding;
-    policyExecution?: RecipeDeclaration['policyExecution'];
     permissions?: RecipeDeclaration['permissions'];
     policy: Policy;
     policyConfig: JsonObject;
@@ -210,7 +207,6 @@ export class Recipe {
     this.sourcePath = options.sourcePath;
     this.request = options.request;
     this.application = options.application;
-    this.policyExecution = freezeSnapshot(options.policyExecution);
     this.permissions = freezeSnapshot(options.permissions);
     this.policy = options.policy;
     this.policyConfig = freezeSnapshot(options.policyConfig);
@@ -271,14 +267,6 @@ export class Recipe {
     const runtime =
       options.runtimeDirectory ??
       resolve(options.rootDirectory ?? process.cwd(), '.rsi');
-    const execution =
-      data.policyExecution === undefined
-        ? undefined
-        : parseConfig<NonNullable<RecipeDeclaration['policyExecution']>>(
-            policyExecutionSchema,
-            data.policyExecution,
-            'policyExecution',
-          );
     const permissions =
       data.permissions === undefined
         ? undefined
@@ -293,13 +281,6 @@ export class Recipe {
         selectedPolicy.exclude !== undefined)
     )
       throw new Error('policy.include and policy.exclude require policy.path');
-    if (
-      (selectedPolicy.path !== undefined || data.reflection) &&
-      execution?.trust !== 'strategy'
-    )
-      throw new Error(
-        'Explicit policyExecution.trust: strategy is required for local Strategies and Strategy evolution',
-      );
     const provided = object(data.bindings ?? {}, 'recipe.bindings');
     const location =
       selectedPolicy.path !== undefined
@@ -372,7 +353,6 @@ export class Recipe {
     const loaded = options.policy
       ? undefined
       : await loadStrategyDirectory(location, registry, {
-          trust: 'strategy',
           runtimeDirectory: runtime,
           application: object(data.application),
           provided,
@@ -532,7 +512,6 @@ export class Recipe {
       return new Recipe({
         request,
         security,
-        policyExecution: execution,
         permissions,
         trust,
         strategySource,
@@ -596,9 +575,6 @@ export class Recipe {
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
-      ...(this.policyExecution
-        ? { policyExecution: structuredClone(this.policyExecution) }
-        : {}),
       ...(this.permissions ? { permissions: { ...this.permissions } } : {}),
       ...structuredClone(this.security),
     };

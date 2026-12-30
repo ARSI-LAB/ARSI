@@ -65,7 +65,6 @@ Declare `grid: 'contract.proposer-grid'` and `select: 'contract.selector-metrics
 
 ```yaml
 policy: { path: ./policy }
-policyExecution: { trust: strategy }
 bindings:
   grid:
     plugin: proposer.grid

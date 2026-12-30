@@ -561,14 +561,6 @@ export class Manager {
         }
         if (!locked.strategyOrigin)
           throw new Error('Legacy experiments are read-only');
-        if (
-          options.replaceStrategy &&
-          object(object(locked.recipe).policyExecution ?? {}).trust !==
-            'strategy'
-        )
-          throw new Error(
-            'Manual replacement requires explicit Strategy trust',
-          );
         retryCalls = await readRetryCalls(facts, id);
         retryRef = 'retry-' + randomUUID();
         const archiveId = definitionArchiveId(id, locked);

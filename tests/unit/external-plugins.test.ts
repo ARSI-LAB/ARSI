@@ -82,7 +82,6 @@ export default definePolicy({ id: 'external.policy', async run(){ return {loaded
     join(root, 'recipe.yaml'),
     `schemaVersion: rsi.recipe/v1
 id: external-recipe
-policyExecution: { trust: strategy }
 memory: false
 reflection: false
 application: { plugin: external.application, config: {} }

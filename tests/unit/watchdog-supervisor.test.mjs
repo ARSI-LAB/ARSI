@@ -109,7 +109,6 @@ async function experiment(t, scenario, extension, mode = 'basic') {
   const path = join(root, 'recipe.yaml');
   const declaration = {
     schemaVersion: 'rsi.recipe/v1',
-    policyExecution: { trust: 'strategy' },
     id: 'wd',
     watchdog: { mode, agentRef: 'agent', promptFile: 'instructions.md' },
     memory: false,

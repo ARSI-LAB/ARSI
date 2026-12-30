@@ -50,7 +50,6 @@ test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and sc
     const sourcePath = 'examples/harness/' + example + '/recipe.yaml';
     const declaration = await readYaml(sourcePath);
     declaration.reflection = true;
-    declaration.policyExecution = { trust: 'strategy' };
     object(object(declaration.policy).config).maxRounds = 2;
     object(declaration.bindings).proposer = {
       config: {

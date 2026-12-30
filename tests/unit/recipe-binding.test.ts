@@ -312,7 +312,6 @@ async function recipeFixture(
     recipe: {
       schemaVersion: 'rsi.recipe/v1',
       id: 'recipe.test',
-      policyExecution: { trust: 'strategy' },
       description: 'Assembly test',
       application: {
         plugin: 'application.test',
@@ -455,7 +454,6 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   assert.ok(recipe.memory?.consumers.includes('proposer'));
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.reflection?.config.agentRef, 'agent');
-  assert.equal(recipe.policyExecution?.trust, 'strategy');
   assert.equal(recipe.bindings.proposer!.config.maxModelCalls, undefined);
   assert.equal(recipe.bindings.agent!.config.maxTokens, undefined);
   for (const service of Object.values(
@@ -596,7 +594,6 @@ test('Harness² uses the generic Reflection goal and separates Memory consumers'
     recipe.reflection?.goalFile,
     resolve('src/plugins/reflection-agent/goals/generic/prompt.md'),
   );
-  assert.equal(recipe.policyExecution?.trust, 'strategy');
 });
 
 test('bundled Recipes preserve time budgets and optional token limits', async (t) => {

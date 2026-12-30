@@ -294,13 +294,7 @@ try {
     ...pluginDirs,
   );
   assert.equal(
-    strategyCLI(
-      'policy',
-      'check',
-      exported.directory,
-      '--trust-strategy',
-      ...pluginDirs,
-    ).id,
+    strategyCLI('policy', 'check', exported.directory, ...pluginDirs).id,
     'policy.skill-search',
   );
 
@@ -872,7 +866,7 @@ const standalone=resolve('installed-policy');
 await mkdir(standalone);
 await writeFile(resolve(standalone,'helper.ts'),'export const answer=9;');
 await writeFile(resolve(standalone,'policy.ts'),"import {definePolicy} from 'arsi/policy'; import {answer} from './helper.js'; export default definePolicy({id:'installed.ts',config:{value:answer},async run(ctx){await ctx.session.run('trial',async()=>{ctx.state.n=ctx.config.value;});return {value:ctx.state.n}}});");
-const tsPolicy=await Policy.load(standalone,runtime.registry,{trust:'strategy'});
+const tsPolicy=await Policy.load(standalone,runtime.registry);
 assert.deepEqual(await tsPolicy.execute({application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, source imports and Runtime run outside the checkout');
 try {
  let harnessRecipe;
@@ -999,7 +993,7 @@ try {
  const experiment=await runtime.manager.run(recipePath,{id:'consumer.experiment'});
  assert.equal(experiment.status,'succeeded');assert.equal(experiment.recipeId,'consumer.recipe');
  const exported=await runtime.manager.exportStrategy('consumer.experiment',resolve('exported-strategy'));
- const copied=await Recipe.fromJSON({schemaVersion:'rsi.recipe/v1',id:'copy',policy:{path:exported.directory},policyExecution:{trust:'strategy'},application:{plugin:'consumer.application'},memory:false,reflection:false},runtime.registry);
+ const copied=await Recipe.fromJSON({schemaVersion:'rsi.recipe/v1',id:'copy',policy:{path:exported.directory},application:{plugin:'consumer.application'},memory:false,reflection:false},runtime.registry);
  assert.equal(copied.bindings.worker.pluginId,'consumer.worker');
  assert.equal(copied.policy.id,'consumer.policy');
  await copied.localRegistry?.dispose();

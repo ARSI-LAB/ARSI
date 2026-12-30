@@ -779,7 +779,6 @@ export async function runGepa(options: {
       schemaVersion: 'rsi.recipe/v1',
       watchdog: false,
       id: 'gepa-runtime-test',
-      policyExecution: { trust: 'strategy' },
       application: {
         plugin: fakeApplication.id,
         config: { files: baselineFiles },

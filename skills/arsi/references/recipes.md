@@ -6,7 +6,7 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | schemaVersion, id  | `rsi.recipe/v1`, nonempty identity                                                                                                                                                   |
 | application        | `{ plugin, config }`                                                                                                                                                                 |
-| policy             | `{ id, config, input }` or `{ path: ./policy }` with [explicit execution trust](typescript-policy.md)                                                                             |
+| policy             | `{ id, config, input }` or `{ path: ./policy }` for a [local Strategy](typescript-policy.md)                                                                                         |
 | bindings           | Binding name → `{ plugin?, config? }`                                                                                                                                                |
 | budget             | Numeric usage limits and durations                                                                                                                                                   |
 | watchdog           | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
@@ -17,12 +17,11 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 Omit each unrequested key in a new Recipe. TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
-policyExecution: { trust: strategy }
 memory: true
 reflection: true
 ```
 
-Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. Reflection can evolve the Policy and its business plugins.
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. Enabling Reflection lets it evolve the Policy and its business plugins. Generated revisions can run with the experiment worker's permissions.
 
 Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
 

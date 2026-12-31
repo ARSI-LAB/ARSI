@@ -26,7 +26,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', goal: '', rounds: 3 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const tasks = ctx.config.tasks.split(',').map((id) => id.trim());
     if (
       !ctx.config.goal.trim() ||
@@ -74,34 +75,39 @@ export default definePolicy({
         throw new Error('Expected a single proposal');
       return edit.candidateRef;
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const baseline = await measure(ctx.application.initialCandidate);
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         baseline,
         best: baseline,
         round: 0,
         beam: [baseline],
+      };
+      await ctx.checkpoint('measured-base');
+    }
+    const state = ctx.state.progress;
+    while (state.round < ctx.config.rounds) {
+      const stop = await ctx.session.run('search', async () => {
+        // Expand every surviving path and prune only after all siblings have been scored.
+        const next: Point[] = [];
+        for (const parent of state.beam) {
+          for (const direction of [
+            'Repair a recurring failure.',
+            'Replace the workflow with a simpler alternative.',
+          ]) {
+            const ref = await propose(parent, direction, next);
+            if (ref && !next.some((point) => point.candidateRef === ref))
+              next.push(await measure(ref));
+          }
+        }
+        if (!next.length) return true;
+        state.beam = next.sort((a, b) => b.score - a.score).slice(0, 2);
+        if (state.beam[0].score > state.best.score) state.best = state.beam[0];
+        state.round++;
+        return false;
       });
+      if (stop) break;
     }
-    if (state.round >= ctx.config.rounds)
-      return { baseline: state.baseline, ...state.best };
-
-    // Expand every surviving path and prune only after all siblings have been scored.
-    const next: Point[] = [];
-    for (const parent of state.beam) {
-      for (const direction of [
-        'Repair a recurring failure.',
-        'Replace the workflow with a simpler alternative.',
-      ]) {
-        const ref = await propose(parent, direction, next);
-        if (ref && !next.some((point) => point.candidateRef === ref))
-          next.push(await measure(ref));
-      }
-    }
-    if (!next.length) return { baseline: state.baseline, ...state.best };
-    state.beam = next.sort((a, b) => b.score - a.score).slice(0, 2);
-    if (state.beam[0].score > state.best.score) state.best = state.beam[0];
-    state.round++;
-    return ctx.checkpoint('round-end', state);
+    return { baseline: state.baseline, ...state.best };
   },
 });

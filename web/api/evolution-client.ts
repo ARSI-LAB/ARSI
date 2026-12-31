@@ -18,7 +18,9 @@ export function completedEvolution(
   return (
     record.kind !== 'initial' &&
     !record.inProgress &&
-    ['activated', 'updated', 'no-change', 'rejected'].includes(record.status)
+    ['activated', 'updated', 'no-change', 'rejected', 'superseded'].includes(
+      record.status,
+    )
   );
 }
 
@@ -70,6 +72,7 @@ export interface EvolutionRecord {
   evidenceView: string | null;
   evidenceViewRef: string | null;
   hasStrategy: boolean;
+  strategyVersion?: string;
   configChanges: {
     binding: string;
     pointer: string;
@@ -213,6 +216,9 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
       evidenceView: optional(item.evidenceView),
       evidenceViewRef: optional(item.evidenceViewRef),
       hasStrategy: item.hasStrategy === true,
+      ...(item.strategyVersion !== undefined
+        ? { strategyVersion: text(item.strategyVersion) }
+        : {}),
       configChanges: Array.isArray(item.configChanges)
         ? item.configChanges.map((value) => {
             const change = record(value);

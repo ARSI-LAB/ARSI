@@ -27,11 +27,6 @@ test('Web imports only contract types, observation types, and approved pure util
   const contracts = resolve(root, 'src/contracts') + sep;
   const observationClient = resolve(web, 'api/observation-client.ts');
   const policyModel = resolve(root, 'src/shared/observation/policy-structure');
-  const policyParser = resolve(root, 'src/shared/policy-expression-syntax');
-  const rangePreview = resolve(
-    root,
-    'src/shared/observation/policy-range-preview',
-  );
   const agentCollaboration = resolve(
     root,
     'src/shared/observation/agent-collaboration',
@@ -42,7 +37,7 @@ test('Web imports only contract types, observation types, and approved pure util
     'measurement-score',
     'metric-data',
     'call-labels',
-    'round-label-model',
+    'session-label-model',
     'record-identifiers',
   ].map((name) => resolve(root, 'src/shared/observation', name));
   const experience = resolve(root, 'src/shared/experience');
@@ -50,8 +45,6 @@ test('Web imports only contract types, observation types, and approved pure util
     ...presentation.map((path) => path + '.js'),
     resolve(root, 'src/shared/iterations.js'),
     `${experience}.js`,
-    `${policyParser}.js`,
-    `${rangePreview}.js`,
     `${pagination}.js`,
     `${agentCollaboration}.js`,
     `${agentRound}.js`,
@@ -59,8 +52,6 @@ test('Web imports only contract types, observation types, and approved pure util
   const pureSources = [
     experience,
     policyModel,
-    policyParser,
-    rangePreview,
     pagination,
     agentCollaboration,
     agentRound,
@@ -101,8 +92,6 @@ test('Web imports only contract types, observation types, and approved pure util
   const consumer = resolve(web, 'consumer.ts');
   verify(consumer, '../src/shared/experience.js', false);
   verify(consumer, '../src/shared/iterations.js', false);
-  verify(consumer, '../src/shared/policy-expression-syntax.js', false);
-  verify(consumer, '../src/shared/observation/policy-range-preview.js', false);
   const policyModelImport = '../../src/shared/observation/policy-structure.js';
   verify(observationClient, policyModelImport, true);
   assert.throws(() => verify(observationClient, policyModelImport, false));

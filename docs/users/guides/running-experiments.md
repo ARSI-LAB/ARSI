@@ -10,34 +10,43 @@ Run commands from the workspace that should own the experiment's `.rsi/` directo
 
 Use `arsi --help` to list commands and `arsi <command> --help` for a command's syntax. From a source checkout without a global install, use `pnpm arsi`.
 
-| Command                                | Purpose                                                                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | List registered plugin and Policy IDs.                                                                                                    |
-| `arsi list plugins`                    | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                          |
-| `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
-| `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
-| `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
-| `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
-| `arsi apply-harness <id>` | Preview changes to an installation. |
-| `arsi rollback-harness <receipt>` | Preview restoration from a receipt. |
-| `arsi list`                            | List saved experiments.                                                                                                                   |
-| `arsi show <experiment-id>`            | Print saved experiment status, output, and error information.                                                                             |
-| `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
-| `arsi cleanup [experiment-id]`         | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                |
-| `arsi dashboard`                       | Serve a local web dashboard for inspecting experiments.                                                                                   |
-| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate selected source records. Repeat `--call` to select several. See [Memory](memory.md). |
-| `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
-| `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
-| `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
-| `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
-| `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
-| `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
-| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
-| `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
+| Command                                                                              | Purpose                                                                                                                                    |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `arsi catalog`                                                                       | List registered plugin and Policy IDs.                                                                                                     |
+| `arsi list plugins`                                                                  | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                           |
+| `arsi list policies`                                                                 | List registered Policy IDs and inspect built-in descriptions, Schemas, requirements and compatible plugins.                                |
+| `arsi list recipes`                                                                  | List bundled Recipe templates with their Policy IDs and input and output Schemas.                                                          |
+| `arsi policy check <directory>`                                                      | Type-check a trusted Strategy and verify its bindings, configuration and local resources.                                                  |
+| `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]`              | Check the directory selected by the Recipe and optionally exercise branches with scripted replies.                                         |
+| `arsi doctor <recipe.yaml>`                                                          | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                   |
+| `arsi run <recipe.yaml>`                                                             | Start or resume an experiment and persist its records.                                                                                     |
+| `arsi export-harness <id> <directory>`                                               | Export a selected Harness candidate.                                                                                                       |
+| `arsi apply-harness <id>`                                                            | Preview changes to an installation.                                                                                                        |
+| `arsi rollback-harness <receipt>`                                                    | Preview restoration from a receipt.                                                                                                        |
+| `arsi list`                                                                          | List saved experiments.                                                                                                                    |
+| `arsi show <experiment-id>`                                                          | Print saved experiment status, output, and error information.                                                                              |
+| `arsi cancel <experiment-id>`                                                        | Send a cancellation request to the specified experiment.                                                                                   |
+| `arsi cleanup [experiment-id]`                                                       | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                 |
+| `arsi dashboard`                                                                     | Serve a local web dashboard for inspecting experiments.                                                                                    |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]`   | Preview or consolidate selected source records. Repeat `--call` to select several. See [Memory](memory.md).                                |
+| `arsi memory export <file> [--library <name>]`                                       | Export one library and its referenced evidence as JSON.                                                                                    |
+| `arsi memory import <file> [--library <name>] [--replace]`                           | Import a bundle. Replacement requires a library that has never been bound to a Git repository.                                             |
+| `arsi reflection list [experiment-id]`                                               | List sealed Strategy revisions and historical plugin snapshots, optionally for one experiment.                                             |
+| `arsi reflection show <revisionID> [--to <directory>]`                               | Preview a historical plugin snapshot and changes at the selected destination.                                                              |
+| `arsi reflection apply <revisionID> [--to <directory>]`                              | Apply a historical plugin snapshot at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md). |
+| `arsi reflection evidence <experiment-id>`                                           | Inspect activation decisions, business calls with each Strategy revision and official scores.                                              |
+| `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | Export a sealed Strategy revision to a new directory.                                                                                      |
+| `arsi help [command]`                                                                | Show the command list or help for a specific command.                                                                                      |
 
-When assembling a Recipe, use `arsi list policies` to compare `input_schema.required` with `defaultedInputs`, the names of inputs supplied by the Policy when omitted. For example, `policy.parameter-grid` supplies `candidateRef` while `policy.harness2` expects the Recipe to provide it. Use `require.<slot>.plugins` to find contract matches. An optional `binding_schema` on the same slot further constrains the resolved plugin and configuration. Check the saved Recipe with `arsi recipe inspect <recipe.yaml>`.
+`arsi list policies` and `arsi list recipes` read metadata generated from built-in Policies and bundled templates at build time. Listing does not run Policy modules. External Policies appear by registered ID only. Use `arsi recipe inspect <recipe.yaml>` to see effective bindings. Review the sources and dependencies first. Inspection, checks, diagnostics and runs can all execute module initialization code with the host process’s permissions. See [Strategy configuration](configuration.md).
 
-Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
+`arsi reflection export review --to ./review-strategy` exports the active revision. To export another version, including the initial Strategy or a pending proposal, pass `--revision` with a Strategy `revisionID` from `arsi reflection list review`. Exporting leaves the active revision unchanged. Review and edit the exported source, then set `policy: { path: ./review-strategy }` in a new Recipe. Supply the target and credentials separately.
+
+Use `arsi policy check ./review-strategy` to check a self-contained directory. If `config.json` exists, the check uses its settings exactly as written. Otherwise it applies the initial defaults in memory. Use `--recipe` when a Recipe supplies required bindings, settings or resources.
+
+A shared-source export includes `strategy.layout.json`. Supply the top-level directory to `arsi policy check` and `policy.path` so the loader can resolve relative imports. Include imported Schema modules in the selected sources. Store credential references in the Recipe and supply their values through the environment. The default managed installer requires a frozen lock and local dependencies included in the snapshot. Workspace-level package manager configuration requires explicit `unrestricted` permission.
+
+For optional Strategy tests, put Node test modules under `tests/**/*.test.ts` beside `policy.ts`. After `checkStrategy` succeeds, Reflection can explicitly request `testStrategy` for that exact draft. It runs the checked files with frozen dependencies in a temporary directory, with a 30-second suite deadline. The tool reports missing tests and identifies the first failing file. Test output stays private and package scripts are skipped. Run only trusted tests because the temporary directory does not restrict access to the host.
 
 ### Interactive CLI
 
@@ -62,7 +71,7 @@ These options apply across commands:
 | `-h, --help`               | Display help and exit. `arsi --help` lists commands; `arsi <command> --help` shows that command's parameters.                                                                                                                                                      |
 | `--plugin-dir <directory>` | Load custom plugins and Policies from a directory. Repeat the option for multiple directories; see [plugin registration](writing-plugins.md#step-2-register-the-plugin) and [Policy registration and Recipe configuration](writing-policies.md#register-a-policy). |
 
-The interactive terminal refreshes one progress line every second. Concurrent training runs have numbered progress indicators. Each task result gets its own line. Completed evaluations show `meanReward` when available. The debug log retains Agent turn and tool details.
+The interactive terminal refreshes one progress line every second. Calls show the innermost Step name when available. Concurrent training runs have numbered progress indicators. The summary groups selection results by Session in order of first use. Each task result gets its own line. Completed evaluations show `meanReward` when available. The debug log retains Agent turn and tool details.
 
 The dashboard and the `debug` and `trace` levels use detailed logs with error stacks. Repeat `--log-level` with a dotted category such as `cli.runtime=trace` to override a module's level. Set `ARSI_LOG_LEVEL` for the global level or `ARSI_LOG_LEVELS` for comma-separated category overrides. CLI options take precedence for the corresponding settings.
 
@@ -73,9 +82,9 @@ Experiments write to `.rsi/logs/<experiment-id>.log` by default. Other invocatio
 | Command     | Option                 | Description                                                                           |
 | ----------- | ---------------------- | ------------------------------------------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | Set the experiment ID. New experiments generate one if omitted; resuming requires it. |
-| `run`       | `--resume`             | Continue an existing experiment with the supplied Recipe. Requires `--id`.            |
+| `run`       | `--resume`             | Resume the saved experiment. Requires `--id`.                                         |
 | `dashboard` | `--port <port>`        | Set the listening port. Defaults to `4317`; accepts values from `1` to `65535`.       |
-| `dashboard` | `--public-read-only` | Listen on all IPv4 interfaces in public read-only mode. |
+| `dashboard` | `--public-read-only`   | Listen on all IPv4 interfaces in public read-only mode.                               |
 
 ## Validate and start
 
@@ -97,11 +106,13 @@ arsi list
 arsi show terminal-skills-01
 ```
 
+The dashboard shows the latest saved `ctx.reportProgress` value. If several updates arrive during a write, Runtime keeps only the newest pending value. Safe points can proceed while a write is in progress. Use checkpoints to save state for recovery.
+
 ## Read results and evidence
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
 
-With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.
+With [independent acceptance](configuration.md#independent-acceptance), `official.status` records the final check as `not-run`, `failed` or `succeeded`. Inspect `official.candidateRef` for the submitted candidate and `official.reports` for evidence or failure reasons. Only verified scores appear in `official.score` and `official.testScore`. The Policy keeps its selection. A separate Recipe `delivery` requirement still reports `verified` or `unmet` in `finalMeasurement`.
 
 Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Back up the whole directory. For older formats, resume with the original version or start a new run with a different ID.
 
@@ -146,25 +157,21 @@ A cancellation request does not stop all work immediately. Runtime propagates th
 
 - Press Ctrl+C once to request cancellation and let the CLI clean up. Press it again while the CLI is still running to force it to exit.
 
-To continue a failed, cancelled, or interrupted experiment, use the same workspace, experiment ID, and required extensions. Supply the current Recipe.
+To continue a failed, cancelled, or interrupted experiment, use the same workspace, experiment ID, and required extensions. Once initialization has saved the definition, the original Recipe, Strategy directory and business resource files are optional. Supply the Recipe only to change the budget. Runtime checks the fixed settings and preserves recorded usage. If initialization failed before a definition was saved, supply a Recipe to retry it.
 
 ```sh
-arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
+arsi run --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Memory queries use the experiment’s pinned library version and authorized history. Recovery checks the saved tool scope before reusing results.
+Resume requires a sealed Strategy with a complete configuration and an `rsi.definition-lock/v4` lock. Earlier records remain available for inspection. Use a new experiment ID to run a migrated Strategy.
 
-Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
+The Runtime loads the saved Strategy revision and the last published checkpoint, then calls [`run(ctx)` again](writing-policies.md#save-and-resume). The Policy can use the saved state to choose its next action or continue a saved Session in a new attempt. Sampling results, branches and call order may change. Earlier calls still count toward usage. A new invocation can repeat external effects.
 
-If `--resume` reports a changed locked runtime evolution implementation, use the RSI and plugin versions that started the experiment with the same workspace and experiment ID.
-
-- Once cleanup is complete, resuming a `succeeded` or `degraded` experiment returns the saved record with its original usage. A degraded run keeps its reason and any partial output. To try the missing work again, start a new experiment with a new ID.
-- For a [TS Policy](writing-policies.md#write-a-typescript-policy), resume uses the locked source and checkpoint state. The Runtime replays deliveries in the unfinished segment in their recorded order. An unknown plugin outcome or a divergent request stops replay.
-- For a YAML Policy, keep the ordered step IDs, types, nesting, and required plugin contract IDs. New calls use the currently registered input and output schemas.
-- The Runtime reuses completed YAML Policy steps and committed results. It retries unfinished steps using the supplied bindings, configuration, and code. For an in-progress branch, loop iteration, or foreach, it preserves the previously selected branch, iteration, or items. A retried plugin call uses a fresh attempt directory and acquires fresh instances.
-- If a direct Agent step saved a call receipt before saving its step checkpoint, resume runs admission again. A matching admitted request and Agent binding reuse the receipt and its original charge. A changed request or binding runs a fresh attempt.
-- Retry keeps recorded usage and the original start time. Update the Recipe budget if the experiment exhausted it.
-- Once the experiment lock is released or expires, the Runtime archives the previous receipt and unresolved cleanup record before retrying an incomplete call. Resume reuses a matching sealed Agent delivery and its original charge. An Agent run with an unknown outcome blocks another model call from the same business step. Other external operations may repeat on retry.
+- Keep the original dependency permissions, acceptance protocol, system plugins and their Agent dependencies. Resume requires the registered business plugins used by the active revision. An extension used only by a retired revision can be omitted. Memory uses the experiment’s pinned library version and authorized history.
+- Ordinary resume ignores edits to local Strategy files. To replace the active revision of an unfinished experiment, export and review its source, then run `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`. The Runtime loads the supplied directory and checks the replacement against saved state before switching.
+- Resume can reuse a matching sealed Agent delivery and its original charge. An unknown Agent outcome blocks another model request until the original operation can be reconciled.
+- Retry preserves recorded usage and the original start time. Increase the Recipe budget if the experiment exhausted it.
+- Once cleanup completes, resuming a `succeeded` or `degraded` experiment returns the saved record and its usage. Start a new experiment to perform additional work.
 
 ## Clean up experiment resources
 
@@ -204,7 +211,7 @@ node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
 - `proposals` and `repairs` count logical actions and how many created candidates.
 - `agentCalls` groups calls by generation, repair, diagnosis, summarization, Memory and Reflection. Each stage reports calls, distinct backend session IDs, calls without a session ID and the sum of known durations.
 - `profiles` reports device profiling calls and their recorded durations.
-- `metricsRounds` counts top-level Policy calls per round, including how many have timing, and sums their recorded durations. The script checks the saved output or checkpoint to determine whether each round was committed. A null duration or commitment value indicates missing evidence.
+- `metricsRounds` counts top-level Policy calls per round, including how many have timing, and sums their recorded durations. The script reads `input.round` from metrics calls. Calls without a round number inherit the Session's round only when it is unambiguous. A retry of the same round in another Session contributes to the same total. The script checks the saved output or checkpoint to determine whether each round was committed. A null duration or commitment value indicates missing evidence.
 
 Durations exclude idle gaps between runs. Stages can overlap, and evolution calls are counted separately. The script uses the current receipt for each logical call, excluding superseded attempts and internal model requests that the Agent did not record.
 
@@ -217,6 +224,10 @@ arsi dashboard --port <port>
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, Agent traces and the contents of [project Memory](memory.md#browse-and-edit-project-memory) without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests, omits local evidence references from project Memory and disables the local file change preview.
 
 Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
+
+Open **Strategy execution** to inspect the active and pending versions, activation decisions and algorithm progress. Use the Session filter on Calls and Measurements to follow related work. Select a Session attempt to see the recorded Steps and follow a business call to its details. Expand a Reflection entry for changed files or the reason a change failed. In **Evolution**, select a Strategy proposal to see its activation status. As in `arsi reflection evidence`, the business calls are grouped by revision content across activations. Delivery confirms that a plugin received the call. Verify its output before attributing an effect to a particular change. The dashboard reads saved facts only. It flags missing execution details in historical experiments.
+
+The Runtime tracks each submitted proposal by its operation ID. A failure in the Agent's final response after submission leaves the proposal pending. A later decision records `activated`, `rejected`, or `superseded` when replacement or rollback cancels a pending proposal. The dashboard counts only confirmed activations as applied, even when several proposals contain the same files.
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
@@ -233,9 +244,9 @@ Metrics that share a display label include their recorded metric names so distin
 
 ## Troubleshooting
 
-| Symptom                                                           | Check                                                                                                                                                                       |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
-| Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
-| Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
-| Memory or Reflection rejected an update | Check the saved reason, budget and evidence access. An unsuccessful review does not advance the completed snapshot. Reflection keeps the previous revision. Experiment-wide cancellation and budget exhaustion still stop execution. |
+| Symptom                                                           | Check                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                                                                                                                                                                                                                                                                |
+| Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets).                                                                                                                                                                                                                                                       |
+| Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                                                                                                                                                                                                                                                                |
+| Memory or Reflection rejected an update                           | Check the saved reason, budget and evidence access. An unsuccessful review does not advance the completed snapshot. Reflection keeps the previous revision. The Runtime skips a new review when the remaining operation budget cannot cover its first calls. Reaching this limit during a review preserves completed Policy work. Business calls still respect the limit and experiment cancellation still stops execution. |

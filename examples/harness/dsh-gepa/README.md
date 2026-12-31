@@ -4,7 +4,7 @@ This example optimizes the Office discipline prompt with GEPA v2. The
 [Recipe](recipe.yaml) uses the [baseline Office plugin](baseline/) and its narrow
 [Target](target.yaml). The algorithm source is
 [`src/plugins/proposer-pareto-evolution/`](../../../src/plugins/proposer-pareto-evolution/) and its orchestration Policy is
-[`src/policies/gepa/policy.yaml`](../../../src/policies/gepa/policy.yaml).
+[`src/policies/gepa/policy.ts`](../../../src/policies/gepa/policy.ts).
 
 ## Running
 
@@ -72,9 +72,9 @@ Memory and Reflection reuse the Recipe's `agent` binding. Both default to the
 `training` evidence view, which provides full redacted execution traces and
 authorized training feedback from the proposal and its evaluation. Both exclude
 validation measurements and Pareto selection records. Memory is delivered to
-the proposer. Reflection selects all configured local Proposer resources with
-`proposer: '*'`, including prompts, skills and subagent prompts. In this Recipe
-it revises the mutation prompt.
+the proposer. Reflection reviews the Strategy and its mutation Proposer after
+every third completed Session. Generated revisions can run with the
+experiment worker's permissions.
 
 ## Algorithm shape
 

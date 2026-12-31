@@ -160,12 +160,25 @@ test('generated experiment IDs route the whole invocation to their own log', asy
   assert.doesNotMatch(saved, /arsi\.cli\s+: Log /);
 });
 
-test('the terminal and JSON report degraded on run and resume with exit code zero', async (t) => {
+test('Policy handles an incomplete delivery once and returns its outcome on resume', async (t) => {
   let calls = 0;
-  const fixture = await managerFixture(async () => {
-    calls++;
-    throw new AgentDeliveryIncompleteError('invalid reply');
-  });
+  const fixture = await managerFixture(
+    async () => {
+      calls++;
+      throw new AgentDeliveryIncompleteError('invalid reply');
+    },
+    {
+      policy: {
+        body: `
+    try { return await ctx.invoke('driver', {}); }
+    catch (error) {
+      if (error.name !== 'AgentDeliveryIncompleteError') throw error;
+      return {outcome: 'incomplete'};
+    }
+  `,
+      },
+    },
+  );
   t.after(fixture.dispose);
   const terminal: string[] = [];
   const logging = configureCliLogging(true, (line) => terminal.push(line));
@@ -180,14 +193,16 @@ test('the terminal and JSON report degraded on run and resume with exit code zer
       'test',
       ...args,
     );
-    assert.equal(result.exitCode, 0);
-    assert.equal(JSON.parse(result.stdout ?? '').status, 'degraded');
-    assert.match(terminal.join(''), /Finished test degraded in /);
+    assert.equal(result.exitCode, 0, terminal.join(''));
+    const { status, output } = JSON.parse(result.stdout ?? '');
+    assert.equal(status, 'succeeded');
+    assert.equal(output.outcome, 'incomplete');
+    assert.match(terminal.join(''), /Finished test succeeded in /);
     assert.equal(calls, 1);
   }
 });
 
-test('Cargo restores saved task scores, handles a receipt ahead of its checkpoint, and summarizes the run', async (t) => {
+test('Cargo summarizes a resumed Session and shows only saved task scores on completed resume', async (t) => {
   let candidateRef = '';
   let evaluations = 0;
   let memories = 0;
@@ -256,82 +271,41 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
       },
       policy: {
         defaults: { memory: { configFile: './memory.yaml' } },
-        state_schema: {
-          type: 'object',
-          properties: { selected: { type: ['object', 'null'] } },
-        },
-        state: { selected: null },
-        steps: [
-          { id: 'baseline', type: 'invoke', use: 'driver', with: {} },
-          {
-            id: 'search',
-            type: 'loop',
-            maxIterations: 1,
-            steps: [
-              { id: 'train', type: 'invoke', use: 'driver', with: {} },
-              { id: 'validate', type: 'invoke', use: 'driver', with: {} },
-              {
-                id: 'select',
-                type: 'invoke',
-                use: 'selector',
-                with: {
-                  incumbentMeasurementRef:
-                    '${{ steps.baseline.output.measurementRef }}',
-                  candidateMeasurementRef:
-                    '${{ steps.validate.output.measurementRef }}',
-                },
-              },
-              {
-                id: 'save',
-                type: 'state',
-                state: { selected: '${{ steps.select.output }}' },
-              },
-            ],
-          },
-          { id: 'test', type: 'invoke', use: 'driver', with: {} },
-        ],
-        output: {
-          candidateRef: '${{ state.selected.selectedCandidateRef }}',
-          measurementRef: '${{ state.selected.measurementRef }}',
-          testMeasurementRef: '${{ steps.test.output.measurementRef }}',
-        },
+        body: `
+          const measure = (name) => ctx.step(name, () => ctx.invoke('driver', {}));
+          if (!ctx.state.baseline) {
+            ctx.state.baseline = await measure('baseline');
+            await ctx.session.start('search');
+            await measure('train');
+            await ctx.checkpoint('trained');
+            throw new Error('Interrupted after training');
+          }
+          await ctx.session.resume(ctx.session.resumable.id);
+          const validation = await measure('validate');
+          const selected = await ctx.step('select', () => ctx.invoke('selector', {
+            incumbentMeasurementRef: ctx.state.baseline.measurementRef,
+            candidateMeasurementRef: validation.measurementRef,
+          }));
+          await ctx.session.end();
+          const final = await measure('test');
+          return {
+            candidateRef: selected.selectedCandidateRef,
+            measurementRef: selected.measurementRef,
+            testMeasurementRef: final.measurementRef,
+          };
+        `,
       },
     },
   );
   t.after(() => fixture.dispose());
   const facts = fixture.manager.records('resume-scores');
-  const write = facts.write.bind(facts);
-  let interrupt = true;
-  t.mock.method(
-    facts,
-    'write',
-    async (kind: string, id: string, value: JsonObject) => {
-      if (
-        interrupt &&
-        kind === 'checkpoint-entries' &&
-        value.path === 'steps/search/iteration-0/train'
-      ) {
-        interrupt = false;
-        throw new Error('Interrupted checkpoint write');
-      }
-      return write(kind, id, value);
-    },
-  );
   const terminal: string[] = [];
-  let releaseScores!: () => void;
-  const scoresAvailable = new Promise<void>((resolve) => {
-    releaseScores = resolve;
-  });
-  t.after(releaseScores);
-  const logging = configureCliLogging(true, (line) => {
-    terminal.push(line);
-    if (line.includes('Completed driver (validate)')) releaseScores();
-  });
+  const logging = configureCliLogging(true, (line) => terminal.push(line));
   t.after(() => logging.dispose());
   const workspace = fixture.manager.rootDirectory;
   await writeFile(
     join(workspace, 'memory.yaml'),
-    'trigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
+    'trigger: { on: session-completed }\nimplementation: { ref: test.memory }\n',
   );
   const run = (...flags: string[]) =>
     fixtureCommand(fixture, logging)(
@@ -342,25 +316,21 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
       ...flags,
     );
   assert.equal((await run()).exitCode, 1);
-  assert.match(terminal.join(''), /Interrupted checkpoint write/);
+  assert.match(terminal.join(''), /Interrupted after training/);
   assert.equal(evaluations, 2);
 
-  const [baseline, train] = await Promise.all(
-    ['steps/baseline', 'steps/search/iteration-0/train'].map(async (path) => {
-      const call = (await facts.list('calls')).find(
-        (receipt) => receipt.path === path,
-      );
-      return facts.read(
-        'measurements',
-        String(object(call?.output).measurementRef),
-      );
-    }),
+  const trainCall = (await facts.list('calls')).find(
+    (receipt) =>
+      Array.isArray(receipt.stepPath) && receipt.stepPath[0] === 'train',
+  );
+  const train = await facts.read(
+    'measurements',
+    String(object(trainCall?.output).measurementRef),
   );
   const artifacts = fixture.manager.artifactsFor('resume-scores');
   const read = artifacts.readJson.bind(artifacts);
   let missingTrainItems = false;
   t.mock.method(artifacts, 'readJson', async (ref: string) => {
-    if (ref === baseline!.itemsRef) await scoresAvailable;
     if (missingTrainItems && ref === train!.itemsRef)
       throw new Error('Missing items artifact');
     return read(ref);
@@ -372,21 +342,14 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   assert.equal(evaluations, 4);
   assert.equal(memories, 2);
   assert.match(output, /Failed _memory/);
-  assert.match(
-    output,
-    /Completed driver \(validate\)[\s\S]*Reused Baseline · driver[^\n]*\n {11}├─ task · succeeded · score=0\.0000/,
-  );
-  assert.match(
-    output,
-    /Reused Round 1 · driver \(train\)[^\n]*\n {11}├─ task · succeeded · score=0\.2500/,
-  );
+  assert.match(output, /Completed driver \(validate\)/);
   assert.match(
     output,
     /Completed selector \(select\) [^\n]*accepted · score 0\.0000 → 0\.7500 \(\+0\.7500\)/,
   );
   assert.match(
     output,
-    /Summary\n {11}├─ Baseline · (candidate-[a-f0-9]{8}) · score 0\.0000\n {11}├─ Round 1 · accepted [^\n]*\n {11}├─ Test · \1 · score 0\.5000\n {11}├─ Selected · \1 · score 0\.7500\n\s*Finished/,
+    /Summary\n {11}├─ Baseline · (candidate-[a-f0-9]{8}) · score 0\.0000\n {11}├─ Session 1 · accepted [^\n]*\n {11}├─ Test · \1 · score 0\.5000\n {11}├─ Selected · \1 · score 0\.7500\n\s*Finished/,
   );
   assert.equal(
     JSON.parse(resumed.stdout ?? '').output.candidateRef,
@@ -400,7 +363,11 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   assert.equal(evaluations, 4);
   assert.equal(memories, 2);
   const replay = terminal.join('');
-  assert.match(replay, /Reused Round 1 · driver \(train\)/);
+  assert.match(
+    replay,
+    /Reused Baseline · driver[^\n]*\n {11}├─ task · succeeded · score=0\.0000/,
+  );
+  assert.match(replay, /Reused Session 1 · driver \(train\)/);
   assert.doesNotMatch(replay, /Missing items artifact|score=0\.2500/);
   assert.doesNotMatch(replay, /Reused [^\n]*_memory/);
   assert.equal(replay.match(/score=0\.7500/g)?.length, 1);
@@ -478,26 +445,16 @@ test('committed calls log only their own available mean reward to the file', asy
       ],
       bindings: { selector: { plugin: 'test.selector', config: {} } },
       policy: {
-        steps: [
-          ...cases.map((id) => ({
-            id,
-            type: 'invoke',
-            use: 'driver',
-            with: {},
-          })),
-          {
-            id: 'select',
-            type: 'invoke',
-            use: 'selector',
-            with: {
-              incumbentMeasurementRef:
-                '${{ steps.zero.output.measurementRef }}',
-              candidateMeasurementRef:
-                '${{ steps.read_error.output.measurementRef }}',
-            },
-          },
-        ],
-        output: {},
+        body: `
+          const answers = {};
+          for (const name of ${JSON.stringify(cases)})
+            answers[name] = await ctx.step(name, () => ctx.invoke('driver', {}));
+          await ctx.step('select', () => ctx.invoke('selector', {
+            incumbentMeasurementRef: answers.zero.measurementRef,
+            candidateMeasurementRef: answers.read_error.measurementRef,
+          }));
+          return {};
+        `,
       },
     },
   );
@@ -710,40 +667,22 @@ test('GEPA reports retests of the baseline artifact even under another candidate
   assert.doesNotMatch(await render(baseline, 'policy.other'), note);
 });
 
-for (const metricsLoop of [
-  'steps/metrics_loop',
-  'steps/run_metrics/then/metrics_loop',
-])
-  test(`Operator Search reports both phases for ${metricsLoop}, including baseline and retest`, (t) =>
-    checkOperatorSearchReport(t, metricsLoop));
-
-async function checkOperatorSearchReport(
-  t: TestContext,
-  metricsLoop: string,
-): Promise<void> {
+test('Operator Search reports selections by Session, including baseline and retest', async (t) => {
   const { manager, dispose } = await managerFixture(async () => ({}));
   t.after(dispose);
   const experimentId = 'operator-fixture';
   const candidateRef = 'candidate-' + 'b'.repeat(32);
   const calls = [
     ['steps/evaluate_baseline', { measurementRef: 'measurement-base' }],
-    [
-      'steps/static_search/iteration-0/assess/then/select',
-      { incumbentValue: 10, candidateValue: 9 },
-    ],
-    [
-      'steps/static_search/iteration-1/assess/then/select',
-      { incumbentValue: 9, candidateValue: 8 },
-    ],
-    [
-      `${metricsLoop}/iteration-0/assess_metrics_proposal/then/metrics_select`,
-      { incumbentValue: 8, candidateValue: 6 },
-    ],
+    ['steps/select', { incumbentValue: 10, candidateValue: 9 }],
+    ['steps/select', { incumbentValue: 9, candidateValue: 8 }],
+    ['steps/metrics_select', { incumbentValue: 8, candidateValue: 6 }],
   ] as const;
   for (const [index, [path, output]] of calls.entries()) {
     await manager.facts.write('calls', 'call-' + index, {
       experimentId,
       path,
+      sessionId: index ? 'session-' + index : 'default',
       parentCallId: 'root',
       status: 'succeeded',
       startedAt: '2026-11-25T10:00:0' + index + '.000Z',
@@ -793,13 +732,13 @@ async function checkOperatorSearchReport(
   const output = terminal.join('');
   assert.match(
     output,
-    /Baseline · candidate-bbbbbbbb · latencyMs 10\.0000[\s\S]*Static · Round 1[\s\S]*Static · Round 2[\s\S]*Metrics · Round 1/,
+    /Baseline · candidate-bbbbbbbb · latencyMs 10\.0000[\s\S]*Session 1[\s\S]*Session 2[\s\S]*Session 3/,
   );
   assert.match(
     output,
     /Retest · candidate-bbbbbbbb · latencyMs 6\.2000[\s\S]*Selected · candidate-bbbbbbbb · latencyMs 6\.0000/,
   );
-}
+});
 
 test('Cargo Doctor prints each failed check through the report and preserves it in the log file', async (t) => {
   const fixture = await managerFixture(async () => ({}));
@@ -1327,32 +1266,17 @@ test('interactive run groups concurrent training, reports means and omits the JS
     },
     {
       policy: {
-        steps: [
-          {
-            id: 'repeats',
-            type: 'foreach',
-            foreach: [0, 1, 2],
-            as: 'repeat',
-            key: '${{ repeat }}',
-            concurrency: 2,
-            steps: [
-              {
-                id: 'train',
-                type: 'invoke',
-                use: 'driver',
-                with: { candidateRef: 'same', taskIds: ['task'] },
-              },
-            ],
-            output: '${{ steps.train.output.measurementRef }}',
-          },
-          {
-            id: 'baseline_validation',
-            type: 'invoke',
-            use: 'driver',
-            with: {},
-          },
-        ],
-        output: {},
+        body: `
+          await ctx.step('repeats', async () => {
+            const train = () => ctx.step('train', () => ctx.invoke('driver', {
+              candidateRef: 'same', taskIds: ['task'],
+            }));
+            await Promise.all([train(), train()]);
+            await train();
+          });
+          await ctx.step('baseline_validation', () => ctx.invoke('driver', {}));
+          return {};
+        `,
       },
     },
   );
@@ -1416,7 +1340,8 @@ test('training summaries omit partial or mismatched rollout means', async (t) =>
         callId,
         experimentId,
         parentCallId: 'root',
-        path: `steps/search/iteration-${index}/batch/key-${key}/train`,
+        path: 'steps/train',
+        sessionId: 'session-' + index,
         input: {
           candidateRef: index === 2 ? 'candidate-' + key : 'same',
           taskIds: ['task'],

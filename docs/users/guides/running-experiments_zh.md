@@ -10,34 +10,43 @@
 
 使用 `arsi --help` 查看命令列表，使用 `arsi <command> --help` 查看某个命令的语法。在源码仓库中未全局安装时，可以使用 `pnpm arsi`。
 
-| 命令                                   | 用途                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | 列出已注册插件和 Policy ID。                                                                  |
-| `arsi list plugins`                    | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                             |
-| `arsi list policies`                   | 查看 Policy 描述、Schema、依赖和兼容插件。                                                    |
-| `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
-| `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
-| `arsi export-harness <id> <directory>` | 导出指定的 Harness 候选。 |
-| `arsi apply-harness <id>` | 预览写回安装目录的改动。 |
-| `arsi rollback-harness <receipt>` | 按回执预览回滚。 |
-| `arsi list`                            | 列出已保存的实验。                                                                            |
-| `arsi show <experiment-id>`            | 输出已保存的实验状态、结果和错误信息。                                                        |
-| `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |
-| `arsi cleanup [experiment-id]`         | [预览或清理实验资源](#清理实验资源)。                                                         |
-| `arsi dashboard`                       | 在本机提供网页版的实验观察界面。                                                              |
-| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录选定的来源记录。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
-| `arsi memory export <file> [--library <name>]` | 将单个经验库和被引用的依据导出为 JSON。 |
-| `arsi memory import <file> [--library <name>] [--replace]` | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。 |
-| `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
-| `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
-| `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md#将版本应用到后续实验)。 |
-| `arsi reflection evidence <experiment-id>` | 查看插件调用、下游使用情况和正式评测成绩。 |
-| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | 导出完整策略或单个插件。 |
-| `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
+| 命令                                                                                 | 用途                                                                                       |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `arsi catalog`                                                                       | 列出已注册插件和 Policy ID。                                                               |
+| `arsi list plugins`                                                                  | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                          |
+| `arsi list policies`                                                                 | 列出已注册的 Policy ID，查看内置策略的描述、Schema、依赖和兼容插件。                       |
+| `arsi list recipes`                                                                  | 列出随包 Recipe 模板及其 Policy ID 和输入、输出 Schema。                                   |
+| `arsi policy check <directory>`                                                      | 仅在信任整个目录时使用。检查类型、绑定、配置和本地资源。                                   |
+| `arsi policy check <directory> --recipe <recipe.yaml> [--cases <file>]`              | 检查 Recipe 指定的同一目录，按需使用脚本化输入测试分支。                                   |
+| `arsi doctor <recipe.yaml>`                                                          | 检查生效配置、本地资源和运行前提，不运行实验。                                             |
+| `arsi run <recipe.yaml>`                                                             | 启动或续跑实验并保存记录。                                                                 |
+| `arsi export-harness <id> <directory>`                                               | 导出指定的 Harness 候选。                                                                  |
+| `arsi apply-harness <id>`                                                            | 预览写回安装目录的改动。                                                                   |
+| `arsi rollback-harness <receipt>`                                                    | 按回执预览回滚。                                                                           |
+| `arsi list`                                                                          | 列出已保存的实验。                                                                         |
+| `arsi show <experiment-id>`                                                          | 输出已保存的实验状态、结果和错误信息。                                                     |
+| `arsi cancel <experiment-id>`                                                        | 向指定实验发送取消请求。                                                                   |
+| `arsi cleanup [experiment-id]`                                                       | [预览或清理实验资源](#清理实验资源)。                                                      |
+| `arsi dashboard`                                                                     | 在本机提供网页版的实验观察界面。                                                           |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]`   | 预览或补录选定的来源记录。可重复指定 `--call`。详见 [Memory](memory_zh.md)。               |
+| `arsi memory export <file> [--library <name>]`                                       | 将单个经验库和被引用的依据导出为 JSON。                                                    |
+| `arsi memory import <file> [--library <name>] [--replace]`                           | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。                                        |
+| `arsi reflection list [experiment-id]`                                               | 列出已封存的 Strategy 修订和历史插件快照，可按实验筛选。                                   |
+| `arsi reflection show <revisionID> [--to <directory>]`                               | 预览历史插件快照及所选目标的文件变更。                                                     |
+| `arsi reflection apply <revisionID> [--to <directory>]`                              | 在记录的路径应用历史插件快照，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md)。 |
+| `arsi reflection evidence <experiment-id>`                                           | 查看激活决策、每个 Strategy 修订下的业务调用和正式评测成绩。                               |
+| `arsi reflection export <experiment-id> --to <directory> [--revision <revision-id>]` | 将已封存的 Strategy 修订导出到新目录。                                                     |
+| `arsi help [command]`                                                                | 显示命令列表或指定命令的帮助。                                                             |
 
-组装 Recipe 时，用 `arsi list policies` 对照 `input_schema.required` 和 `defaultedInputs`。后者列出省略时由 Policy 自动提供的输入名。例如，`policy.parameter-grid` 会提供 `candidateRef`，而 `policy.harness2` 要求在 Recipe 中提供。通过 `require.<绑定名>.plugins` 找到契约匹配的插件。如果同一绑定下还有 `binding_schema`，它会进一步限制最终的插件和配置。保存后用 `arsi recipe inspect <recipe.yaml>` 校验。
+`arsi list policies` 和 `arsi list recipes` 读取构建时从内置策略和随包模板生成的元数据。列出清单时不会执行 Policy 模块。外部策略只显示注册 ID。用 `arsi recipe inspect <recipe.yaml>` 查看实际绑定。请先审查源码和依赖。查看实际配置、检查、诊断和运行都可能以宿主进程的权限执行模块初始化代码，参见[策略配置](configuration_zh.md)。
 
-写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
+`arsi reflection export review --to ./review-strategy` 默认导出当前生效版本。要导出初始版本、待激活提案等其他版本，用 `--revision` 指定 `arsi reflection list review` 中的 Strategy `revisionID`。导出不会改变生效版本。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }`。目标和凭据由新实验单独提供。
+
+用 `arsi policy check ./review-strategy` 检查可独立使用的目录。如果存在 `config.json`，检查时严格使用其中的配置。没有该文件时，仅在内存中应用初始默认值。如果所需的绑定、配置或资源由 Recipe 提供，请使用 `--recipe`。
+
+共享源码的导出目录包含 `strategy.layout.json`。向 `arsi policy check` 和 `policy.path` 传入顶层目录，以便加载器解析相对导入。导入的 Schema 模块须包含在选中的源码中。Recipe 只写凭据引用，实际值通过环境变量提供。默认安装器要求锁定依赖图，本地依赖也要包含在快照内。使用工作区级包管理器配置需显式授予 `unrestricted` 权限。
+
+可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或首个失败文件，跳过包脚本，测试原始输出不会转给 Agent。临时目录不能隔离宿主访问，请仅运行可信的测试。
 
 ### 交互式 CLI
 
@@ -62,7 +71,7 @@ arsi [通用选项] <命令> [位置参数] [命令选项]
 | `-h, --help`               | 显示帮助并退出。`arsi --help` 显示命令列表，`arsi <command> --help` 显示该命令的参数。                                                                                                    |
 | `--plugin-dir <directory>` | 从指定目录加载自定义插件和 Policy，可重复指定以加载多个扩展目录；详见[插件注册](writing-plugins_zh.md#第二步注册插件)和 [Policy 注册与 Recipe 配置](writing-policies_zh.md#注册-policy)。 |
 
-交互式终端默认每秒刷新一次进度行。并发训练按编号显示各次运行的进度，单题结果逐行输出。评测完成时显示可用的 `meanReward`。Agent 的轮次和工具调用详情保留在调试日志中。
+交互式终端默认每秒刷新一次进度行。调用会显示最内层的 Step 名称（如有）。并发训练按编号显示各次运行的进度，单题结果逐行输出。摘要按 Session 首次出现的顺序分组展示选版结果。评测完成时显示可用的 `meanReward`。Agent 的轮次和工具调用详情保留在调试日志中。
 
 工作台以及 `debug`、`trace` 级别会显示详细日志和错误堆栈。可重复指定 `--log-level`，用 `cli.runtime=trace` 这样的点分隔类别覆盖模块级别。`ARSI_LOG_LEVEL` 设置全局级别，`ARSI_LOG_LEVELS` 设置以逗号分隔的类别覆盖。相同设置以 CLI 参数为准。
 
@@ -73,9 +82,9 @@ arsi [通用选项] <命令> [位置参数] [命令选项]
 | 命令        | 选项                   | 说明                                                |
 | ----------- | ---------------------- | --------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | 指定实验 ID；新实验省略时自动生成，续跑时必须提供。 |
-| `run`       | `--resume`             | 用传入的 Recipe 继续已有实验，必须同时提供 `--id`。 |
+| `run`       | `--resume`             | 从实验快照恢复，必须提供 `--id`。                   |
 | `dashboard` | `--port <port>`        | 指定监听端口，默认 `4317`，取值范围为 `1`–`65535`。 |
-| `dashboard` | `--public-read-only` | 以公开只读模式监听全部 IPv4 接口。 |
+| `dashboard` | `--public-read-only`   | 以公开只读模式监听全部 IPv4 接口。                  |
 
 ## 校验与启动
 
@@ -97,11 +106,13 @@ arsi list
 arsi show terminal-skills-01
 ```
 
+工作台展示最近保存的 `ctx.reportProgress` 值。写入期间收到多次更新时，Runtime 只保留最新一条待写入的进度。安全点无需等待进度写入。用于恢复的状态应通过检查点保存。
+
 ## 读取结果与证据
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
-启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。
+启用[独立验收](configuration_zh.md#独立验收)后，`official.status` 表示最终验收的结果（`not-run`、`failed` 或 `succeeded`）。`official.candidateRef` 标明提交的候选，`official.reports` 记录各次验收的证据或失败原因。只有证据完整的验证和测试才有 `official.score` 和 `official.testScore`。验收保留 Policy 的选择。Recipe 的 `delivery` 仍单独通过 `finalMeasurement` 显示 `verified` 或 `unmet`。
 
 实验记录和制品保存在 `.rsi/experiments/<experiment-id>/`，请备份整个目录。旧格式实验可用原版本续跑，或换用新 ID 重新运行。
 
@@ -146,25 +157,21 @@ arsi show terminal-skills-01
 
 - 在运行 CLI 的终端按一次 Ctrl+C 会请求取消，并让 CLI 继续清理。如果 CLI 仍在运行，再按一次 Ctrl+C 可强制退出。
 
-继续失败、取消或中断的实验时，沿用工作区、实验 ID 和所需扩展，并提供当前的 Recipe。
+继续失败、取消或中断的实验时，沿用工作区、实验 ID 和所需扩展。保存实验定义后，恢复时无需原 Recipe、Strategy 目录或业务资源源文件。如需调整预算，可传入 Recipe，Runtime 会校验固定设置并保留已记录用量。若初始化在保存实验定义前失败，仍需提供 Recipe 重试。
 
 ```sh
-arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
+arsi run --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。Memory 查询使用实验绑定的经验库版本和授权历史。恢复时先检查保存的工具范围再复用结果。
+恢复实验要求 Strategy 已封存完整配置，且定义锁版本为 `rsi.definition-lock/v4`。早期实验仍可查询。迁移 Strategy 后请使用新实验 ID 运行。
 
-恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
+Runtime 加载已保存的 Strategy 修订和最近一次已发布的检查点，然后[再次调用 `run(ctx)`](writing-policies_zh.md#保存与恢复)。Policy 可以根据保存的状态选择下一步，也可以在新的尝试中继续保存的 Session。采样结果、分支选择和调用顺序都可能变化。先前的调用仍计入用量，新的调用可能重复产生外部影响。
 
-如果 `--resume` 提示定义锁中的运行时演化实现已变更，请使用启动实验时的 RSI 和插件版本，沿用原工作区和实验 ID。
-
-- 清理完成后，使用 `--resume` 恢复 `succeeded` 或 `degraded` 实验，会返回已保存的记录和原有用量。降级实验会保留原因和已有的部分结果。要重新尝试缺失的工作，请用新 ID 启动实验。
-- 恢复 [TS Policy](writing-policies_zh.md#编写-typescript-policy) 时，Runtime 使用锁定的源码和检查点状态，按记录顺序重放未完成段的调用结果。遇到结果未知的调用或不匹配的请求时会停止重放。
-- 对于 YAML Policy，步骤的顺序、ID、类型、嵌套结构和所需的插件 contract ID 需要一致。新的调用按当前注册的输入和输出 schema 校验。
-- Runtime 复用已完成的 YAML Policy 步骤和已提交的结果，用传入的绑定、配置和代码执行未完成的步骤。对于已进入的条件分支、循环迭代和 foreach，会沿用之前选中的分支、迭代或条目。重试的插件调用使用新的尝试目录，并重新获取实例。
-- 若 Policy 直接调用 Agent 的步骤已保存调用回执，但尚未保存步骤检查点，恢复时会重新执行准入。获准的请求和 Agent 绑定都匹配时，复用回执和原有用量。请求或绑定发生变化时，重新执行一次调用。
-- 重试保留已记录的用量和原始开始时间。如果实验耗尽预算，可以修改 Recipe 中的预算。
-- 实验锁释放或过期后，Runtime 会归档上次的调用收据和未确认的清理记录，再重试未完成的调用。恢复时会复用匹配的已封存 Agent 交付结果，沿用原调用的操作用量。若 Agent 执行结果仍然未知，同一业务步骤不能再次调用模型。其他外部操作在重试时可能重复执行。
+- 保留原有的依赖安装权限、验收协议、系统插件及其依赖的 Agent。恢复时需要提供当前生效版本使用的已注册业务插件。仅旧版本使用的扩展可以省略。Memory 使用实验绑定的经验库版本和授权历史。
+- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。Runtime 会加载指定目录，并在切换前检查新版本能否使用已保存的状态。
+- 恢复时可以复用匹配的已封存 Agent 交付结果和原有用量。若 Agent 执行结果未知，需先核实原操作的结果，才能再次请求模型。
+- 重试保留已记录的用量和原始开始时间。若实验耗尽预算，可以增加 Recipe 中的预算。
+- 清理完成后，恢复 `succeeded` 或 `degraded` 实验会返回已保存的记录和原有用量。需要继续执行新工作的，请新建实验。
 
 ## 清理实验资源
 
@@ -204,7 +211,7 @@ node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
 - `proposals` 和 `repairs` 分别统计逻辑提案、修复次数以及其中实际创建候选的次数。
 - `agentCalls` 按生成、修复、诊断、总结、Memory 和 Reflection 分组。每个阶段列出调用次数、后端返回的不同会话 ID 数、未返回会话 ID 的调用次数及已知耗时之和。
 - `profiles` 记录设备采样的调用次数和耗时。
-- `metricsRounds` 逐轮统计顶层 Policy 调用总数、有计时记录的调用数及其耗时之和。脚本根据已保存的输出或检查点判断每轮是否已提交。耗时或提交状态为 null 表示缺少相应的记录。
+- `metricsRounds` 逐轮统计顶层 Policy 调用总数、有计时记录的调用数及其耗时之和。脚本从指标阶段的调用中读取 `input.round`。未标记轮次的调用只在所属 Session 对应唯一轮次时计入该轮。在其他 Session 中重试同一轮的调用也会合并统计。脚本根据已保存的输出或检查点判断每轮是否已提交。耗时或提交状态为 null 表示缺少相应的记录。
 
 耗时排除续跑之间的等待时间。各阶段可能重叠，演进调用单独统计。脚本使用每个逻辑调用当前保存的回执，排除已被替换的重试记录和 Agent 未记录的内部模型请求。
 
@@ -217,6 +224,10 @@ arsi dashboard --port <端口号>
 运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词、Agent 轨迹和[项目经验库](memory_zh.md#浏览和编辑项目经验库)的内容，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，省略项目经验库中的本机依据引用，并停用本地文件变更预览。
 
 从已有 `.rsi/` 的实验工作区运行。浏览已保存的记录无需安装原实验的插件或配置模型密钥。工作台展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
+
+在 **Strategy execution** 查看生效版本、待激活版本、激活决定和算法进度。可在 Calls 和 Measurements 按 Session 筛选相关记录。选择一次 Session 尝试，查看已记录的 Step，点击业务调用可进入详情。展开 Reflection 记录可查看变更文件或失败原因。在 **Evolution** 选择策略提案可查看激活状态。与 `arsi reflection evidence` 一样，业务调用按修订内容分组，同一版本多次激活的调用会一起展示。交付记录表示插件已收到调用，可检查输出确认某项变更是否实际生效。工作台只读取已保存的事实，历史实验缺少执行信息时会明确提示。
+
+Runtime 按操作 ID 追踪每个已提交的提案。提交后即使 Agent 的最终答复失败，提案仍保持待激活状态。后续决定会记录已激活（`activated`）、已拒绝（`rejected`），或因手动替换或回滚而失效（`superseded`）。即使多个提案的文件内容相同，工作台也只将确认激活的提案计入生效次数。
 
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 
@@ -233,9 +244,9 @@ arsi dashboard --port <端口号>
 
 ## 排障
 
-| 现象                                   | 检查事项                                                                                                                     |
-| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
-| 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
-| 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
-| Memory 或 Reflection 更新被拒绝 | 检查记录的原因、预算和证据权限。失败的整理不推进成功快照。Reflection 继续使用先前修订。取消实验或耗尽实验级预算仍会停止执行。 |
+| 现象                                   | 检查事项                                                                                                                                                                                                                                              |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                                                                                                                                          |
+| 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。                                                                                                                      |
+| 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                                                                                                                                                    |
+| Memory 或 Reflection 更新被拒绝        | 检查记录的原因、预算和证据权限。失败的整理不推进成功快照。Reflection 继续使用先前修订。剩余操作额度不足以启动新一轮整理或演化时，Runtime 会跳过该轮。过程中触及操作上限也会保留已完成的 Policy 工作。后续业务调用仍受上限约束，取消实验仍会停止执行。 |

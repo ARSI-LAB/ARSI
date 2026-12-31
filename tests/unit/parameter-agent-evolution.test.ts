@@ -22,7 +22,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import {
   applicationContract,
@@ -61,7 +61,10 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       'Revised method: distinguish graph coverage from batch capacity.';
     const reflectionGoal = customized
       ? '# Scenario reflection goal'
-      : '# Improve the selected plugin resources';
+      : await readFile(
+          'src/plugins/reflection-agent/goals/generic/prompt.md',
+          'utf8',
+        );
     const events: string[] = [];
     let proposals = 0;
     let memories = 0;
@@ -161,13 +164,19 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
               ),
             );
             const instructions = await readFile(join(cwd, 'AGENTS.md'), 'utf8');
-            if (string(request.message).includes(reflectionGoal)) {
+            if (metadata.evidenceIndex) {
               reflections++;
-              const names = Array.isArray(request.tools)
-                ? request.tools.map((tool) => object(tool).name)
-                : [];
-              assert.ok(names.includes('session_query'));
-              assert.ok(!names.includes('write_session_note'));
+              const message = string(request.message);
+              assert.ok(message.includes(reflectionGoal.trim()));
+              assert.match(instructions, /context\/runtime-api\.md/);
+              const reference = await readFile(
+                join(cwd, 'context/runtime-api.md'),
+                'utf8',
+              );
+              assert.match(reference, /ctx\.safePoint\(\)/);
+              assert.ok(!instructions.includes(reference.trim()));
+              assert.ok(!message.includes(reference.trim()));
+              assert.deepEqual(request.capture, ['candidate']);
               events.push('reflection');
               assert.equal(
                 metadata.evidenceView,
@@ -181,25 +190,28 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
                 /proposer/,
               );
               assert.ok(Array.isArray(request.tools));
-              assert.deepEqual(
-                request.tools
-                  .map((tool) => object(tool).name)
-                  .filter((name) => String(name).startsWith('policy_'))
-                  .sort(),
-                ['policy_diff', 'policy_inspect', 'policy_validate'],
-              );
-              assert.ok(
-                Array.isArray(request.tools) &&
-                  request.tools.some(
-                    (tool) => object(tool).name === 'session_query',
-                  ),
-              );
+              const names = request.tools.map((tool) => object(tool).name);
+              for (const tool of [
+                'checkStrategy',
+                'diffStrategy',
+                'submitStrategy',
+              ])
+                assert.ok(names.includes(tool), tool);
               if (reflections !== 1)
                 return { text: 'No further prompt changes' };
-              await writeFile(
-                join(cwd, 'candidate/resources/proposer/prompt'),
-                revisedPrompt,
-              );
+              const entry = string(object(metadata.editConstraints).entry);
+              const strategy = join(cwd, 'candidate', dirname(entry));
+              const file = join(strategy, 'config.json');
+              const settings = object(JSON.parse(await readFile(file, 'utf8')));
+              const bindings = object(settings.bindings);
+              const proposer = object((bindings.proposer ??= {}));
+              object((proposer.config ??= {})).prompt = './revised.md';
+              await writeFile(join(strategy, 'revised.md'), revisedPrompt);
+              await writeFile(file, JSON.stringify(settings));
+              for (const tool of ['checkStrategy', 'submitStrategy']) {
+                const checked = object(await ctx.callAgentTool(tool, {}));
+                assert.equal(checked.ok, true, JSON.stringify(checked));
+              }
               return { text: 'Improve hypothesis discrimination' };
             }
             proposals++;
@@ -219,7 +231,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
               const prior = object(
                 await ctx.callAgentTool('session_query', {}),
               );
-              assert.ok(Array.isArray(prior.items) && prior.items.length);
+              assert.ok(Array.isArray(prior.items));
               const published = object(
                 await ctx.callAgentTool('global_query', {}),
               );
@@ -228,9 +240,14 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
                 [],
                 'The experiment keeps its startup version.',
               );
+              const records =
+                await runtime.manager.facts.list('evolution-runs');
               assert.match(
                 instructions,
                 /Revised method: distinguish graph coverage/,
+                JSON.stringify(
+                  records.map((r) => [r.kind, r.status, r.reason]),
+                ),
               );
             }
             await writeFile(
@@ -255,13 +272,13 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       'Research supported configuration changes.',
     );
     await mkdir(join(root, 'scene'));
-    await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
     if (customized) {
+      await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
       await writeFile(
         join(root, 'scene/memory.yaml'),
         JSON.stringify({
           evidence: { view: 'training-summary' },
-          trigger: { on: 'loop', every: 1 },
+          trigger: { on: 'session-completed', every: 1 },
           implementation: {
             config: { agentRef: 'agent' },
           },
@@ -270,10 +287,9 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       await writeFile(
         join(root, 'scene/reflection.yaml'),
         JSON.stringify({
-          trigger: { every: 1 },
+          trigger: { on: 'session-completed', every: 1 },
           goal: './reflection.md',
           evidence: { view: 'training-summary' },
-          targets: { include: { proposer: ['prompt'] } },
           implementation: { config: { agentRef: 'agent' } },
         }),
       );
@@ -282,8 +298,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       await writeFile(
         join(root, 'scene/reflection.yaml'),
         JSON.stringify({
-          trigger: { every: 1 },
-          targets: { include: { proposer: ['prompt'] } },
+          trigger: { on: 'session-completed', every: 1 },
         }),
       );
     const recipe = join(root, 'recipe.json');
@@ -343,6 +358,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     assert.equal(Array.isArray(output.trials) && output.trials.length, 3);
     assert.equal(Object.hasOwn(output, 'memoryRef'), false);
     assert.notEqual(output.candidateRef, output.baselineCandidateRef);
+    const reports = await runtime.manager.facts.list('evolution-runs');
     assert.deepEqual(
       events,
       customized
@@ -379,6 +395,9 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
             'reflection',
             'memory',
           ],
+      JSON.stringify(
+        reports.map((item) => [item.kind, item.status, item.reason]),
+      ),
     );
     assert.equal(
       await readFile(join(root, 'propose.md'), 'utf8'),
@@ -392,8 +411,14 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     );
     assert.ok(initial);
     const subsequent = proposerCalls.filter((call) => call !== initial);
-    assert.notEqual(initial.revisionRef, subsequent[0]!.revisionRef);
-    assert.equal(subsequent[0]!.revisionRef, subsequent[1]!.revisionRef);
+    assert.notEqual(
+      initial.policyRevisionRef,
+      subsequent[0]!.policyRevisionRef,
+    );
+    assert.equal(
+      subsequent[0]!.policyRevisionRef,
+      subsequent[1]!.policyRevisionRef,
+    );
     const runs = (await runtime.manager.facts.list('evolution-runs')).filter(
       (run) => run.kind === 'memory',
     );
@@ -402,20 +427,11 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       assert.ok(runs.some((run) => run.status === 'no-change'));
     } else assert.equal(runs.length, 1);
     assert.ok(runs.some((run) => run.status === 'updated'));
-    const sessions = join(
-      runtime.manager.directory,
-      'experiments/evolution/memory/sessions/default',
-    );
-    const index = await readFile(join(sessions, 'index.md'), 'utf8');
-    assert.equal(index.match(/\| ReflectionMemory \|/g)?.length, 1);
-    assert.match(index, /ReflectionMemory \| R1 .*proposer/);
-    const { refs } = JSON.parse(
-      await readFile(join(sessions, 'refs.json'), 'utf8'),
-    );
-    assert.deepEqual(refs.R1, {
-      type: 'revision',
-      revisionRef: subsequent[0]!.revisionRef,
-    });
+    assert.equal(new Set(proposerCalls.map((c) => c.sessionId)).size, 4);
+    const submitted = (
+      await runtime.manager.facts.list('evolution-runs')
+    ).filter((r) => r.kind === 'reflection' && r.status === 'submitted');
+    assert.equal(submitted.length, 1);
     assert.equal(
       calls.filter(
         (call) =>
@@ -439,17 +455,6 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       resume: true,
     });
     assert.deepEqual(resumed.output, result.output);
-    if (customized) {
-      const revision = string(subsequent[0]!.revisionRef);
-      assert.equal(
-        (await runtime.manager.snapshots('reflection').apply(revision)).status,
-        'applied',
-      );
-      assert.equal(
-        await readFile(join(root, 'propose.md'), 'utf8'),
-        revisedPrompt,
-      );
-    }
     assert.equal(
       (await runtime.manager.facts.list('calls')).length,
       calls.length,

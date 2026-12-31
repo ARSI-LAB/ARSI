@@ -15,31 +15,17 @@
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, rm } from 'node:fs/promises';
-import { parse, stringify } from 'yaml';
+import { rm } from 'node:fs/promises';
 import { createRuntime } from '../../src/runtime/context.js';
 import { object } from '../../src/shared/json.js';
-import {
-  prepareOperatorFixture,
-  registerOperatorFixturePolicies,
-} from '../fixtures/operator-sdk/setup.js';
+import { prepareOperatorFixture } from '../fixtures/operator-sdk/setup.js';
 
 useOperatorSdkTestEnvironment();
 
 test('SDK baseline evaluates the unchanged source twice without any Agent binding and resumes without new effects', async (t) => {
   const fixture = await prepareOperatorFixture();
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
-  const recipe = object(parse(await readFile(fixture.recipePath, 'utf8')));
-  recipe.policy = {
-    id: 'test.operator-evaluation',
-    config: { caseIds: ['fixed'] },
-  };
-  const bindings = object(recipe.bindings);
-  delete bindings.agent;
-  delete bindings.proposer;
-  await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
-  registerOperatorFixturePolicies(runtime.registry, fixture.root);
   t.after(() => runtime.dispose());
   await runtime.manager.run(fixture.recipePath, { id: 'baseline' });
   const experiment = await runtime.manager.get('baseline');

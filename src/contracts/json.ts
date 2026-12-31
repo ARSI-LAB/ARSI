@@ -23,3 +23,15 @@ export interface JsonObject {
   [key: string]: JsonValue;
 }
 export type JsonSchema = boolean | JsonObject;
+
+/** Narrow JSON without copying so updates to Policy state persist. */
+export function jsonObject(value: JsonValue): JsonObject {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Expected a Policy object');
+  return value;
+}
+
+export function jsonArray(value: JsonValue): JsonValue[] {
+  if (!Array.isArray(value)) throw new Error('Expected a Policy array');
+  return value;
+}

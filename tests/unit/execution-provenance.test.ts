@@ -29,9 +29,8 @@ import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { object, string } from '../../src/shared/json.js';
-import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
 
-test('Manager loop candidates retain their producer paths through child application calls and label their rounds', async (t) => {
+test('Strategy candidates retain their Session and nested Step provenance through Application commits', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-execution-provenance-'));
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: root });
@@ -104,45 +103,28 @@ test('Manager loop candidates retain their producer paths through child applicat
       };
     },
   });
-  const proposal = {
-    id: 'propose',
-    type: 'invoke',
-    use: 'proposer',
-    with: { parent: '${{ application.initialCandidate }}' },
-  };
   await writeFile(
-    join(root, 'policy.yaml'),
-    stringify({
-      schemaVersion: 'rsi.policy/v1',
+    join(root, 'policy.ts'),
+    `export default {
       id: 'test.policy',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { proposer: { contract: proposerContract.id } },
-      steps: [
-        {
-          id: 'rounds',
-          type: 'loop',
-          maxIterations: 2,
-          steps: [structuredClone(proposal)],
-        },
-        {
-          id: 'other',
-          type: 'loop',
-          maxIterations: 1,
-          steps: [
-            {
-              id: 'inner',
-              type: 'loop',
-              maxIterations: 2,
-              steps: [structuredClone(proposal)],
-            },
-          ],
-        },
-      ],
-      output: {},
-    }),
+      require: { proposer: '${proposerContract.id}' },
+      async run(ctx) {
+        const propose = () =>
+          ctx.step('propose', () =>
+            ctx.invoke('proposer', {
+              parent: ctx.application.initialCandidate,
+            }),
+          );
+        for (let i = 0; i < 2; i++)
+          await ctx.session.run('search', propose);
+        await ctx.session.run('other', async () => {
+          for (let i = 0; i < 2; i++) await ctx.step('inner', propose);
+        });
+        return {};
+      },
+    };`,
   );
-  registry.registerPolicy('test.policy', join(root, 'policy.yaml'));
+  registry.registerPolicy('test.policy', root);
   const recipe = join(root, 'recipe.yaml');
   await writeFile(
     recipe,
@@ -162,27 +144,28 @@ test('Manager loop candidates retain their producer paths through child applicat
   const queries = new ObservationQueries(manager.facts, manager.artifactsFor);
   const candidates = (await queries.candidates('test')).items;
   const calls = (await queries.calls('test')).items;
-  const labels = buildRoundLabels(candidates, calls, []);
-  for (const [path, label] of [
-    ['steps/rounds/iteration-0/propose', 'Round 1'],
-    ['steps/rounds/iteration-1/propose', 'Round 2'],
-    ['steps/other/iteration-0/inner/iteration-0/propose', 'Round 1 / Round 1'],
-    ['steps/other/iteration-0/inner/iteration-1/propose', 'Round 1 / Round 2'],
-  ]) {
-    const producer = calls.find((call) => call.path === path);
-    assert.ok(producer, path);
-    const output = object(
-      (await manager.facts.read('calls', producer.callId)).output,
-    );
+  const proposals = calls.filter((call) => call.bindingId === 'proposer');
+  assert.equal(proposals.length, 4);
+  const sessions = new Set<string>();
+  for (const producer of proposals) {
+    const path = string(producer.path);
+    const record = await manager.facts.read('calls', producer.callId);
+    assert.equal(producer.sessionId, record.sessionId);
+    assert.deepEqual(producer.stepPath, record.stepPath);
+    sessions.add(string(producer.sessionId));
+    assert.ok(Array.isArray(record.stepPath));
+    assert.ok(['propose', 'inner/propose'].includes(record.stepPath.join('/')));
+    assert.ok(path.startsWith('steps/' + record.stepPath.join('/') + '/'));
+    const output = object(record.output);
     const candidate = candidates.find(
       (entry) => entry.ref === output.candidateRef,
     );
     assert.ok(candidate, path);
     assert.equal(candidate.originPath, path);
-    assert.equal(labels.candidate(candidate.ref), label);
     const child = calls.find((call) => call.parentCallId === producer.callId);
     assert.equal(child?.path, producer.callId);
   }
+  assert.equal(sessions.size, 3);
   assert.equal(candidates.length, 5);
   assert.equal(
     candidates.find((entry) => entry.parentRef === null)?.originPath,

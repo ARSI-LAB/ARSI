@@ -285,6 +285,7 @@ export class HistoryIndex {
         )
           this.initialization = attempt;
         if (
+          receipt.strategyCall !== true &&
           receipt.parentCallId === 'root' &&
           typeof receipt.path === 'string' &&
           receipt.path.startsWith('steps/')

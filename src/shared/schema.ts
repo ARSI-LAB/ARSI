@@ -20,6 +20,7 @@ const ajv = new Ajv.default({
   strict: false,
   useDefaults: true,
 });
+const resolved = new Ajv.default({ allErrors: true, strict: false });
 /** A valid Schema rejected a value. Schema compilation errors propagate separately. */
 export class SchemaValidationError extends Error {}
 export function validateSchemaDefinition(
@@ -33,15 +34,22 @@ export function compileSchema(
   schema: JsonSchema,
   label: string,
 ): (value: unknown) => void {
+  return compile(ajv, schema, label);
+}
+function compile(
+  compiler: typeof ajv,
+  schema: JsonSchema,
+  label: string,
+): (value: unknown) => void {
   const existing =
     typeof schema === 'object' && typeof schema.$id === 'string'
-      ? ajv.getSchema(schema.$id)
+      ? compiler.getSchema(schema.$id)
       : undefined;
   if (existing && digest(existing.schema) !== digest(schema))
     throw new Error(
       `Conflicting Schema identity: ${typeof schema === 'object' ? schema.$id : ''}`,
     );
-  const check = existing ?? ajv.compile(schema);
+  const check = existing ?? compiler.compile(schema);
   return (value) => {
     if (check(value)) return;
     const errors = check.errors?.map((error) =>
@@ -52,7 +60,7 @@ export function compileSchema(
           }
         : error,
     );
-    throw new SchemaValidationError(`${label}: ${ajv.errorsText(errors)}`);
+    throw new SchemaValidationError(`${label}: ${compiler.errorsText(errors)}`);
   };
 }
 export function validate(
@@ -63,13 +71,23 @@ export function validate(
   compileSchema(schema, label)(value);
 }
 
+/** Configurations recorded in a Revision are complete. Validation must never inject defaults. */
+export function validateResolved(
+  schema: JsonSchema,
+  value: unknown,
+  label: string,
+): void {
+  compile(resolved, schema, label)(value);
+}
+
 /** The caller owns the Schema/type pairing; validation fills defaults on an owned copy. */
 export function parseConfig<C extends JsonObject>(
   schema: JsonSchema,
   value: unknown,
   label = 'plugin config',
+  check: typeof validateResolved = validate,
 ): C {
   const config: unknown = structuredClone(value);
-  validate(schema, config, label);
+  check(schema, config, label);
   return config as C;
 }

@@ -18,36 +18,22 @@ import { join } from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import { compileTypescript } from '../../src/runtime/policy/typescript-compiler.js';
 import { createRuntime, Recipe } from '../../src/index.js';
 import { checkPolicyCases } from '../../src/entries/cli/policy-cases.js';
 import { readYaml } from '../../src/shared/yaml.js';
 
-test('paired repeats rejects comparison drift within each split and keeps splits separate', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'arsi-pairs-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(
-    join(root, 'package.json'),
-    JSON.stringify({
-      name: 'arsi',
-      type: 'module',
-      exports: { './policy': './sdk.ts' },
-    }),
+test('paired repeats rejects comparison drift within each split and keeps splits separate', async () => {
+  const { default: policy } = await import(
+    '../../skills/arsi/assets/policies/harness/paired-repeats/policy.ts'
   );
-  await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
-  const file = join(root, 'policy.ts');
-  await cp(
-    'skills/arsi/assets/policies/harness/paired-repeats/policy.ts',
-    file,
-  );
-  compileTypescript(await readFile(file, 'utf8'));
-  const { default: policy } = await import(pathToFileURL(file).href);
   async function run(driftAt) {
     const records = new Map();
     const ctx = {
       config: { tasks: 'dev', heldOut: 'test', goal: 'Improve', minLift: 0.05 },
       application: { initialCandidate: 'base' },
-      checkpoint: (name, state) => ({ state }),
+      state: structuredClone(policy.state),
+      checkpoint: async () => {},
+      session: { run: (_name, fn) => fn() },
       async invoke(binding, input) {
         if (binding === 'proposer')
           return { status: 'created', candidateRef: 'edit-' + records.size };
@@ -79,10 +65,7 @@ test('paired repeats rejects comparison drift within each split and keeps splits
         return { candidateFeasible: true, candidateValue: after.score };
       },
     };
-    let result;
-    do {
-      result = await policy.run(ctx, result?.state);
-    } while (result.state && records.size <= 21);
+    const result = await policy.run(ctx);
     return result.decision;
   }
   assert.equal(await run(), 'confirmed');
@@ -169,7 +152,7 @@ async function policyCaseFixture(t) {
     pluginDirectories: [join(root, 'extension')],
   });
   t.after(() => runtime.dispose());
-  const recipePath = join(root, 'recipe-ts.yaml');
+  const recipePath = join(root, 'recipe.yaml');
   const file = join(root, 'policy-cases.yaml');
   const check = async () => {
     const recipe = await Recipe.load(recipePath, runtime.registry);
@@ -194,11 +177,11 @@ test('Policy cases verify delivered measurements even when expectations only nam
   recipe.bindings = { evaluator: recipe.bindings.evaluator };
   recipe.policy.config = {};
   await writeFile(
-    join(root, 'policy.ts'),
+    join(root, 'policy/policy.ts'),
     `
     import { definePolicy } from 'arsi/policy';
     export default definePolicy({
-      id: 'policy.delivery',
+      id: 'policy.skill-search',
       require: { evaluator: 'contract.agentbench' },
       async run(ctx) {
         const measure = (candidateRef: string) =>
@@ -242,7 +225,7 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
   const recipe = await readYaml(recipePath);
   // Identical evaluator settings may have different binding names.
   recipe.bindings.control = structuredClone(recipe.bindings.evaluator);
-  const policy = join(root, 'policy.ts');
+  const policy = join(root, 'policy/policy.ts');
   await writeFile(
     policy,
     (await readFile(policy, 'utf8'))
@@ -317,26 +300,11 @@ test('Policy cases exercise the selected objective, constraints and strict cutof
   );
 });
 
-test('adaptive and reliability examples resume within their caps and only diagnose volatile development runs', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'arsi-repeats-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await writeFile(
-    join(root, 'package.json'),
-    JSON.stringify({
-      name: 'arsi',
-      type: 'module',
-      exports: { './policy': './sdk.ts' },
-    }),
-  );
-  await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
+test('adaptive and reliability examples resume within their caps and only diagnose volatile development runs', async () => {
   for (const name of ['adaptive-repeats', 'reliability-guided-search']) {
-    const file = join(root, name + '.ts');
-    await cp(
-      'skills/arsi/assets/policies/harness/' + name + '/policy.ts',
-      file,
+    const { default: policy } = await import(
+      '../../skills/arsi/assets/policies/harness/' + name + '/policy.ts'
     );
-    const { declaration } = compileTypescript(await readFile(file, 'utf8'));
-    const { default: policy } = await import(pathToFileURL(file).href);
     const reliability = name.startsWith('reliability');
     for (const scenario of ['stable', 'volatile', 'ineligible']) {
       const volatile = scenario !== 'stable';
@@ -353,7 +321,11 @@ test('adaptive and reliability examples resume within their caps and only diagno
           maxPairs: 3,
         },
         application: { initialCandidate: 'base' },
-        checkpoint: (step, state) => ({ step, state: structuredClone(state) }),
+        state: structuredClone(policy.state),
+        async checkpoint(name) {
+          if (name === 'pilot') throw new Error('pilot committed');
+        },
+        session: { run: (_name, fn) => fn() },
         async invoke(binding, input) {
           if (binding === 'evaluator') {
             assert.deepEqual(input.taskIds, ['dev']);
@@ -406,12 +378,11 @@ test('adaptive and reliability examples resume within their caps and only diagno
           };
         },
       };
-      let result;
-      for (let step = 0; step < 12; step++) {
-        result = await policy.run(ctx, result?.state);
-        if (!result.step) break;
-        assert.ok(declaration.state_schema);
-      }
+      await assert.rejects(policy.run(ctx), /pilot committed/);
+      const result = await policy.run({
+        ...ctx,
+        state: structuredClone(ctx.state),
+      });
       assert.equal(result.candidateRef, blocked ? 'base' : 'edit');
       assert.equal(result.decision, 'development-only');
       assert.equal(proposals, 1);

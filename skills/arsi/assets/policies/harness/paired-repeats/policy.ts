@@ -33,7 +33,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', heldOut: '', goal: '', minLift: 0.1 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const parse = (ids: string) => ids.split(',').map((id) => id.trim());
     const tasks = parse(ctx.config.tasks);
     const heldOut = ctx.config.heldOut.trim() ? parse(ctx.config.heldOut) : [];
@@ -66,19 +67,21 @@ export default definePolicy({
         );
       return { candidateRef, measurementRef, score };
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const pilot: Point[] = [];
       for (let i = 0; i < 3; i++)
         pilot.push(await measure(baseline, tasks, pilot[0]));
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         pilot,
         screens: [],
         next: 0,
         reruns: [],
         development: [],
         confirmation: [],
-      });
+      };
+      await ctx.checkpoint('measured-base');
     }
+    const state = ctx.state.progress;
 
     const directions = [
       'Improve input inspection.',
@@ -86,24 +89,25 @@ export default definePolicy({
       'Improve recovery from tool errors.',
       'Verify the saved deliverable.',
     ];
-    if (state.next < directions.length) {
-      const edit = await ctx.invoke('proposer', {
-        parent: baseline,
-        goal: ctx.config.goal + ' ' + directions[state.next],
-        evidenceRefs: state.pilot.map((p) => p.measurementRef),
+    while (state.next < directions.length) {
+      await ctx.session.run('screened', async () => {
+        const edit = await ctx.invoke('proposer', {
+          parent: baseline,
+          goal: ctx.config.goal + ' ' + directions[state.next],
+          evidenceRefs: state.pilot.map((p) => p.measurementRef),
+        });
+        if (edit.status === 'created') {
+          const ref = edit.candidateRef;
+          if (
+            ref !== baseline &&
+            !state.screens.some((p) => p.candidateRef === ref)
+          )
+            state.screens.push(await measure(ref, tasks, state.pilot[0]));
+        } else if (edit.status !== 'no-change') {
+          throw new Error('Expected a single proposal');
+        }
+        state.next++;
       });
-      if (edit.status === 'created') {
-        const ref = edit.candidateRef;
-        if (
-          ref !== baseline &&
-          !state.screens.some((p) => p.candidateRef === ref)
-        )
-          state.screens.push(await measure(ref, tasks, state.pilot[0]));
-      } else if (edit.status !== 'no-change') {
-        throw new Error('Expected a single proposal');
-      }
-      state.next++;
-      return ctx.checkpoint('screened', state);
     }
 
     const { pilot, screens, development, confirmation } = state;
@@ -121,7 +125,7 @@ export default definePolicy({
     ) {
       for (const p of leaders)
         state.reruns.push(await measure(p.candidateRef, tasks, pilot[0]));
-      return ctx.checkpoint('repeat-leaders', state);
+      await ctx.checkpoint('repeat-leaders');
     }
     const finalists = state.reruns.length
       ? state.reruns.map((p, i) => ({
@@ -170,9 +174,10 @@ export default definePolicy({
         lift: (trial.score - control.score) / control.score,
       };
     };
-    if (development.length < 2) {
-      development.push(await pair(tasks, development.length, pilot[0]));
-      return ctx.checkpoint('development-pair', state);
+    while (development.length < 2) {
+      await ctx.session.run('development-pair', async () => {
+        development.push(await pair(tasks, development.length, pilot[0]));
+      });
     }
     const compare = async (pairs: Pair[]) =>
       ctx.invoke('selector', {
@@ -189,11 +194,12 @@ export default definePolicy({
     if (!heldOut.length)
       return { ...finish('development-only', development[0].trial), dev };
     // No new proposals or early success after opening the held-out split.
-    if (confirmation.length < 4) {
-      confirmation.push(
-        await pair(heldOut, confirmation.length, confirmation[0]?.control),
-      );
-      return ctx.checkpoint('confirmation-pair', state);
+    while (confirmation.length < 4) {
+      await ctx.session.run('confirmation-pair', async () => {
+        confirmation.push(
+          await pair(heldOut, confirmation.length, confirmation[0]?.control),
+        );
+      });
     }
     // Allow rounding at the threshold, e.g. 0.60 to 0.66.
     const held = await compare(confirmation);

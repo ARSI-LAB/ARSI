@@ -24,7 +24,6 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { artifactSelectorDefinition } from '../../src/plugins/selector-artifacts/index.js';
-import { readPolicyDocument } from '../../src/runtime/compiler/document.js';
 import { object, string } from '../../src/shared/json.js';
 import {
   managerFixture,
@@ -105,19 +104,17 @@ test('Harness² reports exhausted anonymous selection and delivers the independe
         },
       },
     },
-    policy: {
-      ...object(await readPolicyDocument(join(policyDirectory, 'policy.yaml'))),
-      id: 'test.policy',
-      defaults: { memory: false, reflection: false },
+    register(registry) {
+      registry.registerPolicy('policy.harness2', policyDirectory);
     },
   });
   t.after(fixture.dispose);
   const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
   const recipe = object(parse(await readFile(recipePath, 'utf8')));
   delete object(recipe.bindings).driver;
-  object(recipe.policy).input = {
-    candidateRef: '${{ application.initialCandidate }}',
-  };
+  recipe.memory = false;
+  recipe.reflection = false;
+  recipe.policy = { id: 'policy.harness2' };
   object(recipe.policy).config = {
     dataset: { taskIds: ['unselected', 'selected'] },
   };

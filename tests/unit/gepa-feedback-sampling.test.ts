@@ -109,7 +109,7 @@ test('coverage-first counts finite parent scores, including zero and no-change, 
   assert.equal(actual.state, expected.state);
 });
 
-test('coverage-first runs ten single-task attempts and restores a pending parent evaluation without replay', async () => {
+test('coverage-first runs ten single-task attempts and resamples only the parent whose result was not delivered', async () => {
   const training = Array.from({ length: 10 }, (_, index) => `train-${index}`);
   const validation = Array.from(
     { length: 5 },
@@ -145,10 +145,18 @@ test('coverage-first runs ten single-task attempts and restores a pending parent
       restartOnResume: true,
     });
     assert.deepEqual(resumed.output, complete.output);
-    assert.deepEqual(resumed.evaluationCalls, complete.evaluationCalls);
-    assert.deepEqual(
+    assert.deepEqual(resumed.evaluationCalls, [
+      ...complete.evaluationCalls.slice(0, 4),
+      ...complete.evaluationCalls.slice(3),
+    ]);
+    const resumedUsage = object(
       (await resumed.manager.get('gepa-runtime')).usage,
+    );
+    const uninterrupted = object(
       (await complete.manager.get('gepa-runtime')).usage,
+    );
+    assert.ok(
+      Number(resumedUsage.operations) > Number(uninterrupted.operations),
     );
     const rounds = Array.isArray(complete.output.rounds)
       ? complete.output.rounds.map((round) => object(round))

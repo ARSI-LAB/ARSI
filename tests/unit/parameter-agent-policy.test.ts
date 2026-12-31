@@ -85,27 +85,12 @@ test('policy.parameter-agent loads default evolution resources with either Refle
       options,
     );
     assert.equal(Boolean(loaded.reflection), reflection);
-    if (reflection) assert.deepEqual(loaded.reflection?.targets, {});
+    if (reflection)
+      assert.equal(loaded.reflection?.trigger.on, 'session-completed');
     const reloaded = await Recipe.fromJSON(loaded.toJSON(), registry, options);
     assert.deepEqual(reloaded.reflection, loaded.reflection);
   }
 
-  await writeFile(
-    join(root, 'reflection.yaml'),
-    JSON.stringify({ targets: { include: { proposer: '*' } } }),
-  );
-  const missingSkill = {
-    ...declaration,
-    reflection: { configFile: './reflection.yaml' },
-    bindings: {
-      ...declaration.bindings,
-      proposer: { config: { skills: ['./missing-skill'] } },
-    },
-  };
-  await assert.rejects(
-    Recipe.fromJSON(missingSkill, registry, options),
-    /skills.*cannot read resource/,
-  );
   declaration.policy.config = { maxTrials: null };
   await assert.rejects(
     Recipe.fromJSON(declaration, registry, options),
@@ -113,7 +98,7 @@ test('policy.parameter-agent loads default evolution resources with either Refle
   );
 });
 
-test('the parameter-agent example authorizes its local tuning prompt, skill and specialist role prompts for Reflection', async (t) => {
+test('the parameter-agent example loads its local tuning prompt, skill and specialist role prompts for Reflection', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -124,7 +109,14 @@ test('the parameter-agent example authorizes its local tuning prompt, skill and 
     ),
   );
   const recipe = await Recipe.load(join(directory, 'recipe.yaml'), registry);
-  const resources = recipe.reflection?.targets.proposer?.resources ?? [];
+  assert.equal(recipe.reflection?.trigger.on, 'session-completed');
+  const resources = [
+    '/prompt',
+    '/skills/0',
+    '/subagents/0/prompt',
+    '/subagents/1/prompt',
+    '/subagents/2/prompt',
+  ];
   assert.deepEqual(
     Object.fromEntries(
       resources.map((pointer) => [

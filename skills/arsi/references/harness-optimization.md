@@ -78,7 +78,7 @@ See [evaluation stability](evaluation-stability.md) for applicability, configura
 
 ## Adapt a file
 
-Copy the relevant file into the experiment workspace or write a fresh one. Set `policy.file` and supply `policy.config.goal` and `policy.config.tasks` (comma-separated unique development task IDs). Set a positive integer `rounds` for the five iterative examples. Fixed-stage examples omit it. For paired repeats check `policy.config.minLift`. Leave `policy.config.heldOut` empty if Memory or Reflection can receive measurements.
+Copy the relevant file into the experiment workspace or write a fresh one. Set `policy.path` and supply `policy.config.goal` and `policy.config.tasks` (comma-separated unique development task IDs). Set a positive integer `rounds` for the five iterative examples. Fixed-stage examples omit it. For paired repeats check `policy.config.minLift`. Leave `policy.config.heldOut` empty if Memory or Reflection can receive measurements.
 
 Bind a single-edit proposer, an AgentBench evaluator and a metric selector under the names in `require`. Supply the Agent and resources required by the chosen plugins. Verify that the proposer can use the referenced evidence. Some single-run examples read a numeric score by comparing a measurement with itself. For grouped statistics use `incumbentMeasurementRefs` instead. They assume a single maximized metric, stop on infeasible or missing scores, and rank scores directly. Replace that logic for minimization, selector thresholds, feasibility recovery or multiple objectives. Adapt proposal handling before using batch mode.
 

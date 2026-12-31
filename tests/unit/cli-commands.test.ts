@@ -204,6 +204,11 @@ test('CLI forwards run options and repeatable global plugin directories', async 
     resolve('recipe.yaml'),
     { id: undefined, resume: false, signal: context.signal },
   ]);
+  await runCommand(['run', '--id', 'experiment', '--resume'], context);
+  assert.deepEqual(run.mock.calls[2].arguments, [
+    '',
+    { id: 'experiment', resume: true, signal: context.signal },
+  ]);
 });
 
 test('CLI preserves errors thrown by command actions', async (t) => {
@@ -352,6 +357,27 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
   assert.deepEqual(await run('reflection', 'list'), [{ id: 'all' }]);
   assert.deepEqual(await run('reflection', 'list', ''), [{ id: 'all' }]);
   assert.deepEqual(await run('reflection', 'list', 'exp'), [{ id: 'exp' }]);
+  t.mock.method(
+    manager,
+    'exportStrategy',
+    async (id: string, to: string, revision?: string) => ({ id, to, revision }),
+  );
+  assert.deepEqual(
+    await run('reflection', 'export', 'exp', '--to', 'current'),
+    { id: 'exp', to: 'current' },
+  );
+  assert.deepEqual(
+    await run(
+      'reflection',
+      'export',
+      'exp',
+      '--revision',
+      'r1',
+      '--to',
+      'historical',
+    ),
+    { id: 'exp', revision: 'r1', to: 'historical' },
+  );
   assert.deepEqual(await run('reflection', 'show', 'rev'), { shown: 'rev' });
   assert.deepEqual(await run('reflection', 'apply', 'rev'), { applied: 'rev' });
   assert.deepEqual(await run('reflection', 'show', 'rev', '--to', 'export'), {
@@ -427,4 +453,76 @@ test('a missing legacy measurement leaves the rest of the summary readable', asy
   });
   await writeFile(path, '{');
   await assert.rejects(show(), SyntaxError);
+});
+
+test('catalog discovery skips module initialization and an explicit directory check runs it', async (t) => {
+  const { context, openRuntime } = commandFixture(t);
+  const { registry } = await openRuntime([]);
+  const directory = await mkdtemp(join(home, 'policy-'));
+  const marker = join(home, 'module-initialized');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+   import {writeFileSync} from 'node:fs';
+   import {definePolicy} from 'arsi/policy';
+   writeFileSync(${JSON.stringify(marker)},'ran');
+   export default definePolicy({id:'test.local',async run(){return {}}});
+ `,
+  );
+  registry.registerPolicy('test.local', directory);
+  const catalog = await runCommand(['list', 'policies'], context);
+  assert.deepEqual(JSON.parse(catalog.stdout!), [{ id: 'test.local' }]);
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
+  const checked = await runCommand(['policy', 'check', directory], context);
+  assert.equal(JSON.parse(checked.stdout!).id, 'test.local');
+  assert.equal(await readFile(marker, 'utf8'), 'ran');
+});
+
+test('standalone Policy checks validate defaults once and require complete, self-contained revision settings', async (t) => {
+  const { context } = commandFixture(t);
+  const directory = await mkdtemp(join(home, 'policy-settings-'));
+  const check = () => runCommand(['policy', 'check', directory], context);
+  const settings = join(directory, 'config.json');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `export default {
+      id: 'test.settings',
+      configSchema: {
+        type: 'object', required: ['trials'],
+        properties: { trials: { type: 'integer', default: 3 } }
+      },
+      bindings: {
+        rank: {
+          id: 'ranker',
+          configSchema: {
+            type: 'object', required: ['prompt'],
+            properties: { prompt: { type: 'string', 'x-rsi-path': 'file', default: 'prompt.md' } }
+          },
+          async execute() { throw new Error('check must not execute plugins'); }
+        }
+      },
+      async run() { throw new Error('check must not run the Policy'); }
+    };`,
+  );
+  await assert.rejects(check(), /rank\/prompt: missing file prompt\.md/);
+  await writeFile(join(directory, 'prompt.md'), 'rank the candidates');
+  assert.equal(JSON.parse((await check()).stdout!).valid, true);
+  await assert.rejects(readFile(settings), { code: 'ENOENT' });
+
+  const save = (policy: object, config: object) =>
+    writeFile(
+      settings,
+      JSON.stringify({
+        policy,
+        bindings: { rank: { plugin: 'local.ranker', config } },
+      }),
+    );
+  await save({}, { prompt: 'prompt.md' });
+  await assert.rejects(check(), /policy\.config.*trials/);
+  await save({ trials: 5 }, {});
+  await assert.rejects(check(), /Binding rank\.config.*prompt/);
+  await save({ trials: 5 }, { prompt: 'missing.md' });
+  await assert.rejects(check(), /rank\/prompt: missing file missing\.md/);
+  await save({ trials: 5 }, { prompt: 'prompt.md' });
+  assert.equal(JSON.parse((await check()).stdout!).valid, true);
 });

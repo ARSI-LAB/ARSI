@@ -25,6 +25,8 @@ type WorkerRuntimeOptions = Pick<
   'rootDirectory' | 'directory' | 'pluginDirectories' | 'homeDirectory'
 >;
 
+const shutdownGraceMs = 10_000;
+
 export interface WorkerRequest {
   native?: RunOptions['native'];
   allowNativeAuthInDocker?: boolean;
@@ -35,6 +37,7 @@ export interface WorkerRequest {
   credentialVariables?: string[];
   config: WatchdogConfig;
   instructions: string;
+  replaceStrategy?: string;
   resume: boolean;
   sourceDigest: string;
   reportReused: boolean;
@@ -119,6 +122,8 @@ export async function runWorker(
   });
   let timer: NodeJS.Timeout | undefined;
   let drainTimer: NodeJS.Timeout | undefined;
+  let handoffTimer: NodeJS.Timeout | undefined;
+  let stalled: string | undefined;
   let business = false;
   let terminal: string | undefined;
   let outcome: WorkerResult | undefined;
@@ -126,7 +131,7 @@ export async function runWorker(
   const abort = (): void => {
     if (child.connected) child.send({ type: 'cancel' }, () => {});
     else child.kill('SIGTERM');
-    timer ??= setTimeout(() => child.kill('SIGKILL'), 10_000);
+    timer ??= setTimeout(() => child.kill('SIGKILL'), shutdownGraceMs);
     timer.unref();
   };
   const forceStop = (): void => {
@@ -158,6 +163,23 @@ export async function runWorker(
           case 'business':
             business = true;
             break;
+          case 'handoff': {
+            clearTimeout(handoffTimer);
+            if (msg.active !== true) break;
+            const wait =
+              typeof msg.cleanupMs === 'number'
+                ? msg.cleanupMs
+                : shutdownGraceMs;
+            // A blocked JS worker cannot run a timer or process cancellation.
+            // Exit, never the deadline itself, releases execution ownership.
+            handoffTimer = setTimeout(() => {
+              if (child.kill('SIGKILL'))
+                stalled =
+                  'Strategy handoff did not finish within ' + wait + ' ms';
+            }, wait);
+            handoffTimer.unref();
+            break;
+          }
           case 'terminal':
             terminal = string(msg.status);
             break;
@@ -189,14 +211,15 @@ export async function runWorker(
         accept({
           business,
           terminal,
-          outcome: outcome ?? {
+          outcome: (stalled ? undefined : outcome) ?? {
             status: 'crashed',
             code,
             signal,
             error:
+              stalled ??
               'ARSI process exited ' +
-              (signal ?? code) +
-              (stderr ? '\n' + stderr : ''),
+                (signal ?? code) +
+                (stderr ? '\n' + stderr : ''),
           },
         });
       // Normally close drains the final IPC messages and stderr. A descendant
@@ -204,6 +227,7 @@ export async function runWorker(
       child.once('close', finish);
       child.once('exit', (code, exitSignal) => {
         process.off('exit', forceStop);
+        clearTimeout(handoffTimer);
         drainTimer = setTimeout(() => finish(code, exitSignal), 150);
       });
       child.send(request, (failure) => {
@@ -216,5 +240,6 @@ export async function runWorker(
     child.stderr?.destroy();
     clearTimeout(timer);
     clearTimeout(drainTimer);
+    clearTimeout(handoffTimer);
   }
 }

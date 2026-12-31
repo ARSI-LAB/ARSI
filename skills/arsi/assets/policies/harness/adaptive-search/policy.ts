@@ -32,7 +32,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', goal: '', rounds: 3 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const tasks = ctx.config.tasks.split(',').map((id) => id.trim());
     if (
       !ctx.config.goal.trim() ||
@@ -80,39 +81,44 @@ export default definePolicy({
         throw new Error('Expected a single proposal');
       return edit.candidateRef;
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const baseline = await measure(ctx.application.initialCandidate);
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         baseline,
         best: baseline,
         round: 0,
         stalls: 0,
         losses: [],
+      };
+      await ctx.checkpoint('measured-base');
+    }
+    const state = ctx.state.progress;
+    while (state.round < ctx.config.rounds) {
+      const stop = await ctx.session.run('search', async () => {
+        // Switch from refinement to a restart after repeated losses or unchanged proposals.
+        const restart = state.stalls >= 2;
+        const parent = restart ? state.baseline : state.best;
+        const ref = await propose(
+          parent,
+          restart
+            ? 'Restart from scratch with a new mechanism. Avoid the failed hypotheses in the traces.'
+            : 'Refine the strongest behavior. Use the recent failures to choose a targeted repair.',
+          [state.best, ...state.losses],
+        );
+        const trial = ref ? await measure(ref) : null;
+        if (trial && trial.score > state.best.score) {
+          state.best = trial;
+          state.stalls = 0;
+          state.losses = [];
+        } else {
+          state.stalls = restart ? 0 : state.stalls + 1;
+          if (trial) state.losses = [...state.losses, trial].slice(-2);
+        }
+        state.round++;
+        return false;
       });
+      if (stop) break;
     }
-    if (state.round >= ctx.config.rounds)
-      return { baseline: state.baseline, ...state.best };
-
-    // Switch from refinement to a restart after repeated losses or unchanged proposals.
-    const restart = state.stalls >= 2;
-    const parent = restart ? state.baseline : state.best;
-    const ref = await propose(
-      parent,
-      restart
-        ? 'Restart from scratch with a new mechanism. Avoid the failed hypotheses in the traces.'
-        : 'Refine the strongest behavior. Use the recent failures to choose a targeted repair.',
-      [state.best, ...state.losses],
-    );
-    const trial = ref ? await measure(ref) : null;
-    if (trial && trial.score > state.best.score) {
-      state.best = trial;
-      state.stalls = 0;
-      state.losses = [];
-    } else {
-      state.stalls = restart ? 0 : state.stalls + 1;
-      if (trial) state.losses = [...state.losses, trial].slice(-2);
-    }
-    state.round++;
-    return ctx.checkpoint('round-end', state);
+    return { baseline: state.baseline, ...state.best };
   },
 });

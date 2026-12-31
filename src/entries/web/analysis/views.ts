@@ -23,6 +23,7 @@ import {
   callStages,
   ownerCallId,
 } from '../../../shared/observation/call-labels.js';
+import { sessionLabel } from '../../../shared/observation/session-label-model.js';
 import { candidateScores } from './candidate-scores.js';
 import { primaryMetric } from '../../../shared/observation/measurement-score.js';
 import type { Analysis } from './experiment.js';
@@ -45,7 +46,7 @@ function callsPage({ records, labels }: Analysis, filters: ViewFilters) {
     rows.map((row) => [row.callId, ownerCallId(row, rows, byId)]),
   );
   const components = new Set<string>(),
-    rounds = new Set<string>(),
+    sessions = new Set<string>(),
     statuses = new Set(['running', 'succeeded', 'failed', 'cancelled']);
   const enabled =
     filters.components === undefined
@@ -55,20 +56,20 @@ function callsPage({ records, labels }: Analysis, filters: ViewFilters) {
   const matched = rows.filter((row) => {
     if (owners.get(row.callId) !== row.callId) return false;
     const identity = callLabels(row, rows, stages, byId);
-    const round = identity.round ?? 'No round recorded';
+    const session = identity.session ?? 'No session recorded';
     components.add(row.pluginId);
-    rounds.add(round);
+    sessions.add(session);
     statuses.add(row.status);
     return (
       (!filters.status || row.status === filters.status) &&
-      (!filters.round || round === filters.round) &&
+      (!filters.session || session === filters.session) &&
       (enabled
         ? enabled.has(row.pluginId)
         : !row.pluginId.startsWith('application.')) &&
       (!term ||
         [
           identity.title,
-          round,
+          session,
           row.path,
           row.pluginId,
           row.bindingId,
@@ -96,7 +97,7 @@ function callsPage({ records, labels }: Analysis, filters: ViewFilters) {
   return {
     ...window,
     components: [...components].sort(),
-    rounds: [...rounds].sort((a, b) =>
+    sessions: [...sessions].sort((a, b) =>
       a.localeCompare(b, undefined, { numeric: true }),
     ),
     statuses: [...statuses],
@@ -112,20 +113,21 @@ function measurementPage(
   { records, labels, policyRef }: Analysis,
   filters: ViewFilters,
 ) {
-  const rounds = new Set<string>(),
+  const sessions = new Set<string>(),
     stages = new Set<string>();
   const rows = records.measurements.items;
+  const byCall = new Map(records.calls.items.map((row) => [row.callId, row]));
   const matched = rows.filter((row) => {
-    const round = labels
-      .evaluation(row.ref)
-      .replace('Baseline evaluation', 'Baseline')
-      .split(' · ')[0]!;
+    const session =
+      labels.harness(row.ref)?.session ??
+      sessionLabel(byCall.get(row.callId)?.sessionId) ??
+      'No session recorded';
     const stage = labels.stage(row.ref, policyRef);
-    rounds.add(round);
+    sessions.add(session);
     stages.add(stage);
     return (
       (!filters.measurement || filters.measurement === row.ref) &&
-      (!filters.round || filters.round === round) &&
+      (!filters.session || filters.session === session) &&
       (!filters.stage || filters.stage === stage) &&
       (!filters.candidate || filters.candidate === row.candidateRef)
     );
@@ -147,7 +149,7 @@ function measurementPage(
   return {
     ...window,
     columns,
-    rounds: [...rounds],
+    sessions: [...sessions],
     stages: [...stages],
     measurements: matched.slice(window.offset, window.offset + 50),
   };
@@ -223,7 +225,7 @@ export function projectView(
     candidates: [],
     measurements: [],
     components: [],
-    rounds: [],
+    sessions: [],
     statuses: [],
     stages: [],
     columns: [],

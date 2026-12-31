@@ -33,6 +33,8 @@ import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { parseConfig } from '../../shared/schema.js';
+import { StrategyHead } from '../policy/strategy-head.js';
+import { assertDefinitionLock } from '../manager/definition-lock.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
 import { parseYaml } from '../../shared/yaml.js';
@@ -102,7 +104,8 @@ export async function runWithWatchdog(
   session: RunSession,
   execute: (options: AttemptOptions) => Promise<JsonObject>,
 ): Promise<JsonObject> {
-  const recipePath = resolve(path);
+  let recipePath = resolve(path);
+  let savedDefinition: JsonObject | undefined;
   const began = new Date().toISOString();
   const owner = session.controller;
   let supervisionFailed = false;
@@ -137,17 +140,54 @@ export async function runWithWatchdog(
   try {
     if (run.id && (await isWatchdogActive(manager.directory, run.id)))
       throw new Error('Experiment execution is active');
+    if (run.replaceStrategy && !run.resume)
+      throw new Error('Replacing a Strategy requires --resume');
     if (run.resume && run.id) {
+      const definition = await optionalFact(
+        manager.facts,
+        'definitions',
+        run.id,
+      );
+      if (definition) {
+        assertDefinitionLock(definition);
+        savedDefinition = definition;
+      }
       const record = await optionalFact(manager.facts, 'experiments', run.id);
       if (record?.status === 'succeeded' || record?.status === 'degraded')
         return ordinary();
     }
-    source = await readFile(recipePath, 'utf8');
+    let supplied: string | undefined;
+    if (!path && !savedDefinition)
+      throw new Error(
+        'No saved experiment definition. Supply a Recipe to retry initialization.',
+      );
+    if (path) {
+      try {
+        supplied = await readFile(recipePath, 'utf8');
+      } catch (error) {
+        if (
+          !savedDefinition ||
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT'
+          )
+        )
+          throw error;
+      }
+    }
+    if (savedDefinition) recipePath = string(savedDefinition.recipeSourcePath);
+    source = supplied ?? JSON.stringify(savedDefinition!.recipe);
     raw = parseYaml(source, recipePath);
-    protectedNames = await recipeCredentials(raw, recipePath);
+    protectedNames = savedDefinition
+      ? lockedCredentials(savedDefinition)
+      : await recipeCredentials(raw, recipePath);
     // Keep comments and unused source text out of Harness recovery snapshots.
     if (protectedNames) source = JSON.stringify(raw, null, 2);
-    if (raw.watchdog === false) {
+    const watchdog = savedDefinition
+      ? object(savedDefinition.recipe).watchdog
+      : raw.watchdog;
+    if (watchdog === false) {
       if (
         run.id &&
         (await optionalFact(manager.facts, 'watchdog-startups', run.id)) &&
@@ -173,7 +213,7 @@ export async function runWithWatchdog(
       );
     config = parseConfig<WatchdogConfig>(
       watchdogConfigSchema,
-      raw.watchdog === undefined ? defaultWatchdogConfig : raw.watchdog,
+      watchdog === undefined ? defaultWatchdogConfig : watchdog,
       'recipe.watchdog',
     );
     if (run.resume && !run.id)
@@ -186,14 +226,6 @@ export async function runWithWatchdog(
     if (await isExecutionActive(manager.directory, id))
       throw new Error('Experiment execution is active');
     previous = await optionalFact(manager.facts, 'experiments', id);
-    if (run.resume) {
-      const locked = await optionalFact(manager.facts, 'definitions', id);
-      const saved = locked?.recipe && lockedCredentials(locked);
-      if (saved) {
-        protectedNames ??= new Set();
-        for (const name of saved) protectedNames.add(name);
-      }
-    }
     const startup = await optionalFact(manager.facts, 'watchdog-startups', id);
     if (!run.resume && (previous || startup))
       throw new Error('Experiment already exists; use --resume');
@@ -231,11 +263,9 @@ export async function runWithWatchdog(
         watchdog: { ...config },
         policy: shorthand
           ? { id: shorthand.policy }
-          : object(raw.policy).file !== undefined
-            ? { file: string(object(raw.policy).file) }
-            : object(raw.policy).id === undefined
-              ? { package: string(object(raw.policy).package) }
-              : { id: string(object(raw.policy).id) },
+          : object(raw.policy).path !== undefined
+            ? { path: string(object(raw.policy).path) }
+            : { id: string(object(raw.policy).id) },
       },
     });
   try {
@@ -251,6 +281,9 @@ export async function runWithWatchdog(
     const sourceDigest = digest({ recipePath, recipe: raw });
     const request: Omit<WorkerRequest, 'attemptId'> = {
       ...(run.native ? { native: run.native } : {}),
+      ...(run.replaceStrategy
+        ? { replaceStrategy: resolve(run.replaceStrategy) }
+        : {}),
       allowNativeAuthInDocker: run.allowNativeAuthInDocker === true,
       id,
       recipePath,
@@ -259,7 +292,10 @@ export async function runWithWatchdog(
       ...(protectedNames && {
         credentialVariables: [...protectedNames].sort(),
       }),
-      instructions: await readWatchdogPrompt(recipePath, config),
+      instructions:
+        typeof savedDefinition?.watchdogInstructions === 'string'
+          ? savedDefinition.watchdogInstructions
+          : await readWatchdogPrompt(recipePath, config),
       reportReused: Boolean(run.onReusedCalls),
       forwardLogs: Boolean(getConfig()),
       settings: await initialSettings(
@@ -328,6 +364,17 @@ export async function runWithWatchdog(
         case 'cancelled':
           throw cancelled;
         case 'retry':
+          // The supervisor has joined the former worker before changing execution ownership.
+          if (outcome.incident.decision === 'rollback') {
+            const head = await StrategyHead.open(manager.records(id), id);
+            if (
+              !head.previous ||
+              head.previous.revision !== outcome.incident.rollbackRevision
+            )
+              throw new Error('Previous checkpoint changed before rollback');
+            await head.rollback();
+          }
+          delete request.replaceStrategy;
           request.settings = outcome.settings;
           request.resume = request.resume || end.business;
           request.incident = undefined;

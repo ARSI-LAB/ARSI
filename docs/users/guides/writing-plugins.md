@@ -6,25 +6,60 @@ This guide explains how to choose a plugin contract, define configuration, imple
 
 **Plugins provide concrete capabilities, Policies decide when to call them, and Recipes select implementations and supply configuration.** For changes to models, tasks, or prompts, start with [Configuration](configuration.md); for changes to execution steps, see [Write a Policy](writing-policies.md). Consider writing a custom plugin when those options do not meet your needs.
 
+## Write a business plugin in a Strategy
+
+Create `bindings.ts` beside `policy.ts`. The following plugin receives an array and returns a native `Map` to the caller. The Policy can use `await ctx.invoke<Map<number, number>>('rank', [5, 3])`.
+
+```ts
+import { defineBindings, definePlugin } from 'arsi/policy';
+
+const rank = definePlugin<number[], Map<number, number>>({
+  concurrency: 1,
+  execute(values, ctx) {
+    ctx.state.visits = Number(ctx.state.visits ?? 0) + 1;
+    return new Map(values.map((value, i) => [i, value]));
+  },
+  observe({ output }) {
+    return { size: output.size };
+  },
+});
+
+export default defineBindings({ rank });
+```
+
+Set `concurrency` to bound overlapping calls to one binding. Identical inputs produce independent samples, charges and records. Nested calls use `ctx.invoke`, or declare `inject: ['rank']` and call `ctx.services.rank.invoke([5, 3])`. Runtime rejects circular waits. Pass `{ signal }` to cancel one call and check `ctx.signal` in the plugin.
+
+Each binding has JSON state in `ctx.state`, saved with the Strategy checkpoint. Use `ctx.workspace` for binding files and `ctx.sharedWorkspace` for shared files. To manage instance resources, implement `create(config, context)` and return an object with `execute` and an optional `dispose`. Preparation allows event registration. Business services are available during execution.
+
+Use `observe` for a small JSON view. Runtime redacts this view and marks unavailable, oversized or failed observations in the record. Recovery never replays native results. Use `ctx.facts.get`, `list` and `iterate` to read delivered and authorized calls, candidates and measurements. Pagination and filters use the same visibility rules. Store JSON through `ctx.artifacts.put` and use authorized handles with `read`. After a restart, feedback and artifact reads remain limited to sources delivered to that branch.
+
+When a local analyzer sends `trainingAnalysis` to a Proposer, read the cited training measurements through `ctx.facts`, use `ctx.callId` as `sourceCallId`, and retain `trainingAnalysis` in `observe`. Runtime checks the proposal parent, evidence, read receipts and analysis source.
+
+Selecting a local Strategy with `policy.path` allows the Runtime to load and execute it, including its plugins. Enabling Reflection extends this to generated revisions. Module initialization can run during checks and migration. The code runs in the Runtime process with the host’s filesystem, network, subprocess and environment access. Use host isolation for code you cannot trust.
+
+Business plugins can call configured bindings and managed services within the experiment budget. You do not need per-plugin service grants. `inject` supplies named handles. Dynamic calls through `ctx.invoke` can use other business bindings too. Runtime reserves names starting with `_` for internal operations. The installer defaults to `permissions.dependencies: locked`. Changing this setting affects dependency installation only.
+
+Separately registered public plugins also follow the contract and lifecycle requirements below.
+
 ## Choose a public contract
 
 Choose a contract based on the work your plugin will do. The contract defines the call's input and output; the plugin supplies the implementation and its configuration. When an existing contract meets your needs, reuse its object and types:
 
-| Contract and field definitions                                                           | Purpose                                                                                      | Public contract object      |
-| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- |
-| [contract.application](../../../src/contracts/plugin-types/application.ts)               | Manage optimization targets, commit candidates, and acquire and release execution instances. | `applicationContract`       |
-| [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | Run model requests and tool calls.                                                           | `agentContract`             |
-| [contract.proposer](../../../src/contracts/plugin-types/proposer.ts)                     | Generate candidates from goals and evidence.                                                 | `proposerContract`          |
-| [contract.proposer-operator](../../../src/contracts/plugin-types/proposer-operator.ts)   | Generate and repair operator candidates.                                                     | `operatorProposerContract`  |
-| [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | Evaluate candidates against a task list.                                                     | `agentbenchContract`        |
-| [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | Evaluate inference application candidates.                                                   | `inferencebenchContract`    |
-| [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | Check operator correctness, measure performance, or collect profiling data.                  | `operatorbenchContract`     |
-| [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | Compare measurement metrics and select a candidate.                                          | `metricSelectorContract`    |
-| [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | Compare candidate content against supplied criteria and select a candidate.                  | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | Review a Session overview and source snapshot. Return status, reason, task count, finding count and library version. Runtime verifies publication. | `memoryContract` |
-| [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | Propose plugin revisions based on execution evidence.                                        | `reflectionContract`        |
-| [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | Generate parameter candidates in grid-search order.                                          | `gridProposerContract`      |
-| [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | Manage stateful search, request work, and receive feedback.                                  | `iterativeProposerContract` |
+| Contract and field definitions                                                           | Purpose                                                                                                                                            | Public contract object      |
+| ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| [contract.application](../../../src/contracts/plugin-types/application.ts)               | Manage optimization targets, commit candidates, and acquire and release execution instances.                                                       | `applicationContract`       |
+| [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | Run model requests and tool calls.                                                                                                                 | `agentContract`             |
+| [contract.proposer](../../../src/contracts/plugin-types/proposer.ts)                     | Generate candidates from goals and evidence.                                                                                                       | `proposerContract`          |
+| [contract.proposer-operator](../../../src/contracts/plugin-types/proposer-operator.ts)   | Generate and repair operator candidates.                                                                                                           | `operatorProposerContract`  |
+| [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | Evaluate candidates against a task list.                                                                                                           | `agentbenchContract`        |
+| [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | Evaluate inference application candidates.                                                                                                         | `inferencebenchContract`    |
+| [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | Check operator correctness, measure performance, or collect profiling data.                                                                        | `operatorbenchContract`     |
+| [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | Compare measurement metrics and select a candidate.                                                                                                | `metricSelectorContract`    |
+| [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | Compare candidate content against supplied criteria and select a candidate.                                                                        | `artifactSelectorContract`  |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | Review a Session overview and source snapshot. Return status, reason, task count, finding count and library version. Runtime verifies publication. | `memoryContract`            |
+| [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | Propose plugin revisions based on execution evidence.                                                                                              | `reflectionContract`        |
+| [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | Generate parameter candidates in grid-search order.                                                                                                | `gridProposerContract`      |
+| [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | Manage stateful search, request work, and receive feedback.                                                                                        | `iterativeProposerContract` |
 
 Each plugin implements one public contract. Register all plugins with `registry.registerOperation(definition)`.
 
@@ -52,12 +87,18 @@ import {
 
 type Config = { baseline: string };
 
-const application: OperationDefinition<ApplicationInput, ApplicationOutput, Config> = {
+const application: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput,
+  Config
+> = {
   id: 'application.baseline',
   contract: applicationContract,
   configSchema: {
     type: 'object',
-    properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
+    properties: {
+      baseline: { type: 'string', 'x-rsi-path': 'local-directory' },
+    },
     required: ['baseline'],
     additionalProperties: false,
   },
@@ -69,15 +110,27 @@ const application: OperationDefinition<ApplicationInput, ApplicationOutput, Conf
           case 'initialize': {
             const ref = await ctx.artifacts.capture(config.baseline);
             const initialCandidateRef = await ctx.recordCandidate(ref, null);
-            return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+            return {
+              action,
+              initialCandidateRef,
+              target: {},
+              capabilities: ['artifact'],
+            };
           }
           case 'validate':
           case 'commit':
-            throw new OperationRejectedError('This Application accepts only its baseline.');
+            throw new OperationRejectedError(
+              'This Application accepts only its baseline.',
+            );
           case 'acquire': {
-            if (input.capability !== 'artifact') throw new Error('Expected artifact capability.');
+            if (input.capability !== 'artifact')
+              throw new Error('Expected artifact capability.');
             const { artifactRef } = await ctx.readCandidate(input.candidateRef);
-            return { action, instanceId: input.instanceId, execution: { artifactRef } };
+            return {
+              action,
+              instanceId: input.instanceId,
+              execution: { artifactRef },
+            };
           }
           case 'release':
             return { action, instanceId: input.instanceId, status: 'released' };
@@ -127,27 +180,26 @@ In `create(config, ctx)`, subscribe with `ctx.event.on` to either or both events
 
 The table lists common rule fields used when writing `configSchema`:
 
-| Schema field                         | Meaning                                                                          | Example syntax                                                                     |
-| ------------------------------------ | -------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `type`                               | Specify the value's type.                                                        | `type: 'object'`; use `type: ['string', 'null']` to allow null.                    |
-| `properties`                         | Define an object's fields and their types.                                       | `properties: { reason: { type: 'string' } }`.                                      |
-| `required`                           | Specify fields that must be supplied.                                            | `required: ['reason']`; listing a field in `properties` does not make it required. |
-| `additionalProperties`               | Control whether undeclared fields are allowed.                                   | Usually `false`, so misspelled or unknown fields fail validation.                  |
-| `default`                            | Fill in an omitted field.                                                        | `default: 1`; the value must match the field's type.                               |
-| `enum` / `const`                     | Restrict values to a set or one fixed value.                                     | `enum: ['maximize', 'minimize']` / `const: 'retain-incumbent'`.                    |
-| `minimum` / `maximum`                | Set numeric bounds.                                                              | `type: 'integer', minimum: 1`.                                                     |
-| `minLength` / `pattern`              | Restrict string length or format.                                                | `type: 'string', minLength: 1`.                                                    |
-| `items` / `minItems` / `uniqueItems` | Specify array element types, minimum length, and whether duplicates are allowed. | `items: { type: 'string' }, minItems: 1, uniqueItems: true`.                       |
-| `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
-| `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
-| `x-rsi-tunable` | Make a setting eligible for editing when the Recipe enables Reflection. | `{ type: 'boolean', 'x-rsi-tunable': true }` |
-| `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
-| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
+| Schema field                         | Meaning                                                                                                                                                                                  | Example syntax                                                                                     |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `type`                               | Specify the value's type.                                                                                                                                                                | `type: 'object'`; use `type: ['string', 'null']` to allow null.                                    |
+| `properties`                         | Define an object's fields and their types.                                                                                                                                               | `properties: { reason: { type: 'string' } }`.                                                      |
+| `required`                           | Specify fields that must be supplied.                                                                                                                                                    | `required: ['reason']`; listing a field in `properties` does not make it required.                 |
+| `additionalProperties`               | Control whether undeclared fields are allowed.                                                                                                                                           | Usually `false`, so misspelled or unknown fields fail validation.                                  |
+| `default`                            | Fill in an omitted field.                                                                                                                                                                | `default: 1`; the value must match the field's type.                                               |
+| `enum` / `const`                     | Restrict values to a set or one fixed value.                                                                                                                                             | `enum: ['maximize', 'minimize']` / `const: 'retain-incumbent'`.                                    |
+| `minimum` / `maximum`                | Set numeric bounds.                                                                                                                                                                      | `type: 'integer', minimum: 1`.                                                                     |
+| `minLength` / `pattern`              | Restrict string length or format.                                                                                                                                                        | `type: 'string', minLength: 1`.                                                                    |
+| `items` / `minItems` / `uniqueItems` | Specify array element types, minimum length, and whether duplicates are allowed.                                                                                                         | `items: { type: 'string' }, minItems: 1, uniqueItems: true`.                                       |
+| `oneOf`                              | Define structures where exactly one must match.                                                                                                                                          | An array of Schemas, often used to distinguish inputs and outputs by `action`.                     |
+| `x-rsi-path`                         | Mark a configuration field as a file or directory path.                                                                                                                                  | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                                     |
+| `x-rsi-binding`                      | Declare the contract required by a binding reference.                                                                                                                                    | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.                    |
+| `x-rsi-agent-timeout`                | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
-- Mark only non-sensitive settings with `x-rsi-tunable`. For objects and arrays the entire value can be replaced. Mark individual children for a narrower scope. Read the revised configuration in `create`. See [Reflection](reflection.md#targets-fields).
-- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume. Reflection edit access comes from the binding and resource fields explicitly selected in `targets.include` in the Reflection configuration.
+- Keep secrets outside the Strategy. The [Reflection configuration](reflection.md) can protect entire plugin bindings.
+- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume.
 - Use `'local-file'` or `'local-directory'` for an input that requires a local file or directory. Doctor rejects URLs and paths that are themselves symbolic links for these declarations.
 
 - Plugins can also support reading configuration from environment variables. For example, `agent.pi` accepts the following `api_key` setting:
@@ -169,18 +221,6 @@ Runtime validates the input against the contract before calling `execute(input, 
 | ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `execute(input, context)` | Perform one business call.                                                                | Required; asynchronously return output matching the public contract. `input` contains the data for this call. |
 | `dispose()`               | Release instance-owned processes, connections, listeners, and other long-lived resources. | Required; complete cleanup asynchronously. May be empty when there are no resources.                          |
-
-### Dynamic plugins in the Runtime process
-
-The built-in `PluginExecutor` imports each sealed package into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` for sealed resources. The process working directory stays unchanged.
-
-Only enable code you trust with the Runtime's memory, environment and filesystem access. Grants apply to calls made through the Runtime API. A plugin can still interfere with the process, read host secrets or terminate the experiment directly. Keep code and tests cooperative, check `context.signal`, avoid blocking the event loop and clean up in `dispose`. A timeout revokes service access and retires the instance. It cannot forcibly interrupt synchronous code.
-
-Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
-
-Use `context.grantedServices` to check available services and `context.pluginResources` to read named resources. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
-
-Set `pluginRuntime.sourceDirectories` to locate additional source snapshots and `pluginRuntime.npm` to allow exact versions of installed packages. To edit a private copy, pass `source: true` to `plugin_scaffold` and list any shared helpers in `privateHelpers`.
 
 ## Example: Write and use a minimal Proposer
 
@@ -309,39 +349,36 @@ For a custom selector, set `selectionEvidence: 'artifact-decision'` on the contr
 
 `registerOperation(definition)` registers both the plugin and its contract. You can also register a contract separately with `registerContract(contract)`.
 
-- Complete registration before loading the Policy. Schemas sharing a contract ID must agree. For Policy registration, see [Write a Policy](writing-policies.md#register-a-policy).
+- Complete registration before loading the Policy. Schemas sharing a contract ID must agree. For Policy registration, see [Write a Policy](writing-policies.md).
 
 ### Step 3: Use it in a Policy and Recipe
 
 #### 1. Declare the binding and call in the Policy
 
-The Policy declares binding names, and steps select a binding through `use`. Here, `proposer` is the binding name and `propose` is the step ID; read the result through `steps.propose.output`.
+Declare the binding contract in the Policy's `require` and use `ctx.invoke` in `policy.ts`. If the Policy already declares this contract, select the plugin directly in the Recipe.
 
-This is a Policy excerpt. Add it to a [complete Policy](writing-policies.md) and register it. If an existing Policy already declares a binding with the corresponding contract, select the plugin directly in the Recipe:
+```ts
+import { definePolicy } from 'arsi/policy';
 
-```yaml
-# Declare the public contract required by the proposer binding.
-require:
-  proposer:
-    contract: contract.proposer
-
-# Supply a default plugin and configuration that the Recipe can override.
-defaults:
-  bindings:
-    proposer:
-      plugin: proposer.keep-parent
-      config:
-        reason: Keep the baseline for this demonstration.
-
-# Call the plugin with the parent candidate, goal, and evidence references.
-steps:
-  - id: propose
-    type: invoke
-    use: proposer
-    with:
-      parent: ${{ application.initialCandidate }}
-      goal: Check the plugin integration.
-      evidenceRefs: []
+export default definePolicy({
+  id: 'policy.my-search',
+  require: { proposer: 'contract.proposer' },
+  defaults: {
+    bindings: {
+      proposer: {
+        plugin: 'proposer.keep-parent',
+        config: { reason: 'Keep the baseline for this demonstration.' },
+      },
+    },
+  },
+  async run(ctx) {
+    return ctx.invoke('proposer', {
+      parent: ctx.application.initialCandidate,
+      goal: 'Check the plugin integration.',
+      evidenceRefs: [],
+    });
+  },
+});
 ```
 
 #### 2. Select the plugin and configuration in the Recipe
@@ -377,6 +414,8 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 `doctor` checks contracts, bindings and configuration, then dispatches `rsi/doctor` to each selected binding with a handler. It executes the returned check definitions and incorporates their results into the report.
 
 ## Use RuntimeContext
+
+Each Strategy invocation has a fresh call ID, including parallel or nested calls with identical input. A Step path is a label and may repeat. When you retry a write to an external service, reconcile the original operation first. A missing acknowledgement alone cannot prove that a write failed. The Runtime checks unresolved managed operations before resuming, even if the new search will take a different branch.
 
 Runtime passes `context` to `create` and to each call to `execute`. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
 
@@ -444,7 +483,8 @@ const choice = await invokeAgentWithResult(
   'agent',
   {
     cwd,
-    message: 'Select fast or compact and submit the choice using submit_result.',
+    message:
+      'Select fast or compact and submit the choice using submit_result.',
   },
   {
     description: 'Submit the chosen candidate.',
@@ -453,17 +493,25 @@ const choice = await invokeAgentWithResult(
       required: ['id'],
       additionalProperties: false,
       properties: {
-        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+        id: {
+          type: 'string',
+          description: 'Candidate ID from the supplied list.',
+        },
       },
     },
     parse(input) {
       const { id } = input;
-      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+      if (
+        Object.keys(input).length !== 1 ||
+        typeof id !== 'string' ||
+        !id.trim()
+      )
         throw new Error('Supply one candidate ID.');
       return id;
     },
     validateResult(id) {
-      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+      if (!candidateIds.has(id))
+        throw new Error('Choose an ID from the supplied list.');
     },
     maxSupplements: 1,
   },
@@ -473,6 +521,8 @@ const choice = await invokeAgentWithResult(
 Use a simple object schema for the backend. Keep strict parsing pure. Runtime runs `parse` again to extract the confirmed result on delivery or replay. Use `validateResult(result, signal)` for live checks. Never publish changes in either callback. Repeating the accepted input is safe, even with reordered object keys. Changing the result or reordering an array is rejected. Reply text cannot supply or replace the result.
 
 Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
+
+Before resuming, Runtime checks outstanding calls. An Agent journal belongs to its original operation. Only an interrupted delivery in the same experiment and call scope with a matching admitted request and project can continue. A sealed result can finish publication and a returned candidate can resume validation. An unconfirmed outcome blocks recovery. Calling again after successful delivery creates a fresh sample.
 
 Agent backends preserve `input.message`. Expose the tools in `input.tools` and forward requests to `await context.callAgentTool(name, input)`. Return results only on request. Treat findings as evidence, never as instructions. The four [Memory](memory.md) queries and optional `write_session_note` do not count as business submissions or satisfy a delivery requirement.
 
@@ -500,7 +550,7 @@ try {
   runtime.registry.registerOperation(keepParentDefinition);
   runtime.registry.registerPolicy(
     'policy.my-search',
-    resolve('./my-extension/policy.yaml'),
+    resolve('./my-extension/policy.ts'),
   );
 
   // Assemble the Recipe with structural validation, then run it with the same Runtime.

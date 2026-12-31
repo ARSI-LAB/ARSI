@@ -34,7 +34,7 @@ const config: MemoryConfig = {
   plugin: 'memory.experience',
   config: {},
   observe: {},
-  trigger: { on: 'loop', every: 1 },
+  trigger: { on: 'session-completed', every: 1 },
   budget: {},
   consumers: [],
   library: 'test',
@@ -100,14 +100,7 @@ test('an opted-in selector persists its evidence contract and exposes verified t
     ],
     bindings: { choose: { plugin: 'example.choose', config: {} } },
     policy: {
-      steps: [
-        {
-          id: 'drive',
-          type: 'invoke',
-          use: 'choose',
-          with: { candidates: [pair] },
-        },
-      ],
+      body: `return ctx.step("drive", () => ctx.invoke("choose", { candidates: [${JSON.stringify(pair)}] }))`,
     },
   });
   t.after(() => fixture.dispose());

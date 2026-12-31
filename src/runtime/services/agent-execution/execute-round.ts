@@ -102,15 +102,6 @@ export async function executeAgentRound(
           await applyDraftEdits(request.cwd, tree, edits, signal);
         return result;
       }
-      if (agentDelivery?.inspectFiles) {
-        if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')
-          throw new Error('Draft inspection requires the candidate workspace');
-        const tree = await inspectCandidate(request.cwd);
-        signal.throwIfAborted();
-        const result = await agentDelivery.inspectFiles(name, tree, signal);
-        signal.throwIfAborted();
-        return result;
-      }
       const validation = agentDelivery?.validateTool?.(
         name,
         structuredClone(data),

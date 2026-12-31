@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
+import { buildSessionLabels } from '../../src/entries/web/analysis/labels.js';
 import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -404,7 +404,12 @@ test('candidate labels follow proposal order before either candidate has a measu
     experimentId: 'run-alpha',
     callId: 'batch-propose',
     parentCallId: 'root',
-    path: 'steps/exploration/iteration-1/generate_batch/then/propose',
+    path: 'steps/propose/call-1',
+    sessionId: 'session-2',
+    stepPath: ['propose'],
+    bindingId: 'proposer',
+    pluginId: 'proposer.batch',
+    status: 'succeeded',
     output: {
       status: 'batch',
       candidates: refs.map((candidateRef) => ({ candidateRef })),
@@ -413,9 +418,12 @@ test('candidate labels follow proposal order before either candidate has a measu
   const { items } = await new ObservationQueries(facts, artifacts).candidates(
     'run-alpha',
   );
-  const labels = buildRoundLabels(items, [], []);
+  const calls = await new ObservationQueries(facts, artifacts).calls(
+    'run-alpha',
+  );
+  const labels = buildSessionLabels(items, calls.items, []);
   assert.deepEqual(refs.map(labels.candidate), [
-    'Round 2 · Candidate 1',
-    'Round 2 · Candidate 2',
+    'Session 2 · Candidate 1',
+    'Session 2 · Candidate 2',
   ]);
 });

@@ -27,7 +27,7 @@ export const reflectionDefinition: OperationDefinition<
 > = {
   id: 'reflection.agent',
   description:
-    'Propose revisions to authorized plugin instructions, skills and role prompts.',
+    'Propose checked revisions to the optimization algorithm, business plugins and Strategy resources.',
   contract: reflectionContract,
   configSchema,
   create: createReflectionAgent,

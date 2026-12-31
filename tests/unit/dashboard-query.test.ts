@@ -148,9 +148,8 @@ test('offline views keep official validation separate from Policy delivery and r
   const files = new ExperimentStore(directory).forExperiment('run');
   const validation = {
     score: 0.8,
-    testScore: null,
-    adoptionCount: 2,
-    pendingValidations: 1,
+    candidateRef: 'adopted',
+    status: 'succeeded',
   };
   const memory = {
     library: 'training',
@@ -161,7 +160,7 @@ test('offline views keep official validation separate from Policy delivery and r
     ...experiment,
     reflectionEnabled: true,
     evolution: { memoryLibrary: memory.library },
-    official: { ...validation, incumbentRef: 'adopted' },
+    official: validation,
   });
   await files.write('candidates', 'adopted', {
     experimentId: 'run',
@@ -199,7 +198,7 @@ test('offline views keep official validation separate from Policy delivery and r
   assert.equal(overview.reflectionEnabled, true);
   assert.equal(overview.memoryLibrary, memory.library);
   assert.equal(
-    (await get(root + '/adaptive')).official.incumbentRef,
+    (await get(root + '/adaptive')).official.candidateRef,
     'adopted',
   );
   assert.deepEqual(

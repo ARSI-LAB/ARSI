@@ -96,9 +96,6 @@ export async function remember(
 ): Promise<RuntimeEvolutionResult> {
   const { context, config, trigger, callIds } = options;
   return runEvolutionCycle(options, 'memory', {
-    async includes() {
-      return false;
-    },
     parentsMatch() {
       return true;
     },

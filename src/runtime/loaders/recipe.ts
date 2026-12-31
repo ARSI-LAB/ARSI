@@ -15,6 +15,7 @@
 import {
   resolveTrustLock,
   graderDigest,
+  graderPaths,
   type TrustLock,
   type TrustOptions,
 } from './trust.js';
@@ -23,33 +24,36 @@ import {
   isHarnessEvaluation,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import type { NativeInputs } from './native-inputs.js';
-import { dirname, resolve } from 'node:path';
+import { isResourceUrl } from '../../shared/paths.js';
+import { basename, dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
-  policyExecutionSchema,
+  strategyPermissionsSchema,
   recipeDeclarationSchema,
   type WatchdogConfig,
   type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
-import { object, string, freezeSnapshot, digest } from '../../shared/json.js';
+import {
+  object,
+  string,
+  strings,
+  freezeSnapshot,
+  digest,
+} from '../../shared/json.js';
 import { parseConfig, validate } from '../../shared/schema.js';
-import { Policy } from '../policy/index.js';
-import { validateTemplate } from '../compiler/scope.js';
+import type { Policy } from '../policy/index.js';
 import type { Registry } from '../registry/index.js';
 import {
   validateRuntimeEvolution,
+  readEvolutionResources,
   evolutionAgentBinding,
   type MemoryConfig,
   type ReflectionConfig,
 } from '../evolution/validation.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { selectAgentRef } from './agent-binding.js';
-import {
-  loadStrategy,
-  strategyBindings,
-  type StrategySource,
-} from './strategy.js';
+import type { StrategySource } from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
 import {
@@ -58,10 +62,12 @@ import {
 } from './harness-recipe.js';
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
+import { loadStrategyDirectory } from './strategy-directory.js';
+import { containsPath, directSourcePath } from './strategy-files.js';
+
+import { resolveStrategyConfig, sealStrategy } from './strategy-config.js';
 
 export interface RecipeLoadOptions {
-  lockedTrust?: JsonObject;
-  packageInputs?: TrustLock['packageInputs'];
   localRegistry?: Registry;
   runtimeLock?: JsonObject;
   nativeInputs?: NativeInputs;
@@ -72,9 +78,28 @@ export interface RecipeLoadOptions {
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
   lockedStrategy?: StrategySource;
+  /** Experiment-owned copies used by the independent grader. */
+  lockedGrader?: JsonObject;
+  /** Parent supplied when checking an edited revision. */
+  parentStrategy?: StrategySource;
+  checkStrategy?: boolean;
+  expectedStrategyDirectory?: string;
+  /** Doctor reports Application directories containing the Strategy as path errors. */
+  diagnoseResources?: Set<string>;
+  signal?: AbortSignal;
   /** Supplied by Runtime when loading immutable experiment definitions. */
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
+}
+
+export function recipeRequest(data: JsonObject): string {
+  const {
+    budget: _budget,
+    id: _id,
+    description: _description,
+    ...fixed
+  } = data;
+  return digest(fixed);
 }
 
 function parseBudget(value: unknown): Record<string, number> {
@@ -117,9 +142,10 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
+  readonly request: string;
   readonly requestedRuntime: JsonObject | undefined;
   readonly application: Binding;
-  readonly policyExecution?: RecipeDeclaration['policyExecution'];
+  readonly permissions?: RecipeDeclaration['permissions'];
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
@@ -154,8 +180,9 @@ export class Recipe {
     id: string;
     description?: string;
     sourcePath: string;
+    request: string;
     application: Binding;
-    policyExecution?: RecipeDeclaration['policyExecution'];
+    permissions?: RecipeDeclaration['permissions'];
     policy: Policy;
     policyConfig: JsonObject;
     policyInput: JsonObject;
@@ -178,8 +205,9 @@ export class Recipe {
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
+    this.request = options.request;
     this.application = options.application;
-    this.policyExecution = freezeSnapshot(options.policyExecution);
+    this.permissions = freezeSnapshot(options.permissions);
     this.policy = options.policy;
     this.policyConfig = freezeSnapshot(options.policyConfig);
     this.policyInput = freezeSnapshot(options.policyInput);
@@ -215,8 +243,10 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
+    const trustedRegistry = registry;
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
     const raw = object(structuredClone(value), 'recipe');
+    const request = recipeRequest(raw);
     const selection: { previous?: JsonObject; requested?: JsonObject } =
       options.runtimeLock ? { previous: options.runtimeLock } : {};
     const short = shorthandIdentity(raw);
@@ -236,319 +266,293 @@ export class Recipe {
     const delivery = data.delivery && object(data.delivery, 'recipe.delivery');
     const runtime =
       options.runtimeDirectory ??
-      resolve(options.rootDirectory ?? directory, '.rsi');
-    if (
-      selectedPolicy.file !== undefined &&
-      ['id', 'revision', 'package'].some((k) => selectedPolicy[k] !== undefined)
-    )
-      throw new Error(
-        'policy.file cannot be combined with id, revision or package',
-      );
-    const strategySource = await loadStrategy(
-      selectedPolicy,
-      directory,
-      runtime,
-      options.lockedStrategy,
-    );
-    const manifest = strategySource?.manifest;
-    const supplied =
-      options.policy ??
-      (manifest && typeof object(manifest.body).source === 'string'
-        ? new Policy(
-            { typescript: object(manifest.body).source },
-            {
-              contracts: registry,
-              sourcePath: resolve(directory, 'policy.ts'),
-            },
-          )
-        : undefined) ??
-      (selectedPolicy.file !== undefined
-        ? await Policy.load(
-            resolve(directory, string(selectedPolicy.file)),
-            registry,
-          )
-        : undefined);
-    const policyId = string(
-      selectedPolicy.id ?? manifest?.policyId ?? supplied?.id,
-      'recipe.policy.id',
-    );
-    const registered =
-      supplied ?? (await Policy.load(registry.policy(policyId), registry));
-    const policy = manifest
-      ? registered.withBody(
-          object(manifest.body),
-          object(manifest.plugins ?? {}),
-        )
-      : registered;
-    const execution =
-      data.policyExecution === undefined
+      resolve(options.rootDirectory ?? process.cwd(), '.rsi');
+    const permissions =
+      data.permissions === undefined
         ? undefined
-        : parseConfig<NonNullable<RecipeDeclaration['policyExecution']>>(
-            policyExecutionSchema,
-            data.policyExecution,
-            'policyExecution',
+        : parseConfig<NonNullable<RecipeDeclaration['permissions']>>(
+            strategyPermissionsSchema,
+            data.permissions,
+            'permissions',
           );
-    if (policy.isTypescript) {
-      if (!execution)
-        throw new Error('TS Policy requires explicit policyExecution trust');
-      if (data.evaluationProtocol || data.pluginRuntime || data.evolutionScope)
-        throw new Error(
-          'TS Policy does not yet support evaluationProtocol or plugin evolution',
-        );
-    }
-    if (policy.id !== policyId)
-      throw new Error(
-        `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
-      );
-    const policyConfig = structuredClone(
-      object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
-    );
-    validate(policy.configSchema, policyConfig, 'recipe.policy.config');
-    const resolvedPolicyConfig = resolveConfig(
-      policyConfig,
-      directory,
-      policy.configSchema,
-    );
-    const policyInput = structuredClone(
-      object(selectedPolicy.input ?? {}, 'recipe.policy.input'),
-    );
-    validateTemplate(
-      policyInput,
-      {
-        names: ['application', 'config'],
-        frames: [],
-        parallel: false,
-        loopDepth: 0,
-      },
-      'recipe.policy.input',
-    );
-    const defaults = object(
-      policy.defaults.bindings ?? {},
-      'policy.defaults.bindings',
-    );
+    if (
+      selectedPolicy.path === undefined &&
+      (selectedPolicy.include !== undefined ||
+        selectedPolicy.exclude !== undefined)
+    )
+      throw new Error('policy.include and policy.exclude require policy.path');
     const provided = object(data.bindings ?? {}, 'recipe.bindings');
-    const imported = manifest
-      ? await strategyBindings(
-          manifest,
-          selectedPolicy,
-          registered,
-          registry,
-          provided,
-          runtime,
+    const location =
+      selectedPolicy.path !== undefined
+        ? resolve(directory, string(selectedPolicy.path))
+        : options.policy || options.lockedStrategy
+          ? '.'
+          : registry.policy(string(selectedPolicy.id));
+    if (selectedPolicy.path !== undefined && basename(location) === 'policy.ts')
+      throw new Error('policy.path selects the directory containing policy.ts');
+    if (options.expectedStrategyDirectory) {
+      const expected = await directSourcePath(
+        resolve(options.expectedStrategyDirectory),
+      );
+      if (!expected || expected !== (await directSourcePath(resolve(location))))
+        throw new Error('The Recipe selects a different Policy');
+    }
+    // A Policy may share a directory with the Recipe. System inputs never belong
+    // in the editable source tree handed to a Reflection agent or exported.
+    const systemPaths = [sourcePath];
+    const documents = new Map<string, JsonObject>();
+    for (const [section, field] of [
+      ['watchdog', 'promptFile'],
+      ['memory', 'configFile'],
+      ['reflection', 'configFile'],
+    ] as const) {
+      const item = data[section];
+      if (item && typeof item === 'object') {
+        const file = object(item)[field];
+        if (
+          typeof file !== 'string' ||
+          options.policy ||
+          options.lockedEvolution
         )
-      : undefined;
-    const security: TrustOptions = {};
-    for (const field of [
-      'pluginRuntime',
-      'evolutionScope',
-      'evaluationProtocol',
-    ] as const)
-      if (data[field] !== undefined)
-        Object.assign(security, { [field]: data[field] });
-    const protocol = security.evaluationProtocol;
-    if (protocol) {
-      if (delivery && delivery.baselineMeasurementRef !== undefined)
-        throw new Error(
-          'delivery.baselineMeasurementRef is not supported with evaluationProtocol',
-        );
-      const { evaluator } = protocol;
-      const registered = registry.get(evaluator.plugin);
-      validate(
-        registered.configSchema,
-        evaluator.config,
-        'evaluationProtocol.evaluator.config',
-      );
-      evaluator.config = resolveConfig(
-        evaluator.config,
-        directory,
-        registered.configSchema,
-      );
-      if (
-        policy.id === 'policy.wikiskill' &&
-        resolvedPolicyConfig.stopAtScore != null
-      )
-        throw new Error(
-          'stopAtScore requires feedback unavailable to this Policy',
-        );
-    }
-    const graderResources = protocol
-      ? await graderDigest(protocol, registry)
-      : undefined;
-    let localRegistry = options.localRegistry;
-    let packageInputs = options.packageInputs;
-    if (
-      manifest?.plugins ||
-      Object.values(provided).some(
-        (value) => object(value).package !== undefined,
-      )
-    ) {
-      const { loadPackages } = await import('./plugin-packages.js');
-      if (
-        options.lockedTrust &&
-        (options.lockedTrust.optionsDigest !== digest(security) ||
-          options.lockedTrust.graderResources !== graderResources)
-      )
-        throw new Error(
-          'Retry cannot change the locked experiment trust boundary',
-        );
-      const loaded = await loadPackages(
-        provided,
-        manifest,
-        policy,
-        registered,
-        directory,
-        registry,
-        security.pluginRuntime,
-        security.evaluationProtocol,
-        security.evolutionScope,
-        options.lockedTrust,
-      );
-      localRegistry = loaded?.registry;
-      packageInputs = loaded?.inputs;
-    }
-    if (localRegistry) registry = localRegistry;
-    for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
-      if (!Object.hasOwn(policy.requirements, name))
-        throw new Error(
-          `Binding ${name} is not declared in Policy ${policy.id} require`,
-        );
-    }
-    const application = Binding.resolve({
-      name: 'application',
-      required: applicationContract,
-      registry,
-      override: { declaration: data.application, directory },
-    });
-    const applicationData = application.toJSON();
-    const bindings: Record<string, Binding> = {};
-    for (const name of Object.keys(policy.requirements)) {
-      bindings[name] = Binding.fromPolicy(
-        name,
-        policy,
-        registry,
-        provided,
-        directory,
-        applicationData,
-        imported?.get(name),
-      );
-    }
-    // Policy defaults and Recipe overrides have now been merged.
-    const evaluator = bindings.evaluator;
-    if (
-      evaluator &&
-      isHarnessEvaluation(application.pluginId, evaluator.pluginId)
-    ) {
-      harnessCredentials(evaluator.config);
-      if (!short && !options.policy && !selection.requested) {
-        const config = await inspectHarnessBinding(
-          { ...applicationData },
-          { ...evaluator.toJSON() },
-          directory,
-          selection,
-        );
-        if (config) bindings.evaluator = evaluator.withConfig(config);
+          continue;
+        const path = resolve(directory, file);
+        if (section === 'watchdog') systemPaths.push(path);
+        else {
+          const { document, paths } = await readEvolutionResources(
+            section,
+            path,
+            trustedRegistry,
+          );
+          documents.set(path, document);
+          systemPaths.push(...paths);
+        }
       }
     }
-    const watchdog = data.watchdog as WatchdogConfig | false;
-    if (watchdog && watchdog.agentRef !== undefined)
-      selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
-    const budget = parseBudget(data.budget);
-    const source = {
-      policy,
-      recipeDirectory: directory,
-      bindings,
-      registry,
-      rootDirectory: options.rootDirectory,
-      runtimeDirectory: options.runtimeDirectory,
-      importedTriggers: manifest ? object(manifest.triggers) : undefined,
-    };
-    const memory =
-      options.memory ??
-      (options.lockedEvolution
-        ? undefined
-        : await validateRuntimeEvolution('memory', {
-            ...source,
-            override: data.memory,
-            memoryEnabled: false,
-          }));
-    const reflection =
-      options.reflection ??
-      (options.lockedEvolution
-        ? undefined
-        : await validateRuntimeEvolution('reflection', {
-            ...source,
-            override: data.reflection,
-            memoryEnabled: !!memory,
-          }));
-    if (policy.isTypescript && reflection?.strategy) {
-      if (
-        !policy.checkpoints?.length ||
-        reflection.strategy.state ||
-        reflection.strategy.triggers
-      )
-        throw new Error(
-          'TS Policy evolution requires checkpoints and fixed state and triggers',
-        );
+    for (const declaration of [
+      data.application,
+      data.evaluationProtocol && object(data.evaluationProtocol).evaluator,
+    ]) {
+      if (options.policy || !declaration) continue;
+      const { plugin, config } = object(declaration);
+      const definition = trustedRegistry.get(string(plugin));
+      const params = object(config ?? {});
+      for (const field of graderPaths(definition, params)) {
+        if (isResourceUrl(field.reference)) continue;
+        const path = resolve(directory, field.reference);
+        if (
+          declaration === data.application &&
+          field.kind === 'directory' &&
+          containsPath(path, location)
+        ) {
+          if (!options.diagnoseResources || resolve(location) === path)
+            throw new Error(
+              'Application resources cannot contain the Strategy directory',
+            );
+          options.diagnoseResources.add(path);
+        } else systemPaths.push(path);
+      }
     }
-    const agentBinding = memory?.agentBinding ?? reflection?.agentBinding;
-    if (agentBinding)
-      bindings[evolutionAgentBinding] = Binding.resolve({
-        name: evolutionAgentBinding,
-        required: registry.contract('contract.agent'),
-        registry,
-        override: { declaration: agentBinding, directory },
+    const loaded = options.policy
+      ? undefined
+      : await loadStrategyDirectory(location, registry, {
+          runtimeDirectory: runtime,
+          application: object(data.application),
+          provided,
+          systemPaths,
+          diagnoseResources: options.diagnoseResources,
+          permissions,
+          locked: options.lockedStrategy,
+          verifySelection: selectedPolicy.path !== undefined,
+          parent: options.parentStrategy,
+          include: selectedPolicy.include
+            ? strings(selectedPolicy.include)
+            : undefined,
+          exclude: selectedPolicy.exclude
+            ? strings(selectedPolicy.exclude)
+            : undefined,
+          check: options.checkStrategy,
+          signal: options.signal,
+        });
+    try {
+      const localRegistry = loaded?.registry ?? options.localRegistry;
+      if (localRegistry) registry = localRegistry;
+      const policy = options.policy ?? loaded!.policy;
+      const policyId = selectedPolicy.id ?? policy.id;
+      if (policy.id !== policyId)
+        throw new Error(
+          `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
+        );
+      const { policyConfig: resolvedPolicyConfig, bindings } =
+        resolveStrategyConfig(
+          policy,
+          registry,
+          loaded?.config ?? {},
+          loaded?.resolved ?? !!options.lockedStrategy,
+          {
+            config: object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
+            bindings: provided,
+            complete: !!options.policy && !!options.lockedStrategy,
+            directory,
+          },
+        );
+      const policyInput = structuredClone(
+        object(selectedPolicy.input ?? {}, 'recipe.policy.input'),
+      );
+      const security: TrustOptions = {};
+      if (data.evaluationProtocol !== undefined)
+        Object.assign(security, {
+          evaluationProtocol: data.evaluationProtocol,
+        });
+      const protocol = security.evaluationProtocol;
+      if (protocol) {
+        const { evaluator } = protocol;
+        const registered = trustedRegistry.get(evaluator.plugin);
+        validate(
+          registered.configSchema,
+          evaluator.config,
+          'evaluationProtocol.evaluator.config',
+        );
+        evaluator.config = resolveConfig(
+          evaluator.config,
+          directory,
+          registered.configSchema,
+        );
+      }
+      const graderResources = protocol
+        ? await graderDigest(protocol, trustedRegistry, options.lockedGrader)
+        : undefined;
+      const application = Binding.resolve({
+        name: 'application',
+        required: applicationContract,
+        registry: trustedRegistry,
+        override: { declaration: data.application, directory },
       });
-    const disabledEvolution: RuntimeEvolutionKind[] = [];
-    if (!memory) disabledEvolution.push('memory');
-    if (!reflection) disabledEvolution.push('reflection');
-    const evolutionDeclarations: JsonObject = {};
-    if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
-    if (data.reflection !== undefined)
-      evolutionDeclarations.reflection = data.reflection;
-    const trust = resolveTrustLock({
-      graderResources,
-      options: security,
-      packageInputs,
-      bindings,
-      reflection,
-      registry,
-      memory: memory?.plugin,
-    });
-    return new Recipe({
-      security,
-      policyExecution: execution,
-      trust,
-      strategySource,
-      localRegistry,
-      requestedRuntime: selection.requested,
-      evolutionDeclarations,
-      id: string(data.id, 'recipe.id'),
-      ...(data.description === undefined
-        ? {}
-        : { description: String(data.description) }),
-      sourcePath,
-      application,
-      policy,
-      policyConfig: resolvedPolicyConfig,
-      policyInput,
-      bindings,
-      budget,
-      ...(delivery
-        ? {
-            delivery: {
-              candidateRef: string(delivery.candidateRef),
-              measurementRef: string(delivery.measurementRef),
-              ...(delivery.baselineMeasurementRef !== undefined && {
-                baselineMeasurementRef: string(delivery.baselineMeasurementRef),
-              }),
-            },
-          }
-        : {}),
-      disabledEvolution,
-      watchdog,
-      ...(memory === undefined ? {} : { memory }),
-      ...(reflection === undefined ? {} : { reflection }),
-    });
+      const applicationData = application.toJSON();
+      // Policy defaults and Recipe overrides have now been merged.
+      const evaluator = bindings.evaluator;
+      if (
+        evaluator &&
+        isHarnessEvaluation(application.pluginId, evaluator.pluginId)
+      ) {
+        harnessCredentials(evaluator.config);
+        if (!short && !options.policy && !selection.requested) {
+          const config = await inspectHarnessBinding(
+            { ...applicationData },
+            { ...evaluator.toJSON() },
+            directory,
+            selection,
+          );
+          if (config) bindings.evaluator = evaluator.withConfig(config);
+        }
+      }
+      const watchdog = data.watchdog as WatchdogConfig | false;
+      if (
+        !options.lockedEvolution &&
+        watchdog &&
+        watchdog.agentRef !== undefined
+      )
+        selectAgentRef(bindings, watchdog.agentRef, 'watchdog.agentRef');
+      const budget = parseBudget(data.budget);
+      const source = {
+        policy,
+        recipeDirectory: directory,
+        documents,
+        bindings,
+        registry,
+        rootDirectory: options.rootDirectory,
+        runtimeDirectory: options.runtimeDirectory,
+      };
+      const memory =
+        options.memory ??
+        (options.lockedEvolution
+          ? undefined
+          : await validateRuntimeEvolution('memory', {
+              ...source,
+              override: data.memory,
+              memoryEnabled: false,
+            }));
+      const reflection =
+        options.reflection ??
+        (options.lockedEvolution
+          ? undefined
+          : await validateRuntimeEvolution('reflection', {
+              ...source,
+              override: data.reflection,
+              memoryEnabled: !!memory,
+            }));
+      const agentBinding = memory?.agentBinding ?? reflection?.agentBinding;
+      if (agentBinding)
+        bindings[evolutionAgentBinding] = Binding.resolve({
+          name: evolutionAgentBinding,
+          required: registry.contract('contract.agent'),
+          registry,
+          override: { declaration: agentBinding, directory },
+        });
+      const disabledEvolution: RuntimeEvolutionKind[] = [];
+      if (!memory) disabledEvolution.push('memory');
+      if (!reflection) disabledEvolution.push('reflection');
+      const evolutionDeclarations: JsonObject = {};
+      if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
+      if (data.reflection !== undefined)
+        evolutionDeclarations.reflection = data.reflection;
+      const trust = resolveTrustLock({
+        graderResources,
+        options: security,
+        registry: trustedRegistry,
+      });
+      const strategySource =
+        loaded && !options.lockedStrategy && !options.diagnoseResources
+          ? await sealStrategy(
+              loaded.source,
+              policy,
+              registry,
+              resolvedPolicyConfig,
+              bindings,
+              true,
+            )
+          : options.lockedStrategy;
+      return new Recipe({
+        request,
+        security,
+        permissions,
+        trust,
+        strategySource,
+        localRegistry,
+        requestedRuntime: selection.requested,
+        evolutionDeclarations,
+        id: string(data.id, 'recipe.id'),
+        ...(data.description === undefined
+          ? {}
+          : { description: String(data.description) }),
+        sourcePath,
+        application,
+        policy,
+        policyConfig: resolvedPolicyConfig,
+        policyInput,
+        bindings,
+        budget,
+        ...(delivery
+          ? {
+              delivery: {
+                candidateRef: string(delivery.candidateRef),
+                measurementRef: string(delivery.measurementRef),
+                ...(delivery.baselineMeasurementRef !== undefined && {
+                  baselineMeasurementRef: string(
+                    delivery.baselineMeasurementRef,
+                  ),
+                }),
+              },
+            }
+          : {}),
+        disabledEvolution,
+        watchdog,
+        ...(memory === undefined ? {} : { memory }),
+        ...(reflection === undefined ? {} : { reflection }),
+      });
+    } catch (error) {
+      await loaded?.registry.dispose();
+      throw error;
+    }
   }
 
   toJSON(): JsonObject {
@@ -573,9 +577,7 @@ export class Recipe {
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
-      ...(this.policyExecution
-        ? { policyExecution: structuredClone(this.policyExecution) }
-        : {}),
+      ...(this.permissions ? { permissions: { ...this.permissions } } : {}),
       ...structuredClone(this.security),
     };
   }

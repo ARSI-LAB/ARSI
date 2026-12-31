@@ -1,6 +1,4 @@
-trigger: { every: 1 }
-targets:
-  include: { proposer: '*' }
+trigger: { on: session-completed, every: 1 }
 goal: ./reflection-goal.md
 implementation:
   config: { prompt: ./reflection.md }

@@ -82,17 +82,16 @@ async function fixture(t: TestContext): Promise<{
   await writeFile(prompt, 'Use the supplied evidence.');
   await writeFile(join(baseline, 'module.md'), 'Original prompt.');
   await writeFile(join(baseline, 'params.json'), '{"size":1}\n');
-  const policy = new Policy(
+  const policy = Policy.fromStrategy(
     {
-      schemaVersion: 'rsi.policy/v1',
       id: 'doctor-business',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { agent: { contract: 'contract.agent' } },
-      steps: [],
-      output: {},
+      require: { agent: 'contract.agent' },
+      async run() {
+        return {};
+      },
     },
-    { contracts: runtime.registry },
+    join(root, 'policy.ts'),
+    runtime.registry,
   );
   const recipe = await Recipe.fromJSON(
     {
@@ -151,8 +150,21 @@ for (const id of ['proposer.agent', 'reflection.agent', 'selector.artifact']) {
       'utf8',
     );
     assert.match(instructions, /supplied evidence/);
-    if (id === 'reflection.agent')
+    if (id === 'reflection.agent') {
       assert.match(instructions, /reflection-reviewer/);
+      assert.match(
+        await readFile(
+          join(
+            f.root,
+            'probe/agent-projects',
+            projects[0]!,
+            'project/context/runtime-api.md',
+          ),
+          'utf8',
+        ),
+        /ctx\.safePoint\(\)/,
+      );
+    }
     assert.deepEqual(await working.runtime.facts.list('experiments'), []);
     assert.deepEqual(await working.runtime.facts.list('measurements'), []);
 

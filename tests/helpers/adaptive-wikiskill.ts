@@ -25,24 +25,11 @@ import {
 } from '../../src/contracts/index.js';
 import { object, string, strings } from '../../src/shared/json.js';
 import { managerFixture, measurementFixture } from './manager-fixture.js';
-import { processRuntime } from './adaptive-trust.js';
-export async function wikiFixture(
-  options: {
-    plugins?: OperationDefinition[];
-    agent?: OperationDefinition;
-    reflection?: OperationDefinition;
-    patch?: JsonObject;
-    marker?: string;
-    edit?: boolean;
-    propose?: (
-      input: JsonObject,
-      ctx: import('../../src/contracts/index.js').RuntimeContext,
-    ) => Promise<JsonObject>;
-  } = {},
-) {
+export async function wikiFixture(options: {
+  plugins?: OperationDefinition[];
+  patch?: JsonObject;
+}) {
   const calls: string[] = [];
-  let validations = 0;
-  const marker = options.marker ?? 'missing-order-header';
   const plugin = (
     id: string,
     contract: OperationDefinition['contract'],
@@ -56,38 +43,13 @@ export async function wikiFixture(
   const unavailable = async (): Promise<never> => {
     throw new Error('Unexpected service');
   };
-  const agent =
-    options.agent ?? plugin('wiki.agent', agentContract, unavailable);
+  const agent = plugin('wiki.agent', agentContract, unavailable);
   const f = await managerFixture(unavailable, {
-    ...(options.edit
-      ? {
-          instanceActions: {
-            async validate() {
-              validations++;
-              return { action: 'validate' as const };
-            },
-            async commit(input, ctx) {
-              const work = await ctx.workspaces.read(input.editRef);
-              const tree = await ctx.artifacts.capture(work.directory);
-              return {
-                action: 'commit' as const,
-                status: 'created' as const,
-                candidateRef: await ctx.recordCandidate(
-                  tree,
-                  input.parentCandidateRef,
-                ),
-                diffRef: tree,
-              };
-            },
-          },
-        }
-      : {}),
     plugins: [
       ...(options.plugins ?? []),
       agent,
       plugin('wiki.selector', metricSelectorContract, unavailable),
-      plugin('wiki.proposer', proposerContract, async (raw, ctx) => {
-        if (options.propose) return options.propose(object(raw), ctx);
+      plugin('wiki.proposer', proposerContract, async (raw) => {
         calls.push('propose');
         return {
           status: 'no-change',
@@ -114,29 +76,13 @@ export async function wikiFixture(
         data.itemsRef = await ctx.artifacts.putJson(items);
         const measurementRef = await ctx.recordMeasurement({
           ...data,
-          ...(options.edit
-            ? {
-                metrics: {
-                  ...object(data.metrics),
-                  ['failure-' + marker]: object(data.metrics).score!,
-                },
-              }
-            : {}),
           candidateRef: string(request.candidateRef),
-          diagnosticsRef:
-            id === 't1'
-              ? await ctx.artifacts.putJson({ failure: marker })
-              : null,
         });
         return { measurementRef };
       }),
-      ...(options.reflection ? [options.reflection] : []),
     ],
     register(registry) {
-      registry.registerPolicy(
-        'policy.wikiskill',
-        'src/policies/wikiskill/policy.yaml',
-      );
+      registry.registerPolicy('policy.wikiskill', 'src/policies/wikiskill');
     },
   });
   await writeFile(
@@ -154,27 +100,22 @@ export async function wikiFixture(
           maxRounds: 1,
           dataset: {
             trainTaskIds: ['t1'],
-            validationTaskIds: ['v1', 'v2'],
-            testTaskIds: ['h1'],
+            validationTaskIds: ['public-validation'],
+            testTaskIds: ['public-test'],
           },
         },
       },
       bindings: {
         agent: { plugin: agent.id },
-        proposer: { plugin: options.edit ? 'proposer.agent' : 'wiki.proposer' },
+        proposer: { plugin: 'wiki.proposer' },
         evaluator: { plugin: 'wiki.grader' },
         selector: { plugin: 'wiki.selector' },
       },
-      pluginRuntime: processRuntime(),
       ...options.patch,
     }),
   );
   return {
     ...f,
     calls,
-    marker,
-    get validations() {
-      return validations;
-    },
   };
 }

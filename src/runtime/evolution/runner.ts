@@ -13,8 +13,9 @@
 // limitations under the License.
 
 import { evolutionFailures, evolutionObserver } from './health.js';
-import { grantedFields } from './schema.js';
+
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
+import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import type {
   Binding,
   BudgetScope,
@@ -44,6 +45,7 @@ import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
   evidenceTime?: () => number;
+  remainingOperations?: number;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -58,7 +60,6 @@ export interface CycleOptions {
   directory: string;
   summaryEvidence?: SummaryEvidence;
   dataset?: JsonValue;
-  revisionRefs: Readonly<JsonObject>;
   bindings: Readonly<Record<string, Binding>>;
   getDefinition(id: string): OperationDefinition;
   callId?(binding: string, input: JsonValue, path: string): string;
@@ -113,11 +114,11 @@ export interface EvolutionCycle {
   ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
-  includes(record: JsonObject): Promise<boolean>;
+  submission?(identity: string): JsonObject | undefined;
   parentsMatch(record: JsonObject): boolean;
   execute(cycle: EvolutionCycle): Promise<RuntimeEvolutionResult>;
 }
-/** Own the durable invocation boundary. Only a validated proposal may publish an activation. */
+/** Generation and publication have independent receipts. A generation cannot activate a Strategy. */
 export async function runEvolutionCycle(
   options: CycleOptions,
   kind: 'memory' | 'reflection',
@@ -147,10 +148,6 @@ export async function runEvolutionCycle(
   }
   let replay: JsonObject | undefined;
   for (const record of attempts) {
-    if (record.status === 'validated' && (await handler.includes(record))) {
-      replay = record;
-      break;
-    }
     if (record.configDigest !== config.digest) continue;
     if (
       (record.status === 'prepared' || record.status === 'validated') &&
@@ -174,8 +171,7 @@ export async function runEvolutionCycle(
       record.kind !== kind ||
       record.experimentId !== experimentId ||
       record.stepPath !== invocation.stepPath ||
-      (record.configDigest !== config.digest &&
-        !(record.status === 'validated' && (await handler.includes(record))))
+      record.configDigest !== config.digest
     )
       throw new Error(
         'Runtime evolution configuration or checkpoint is incompatible with this invocation',
@@ -195,20 +191,9 @@ export async function runEvolutionCycle(
     policyScopeId: invocation.policyScopeId,
     stepPath: invocation.stepPath,
     triggerPath: invocation.triggerPath,
-    ...('targets' in config
+    ...('goal' in config
       ? {
           parentRef: options.activeRevision ?? null,
-          authority: config.authority ?? 'default',
-          grants: [
-            ...Object.keys(config.targets).flatMap((name) =>
-              grantedFields(config, name).map((pointer) => name + pointer),
-            ),
-            ...(config.strategy?.policy ? ['Policy flow'] : []),
-            ...(config.strategy?.state ? ['State additions'] : []),
-            ...(config.strategy?.triggers ?? []).map(
-              (name) => name + ' trigger',
-            ),
-          ],
           evidenceView: config.evidenceView,
         }
       : {}),
@@ -230,7 +215,7 @@ export async function runEvolutionCycle(
       evolutionId: identity,
       status,
       reason: data.error ?? data.reason ?? status,
-      revisionRefs: status === 'activated' ? (data.revisions ?? {}) : {},
+      revision: data.revision ?? null,
       memoryRef: data.memoryRef ?? null,
     });
     await save(status, {
@@ -248,7 +233,7 @@ export async function runEvolutionCycle(
             status === 'rejected' &&
             (typeof data.error === 'string' || kind === 'memory'),
         },
-        status === 'rejected' ? failures : undefined,
+        status === 'rejected' || status === 'submitted' ? failures : undefined,
       );
     return result;
   };
@@ -305,7 +290,6 @@ export async function runEvolutionCycle(
         configDigest: config.digest,
         stepPath: invocation.stepPath,
         directory: options.directory,
-        currentRevisionRefs: options.revisionRefs,
         summaryEvidence: options.summaryEvidence,
         dataset: options.dataset,
         view: config.evidenceView,
@@ -323,6 +307,10 @@ export async function runEvolutionCycle(
         await save('evidence-prepared', {
           evidenceViewRef: evidence.ref,
           callIds: evidence.callIds,
+          ...(kind === 'reflection' &&
+          evidence.includedCallIds.length > evidence.callIds.length
+            ? { includedCallIds: evidence.includedCallIds }
+            : {}),
         });
       return evidence;
     },
@@ -347,23 +335,33 @@ export async function runEvolutionCycle(
     },
   };
   try {
+    // A resumed cycle may already have a submission or a publication receipt.
+    // Only preflight a new review. The ledger still checks every nested call.
+    const minimum = typeof config.config.agentRef === 'string' ? 2 : 1;
+    if (!prior && (options.remainingOperations ?? Infinity) < minimum)
+      return finish('skipped', {
+        reason: 'Insufficient operation budget for review',
+      });
     if (!prior) await save('started');
+    const priorSubmission = handler.submission?.(identity);
+    if (priorSubmission) return finish('submitted', priorSubmission);
     return await handler.execute(cycle);
   } catch (error) {
-    if (
-      persisted.status === 'validated' &&
-      (await handler.includes(persisted))
-    ) {
-      const result = await finish('activated', persisted);
-      context.signal.throwIfAborted();
-      return result;
-    }
+    if (error instanceof PersistenceError) throw error;
+    const submission = handler.submission?.(identity);
+    const submitted = submission
+      ? await finish('submitted', {
+          ...submission,
+          reason: 'Strategy submitted before the Reflection call ended',
+        })
+      : undefined;
     context.signal.throwIfAborted();
     if (
-      error instanceof PersistenceError ||
-      (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
+      error instanceof ExperimentBudgetExceeded &&
+      error.metric === 'operations'
     )
-      throw error;
-    return finish('rejected', { error: errorText(error) });
+      return submitted ?? finish('skipped', { reason: error.message });
+    if (error instanceof ExperimentBudgetExceeded) throw error;
+    return submitted ?? finish('rejected', { error: errorText(error) });
   }
 }

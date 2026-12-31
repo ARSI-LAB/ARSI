@@ -26,13 +26,9 @@ export function protocol(): EvaluationProtocol {
     dataset: { id: 'synthetic', version: '1' },
     splits: { train: ['t1'], validation: ['v1', 'v2'], test: ['h1'] },
     scoring: { rule: 'mean', metric: 'score', range: [0, 1] },
-    acceptance: {
-      rule: 'strict-improvement',
-      direction: 'maximize',
-      ties: 'keep',
-    },
+    schedule: 'final',
     coverage: { repeats: 1, missing: 'block' },
-    feedback: ['incumbentRef'],
+    feedback: [],
   };
 }
 export function judge(

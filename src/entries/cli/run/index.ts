@@ -30,6 +30,7 @@ interface ExecuteRunOptions {
   allowNativeAuthInDocker?: boolean;
   id?: string;
   resume: boolean;
+  replaceStrategy?: string;
   signal: AbortSignal;
   logging: boolean;
 }
@@ -40,6 +41,7 @@ export async function executeRun(
   {
     id,
     resume,
+    replaceStrategy,
     signal,
     logging,
     allowNativeAuthInDocker,
@@ -52,6 +54,7 @@ export async function executeRun(
     ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
     id,
     resume,
+    ...(replaceStrategy ? { replaceStrategy } : {}),
     signal,
     ...(logging && { onLogRedactor: setRunLogRedactor }),
   };

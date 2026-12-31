@@ -18,6 +18,79 @@ import { join } from 'node:path';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
+for (const status of ['succeeded', 'failed', 'cancelled']) {
+  test(`progress writes coalesce without delaying safe points and settle during cleanup (${status})`, async (t) => {
+    const controller = new AbortController();
+    const fixture = await managerFixture(
+      async () => {
+        if (status === 'cancelled') controller.abort(new Error('cancel trial'));
+        if (status === 'failed') throw new Error('failed trial');
+        return {};
+      },
+      {
+        policy: {
+          body: `
+            ctx.reportProgress({ name: 'trials', current: 1 });
+            await Promise.resolve();
+            for (let current = 2; current <= 100; current++)
+              ctx.reportProgress({ name: 'trials', current });
+            await ctx.safePoint();
+            return ctx.invoke('driver', {});
+          `,
+        },
+      },
+    );
+    t.after(fixture.dispose);
+    const store = fixture.manager.records('test');
+    const write = store.write.bind(store);
+    const reports: number[] = [];
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let published = false;
+    let blocked = false;
+    let flushed = false;
+    store.write = async (kind, id, value) => {
+      if (kind === 'strategy-progress') {
+        reports.push(Number(value.current));
+        if (reports.length === 1) {
+          // If a boundary waits for progress, let the test report the deadlock.
+          const timer = setTimeout(release, 5000);
+          await gate;
+          clearTimeout(timer);
+          blocked = !published;
+          throw new Error('progress write unavailable');
+        }
+      }
+      await write(kind, id, value);
+      if (kind === 'experiments' && value.status === status) {
+        published = true;
+        release();
+      }
+      if (kind === 'strategy-progress') flushed = true;
+    };
+    const run = fixture.manager.run(
+      join(fixture.manager.rootDirectory, 'recipe.yaml'),
+      {
+        id: 'test',
+        signal: controller.signal,
+      },
+    );
+    if (status === 'succeeded') assert.equal((await run).status, status);
+    else await assert.rejects(run, /trial/);
+    assert.equal(blocked, false);
+    assert.equal(flushed, true);
+    assert.deepEqual(reports, [1, 100]);
+    assert.equal((await store.read('strategy-progress', 'test')).current, 100);
+    assert.ok(
+      (await store.list('event-diagnostics')).some(
+        (entry) => entry.eventName === 'strategy.progress',
+      ),
+    );
+  });
+}
+
 test('Manager reports settled cleanup errors and releases the lock after explicit reconciliation', async () => {
   let disposals = 0;
   const fixture = await managerFixture(async () => ({ done: true }), {
@@ -291,7 +364,7 @@ for (const status of ['running', 'failed', 'cancelled', 'succeeded']) {
         (await recovered.run(recipe, { id: 'test', resume: true })).status,
         'succeeded',
       );
-      assert.equal(executions, 1);
+      assert.equal(executions, status === 'succeeded' ? 1 : 2);
       if (status !== 'succeeded')
         assert.equal(
           (await recovered.facts.list('cleanup-attempts'))[0]?.status,

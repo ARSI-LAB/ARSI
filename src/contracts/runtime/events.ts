@@ -63,7 +63,7 @@ export interface CallEventInfo {
   readonly parentCallId: string;
   readonly path: string;
   readonly bindingRef: string;
-  readonly revisionRef: string | null;
+  readonly policyRevisionRef: string | null;
 }
 export interface BeforeCallEvent extends CallEventInfo {
   readonly status: 'running';
@@ -108,17 +108,10 @@ export interface PolicyStepCompletedEvent extends PolicyEventInfo {
   readonly stepPath: string;
 }
 export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
-  readonly boundary:
-    | 'iteration-completed'
-    | 'loop-completed'
-    | 'step-starting'
-    | 'step-completed'
-    | 'policy-completed';
-  readonly iteration?: number;
-  readonly finalIteration?: boolean;
-  readonly stepId?: string;
+  readonly boundary: 'session-completed' | 'policy-completed';
+  readonly completedSessions: number;
+  readonly sessionId?: string;
   readonly stepPath?: string;
-  readonly hasTopLevelLoop: boolean;
 }
 export interface CandidateRecordedEvent {
   readonly experimentId: string;
@@ -137,8 +130,7 @@ export interface RevisionActivatedEvent {
   readonly experimentId: string;
   readonly activationId: string;
   readonly bindingIds: readonly string[];
-  readonly revisionRefs: Readonly<Record<string, string>>;
-  readonly policyRevisionRef?: string;
+  readonly policyRevisionRef: string;
 }
 export interface MemoryConsolidatedEvent {
   readonly experimentId: string;
@@ -186,9 +178,9 @@ declare module '@deepseek-ai/cordis' {
     'rsi/policy-started'(
       event: PolicyStartedEvent,
     ): undefined | Promise<undefined>;
-    /** @mode emit Notify a saved step; errors are diagnostics. */
+    /** @mode emit Report a completed Step callback independently of checkpoints. */
     'rsi/policy-step-completed'(event: PolicyStepCompletedEvent): void;
-    /** @mode serial Await extensions after checkpoint and revision activation. */
+    /** @mode serial Await Session or Policy completion listeners before any handoff. */
     'rsi/policy-boundary-completed'(
       event: PolicyBoundaryCompletedEvent,
     ): undefined | Promise<undefined>;

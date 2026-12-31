@@ -8,7 +8,7 @@ The guidance adds a small amount of input text without making another model call
 
 ## First run
 
-New experiments with a tool-capable Agent enable Memory by default for YAML Policies, TypeScript Policies and Greedy shorthand Recipes. Omit `memory` to inherit the Policy settings without creating `memory.yaml`. Policies with no Agent or only text-only Pi workers default to off. Resumed experiments keep their locked settings.
+New experiments with a tool-capable Agent enable Memory by default for TypeScript Policies and Greedy shorthand Recipes. Omit `memory` to inherit the Policy settings without creating `memory.yaml`. Policies with no Agent or only text-only Pi workers default to off. Resumed experiments keep their locked settings.
 
 Text-only Pi workers never receive Memory tools or guidance, even alongside another Agent. To record Sessions with only a text-only worker, set `dreaming: false` in the Policy’s `defaults.memory`. Dreaming requires an Agent that accepts tools.
 
@@ -52,10 +52,10 @@ To restore automatic consolidation, remove `dreaming: false` and remove the `mem
 
 ## How Memory works
 
-| Scope | Contents | Cost |
-| --- | --- | --- |
-| Session Memory | Call attempts, candidate and measurement references, optional notes, activated Reflection decisions and Watchdog recovery outcomes | The Runtime derives the index and previews from existing records with zero additional model calls or model tokens. |
-| Global Memory | A library of topics, findings, applicability conditions and immutable evidence across experiments | Dreaming uses an Agent. Ordinary readers have no recommendation call. The brief guidance, tool definitions, queries and replies consume context. |
+| Scope          | Contents                                                                                                                           | Cost                                                                                                                                             |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Session Memory | Call attempts, candidate and measurement references, optional notes, activated Reflection decisions and Watchdog recovery outcomes | The Runtime derives the index and previews from existing records with zero additional model calls or model tokens.                               |
+| Global Memory  | A library of topics, findings, applicability conditions and immutable evidence across experiments                                  | Dreaming uses an Agent. Ordinary readers have no recommendation call. The brief guidance, tool definitions, queries and replies consume context. |
 
 ### Follow a Session reference
 
@@ -67,17 +67,17 @@ The Runtime reuses the saved mapping on replay and index rebuild. A missing or c
 
 ### Query only what the task needs
 
-| Tool | Example arguments | Result |
-| --- | --- | --- |
-| `session_index` | `{}` or `{"list":true}` | Current directory or visible Sessions. Use `sessionId` for another directory. |
-| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}` | Matching rows. Filters include `binding`, `keyword`, `status`, `source` and `outcome`. |
-| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}` | Actual edits against the parent. Omit `view` for details. Use `view: "materials"` to list files, then `material` to read one. |
-| `global_index` | `{"category":"Evaluation & Debugging"}` | The experiment's pinned directory. Search by `keyword` or paginate with `page`. |
-| `global_query` | `{"model":"HSTU","hardware":"910B4"}` | Findings across topics. Combine filters with `topic`, `keyword`, `framework`, `dtype`, `shape` or `environment`. Use `findingId` for a full finding. |
-| `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | A saved evidence snapshot and its full source references. |
-| `global_query` | `{"topicId":"I09","candidateId":"C13"}` | Linked evidence IDs, snapshot mode, omitted count and one page of file paths. |
-| `global_query` | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}` | A page of one source file. Add `file: true` for a temporary copy within the budget. |
-| `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | Authorized original records. Supply `experimentId`, `sessionId` and `id` together for details. |
+| Tool            | Example arguments                                                | Result                                                                                                                                               |
+| --------------- | ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session_index` | `{}` or `{"list":true}`                                          | Current directory or visible Sessions. Use `sessionId` for another directory.                                                                        |
+| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}`                   | Matching rows. Filters include `binding`, `keyword`, `status`, `source` and `outcome`.                                                               |
+| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}`                | Actual edits against the parent. Omit `view` for details. Use `view: "materials"` to list files, then `material` to read one.                        |
+| `global_index`  | `{"category":"Evaluation & Debugging"}`                          | The experiment's pinned directory. Search by `keyword` or paginate with `page`.                                                                      |
+| `global_query`  | `{"model":"HSTU","hardware":"910B4"}`                            | Findings across topics. Combine filters with `topic`, `keyword`, `framework`, `dtype`, `shape` or `environment`. Use `findingId` for a full finding. |
+| `global_query`  | `{"topicId":"I09","evidenceId":"E01"}`                           | A saved evidence snapshot and its full source references.                                                                                            |
+| `global_query`  | `{"topicId":"I09","candidateId":"C13"}`                          | Linked evidence IDs, snapshot mode, omitted count and one page of file paths.                                                                        |
+| `global_query`  | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}`   | A page of one source file. Add `file: true` for a temporary copy within the budget.                                                                  |
+| `global_query`  | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | Authorized original records. Supply `experimentId`, `sessionId` and `id` together for details.                                                       |
 
 Follow `nextPage` or `nextOffset` when present. Set `file: true` on a Session detail or Global evidence request for a temporary copy within the evidence limit. The Runtime removes it when the Agent round ends. Native filesystem permissions remain those of the backend. See [Agent permissions](configuration.md#agent-permissions).
 
@@ -131,7 +131,9 @@ async function proposeRound(
 }
 ```
 
-Await in-flight calls before starting or ending a Session or writing a Policy note. Use distinct Session names, without nesting. `ctx.memory.write` appends `PolicyMemory`. It accepts full candidate and measurement references from this experiment. Repeating the same note ID and content is safe. A conflicting body is rejected. Calls outside explicit Sessions use `default`.
+Await any call whose output you need before writing a Policy note. Names may repeat. Each start creates a new ID. Sessions cannot nest. Use `await ctx.session.resume(ctx.session.resumable.id)` when a saved Session exists and should continue in a new attempt. `ctx.memory.write` appends `PolicyMemory`. It accepts full candidate and measurement references from this experiment. Calls outside explicit Sessions use `default`.
+
+A note inherits the visibility of all results and business rejection messages delivered to its writer, even when omitted from `refs`. A restricted reader cannot retrieve it by ID, preview, or keyword. A rejected reference can be corrected using the same note ID. Repeating the same ID and content keeps the first note and its original visibility. A conflicting body is rejected. After an interrupted write, only an exact matching record confirms the write. An unconfirmed Policy write stops execution for recovery.
 
 ## Configure Memory
 
@@ -149,17 +151,16 @@ defaults:
 A Policy can also use `memory: { configFile: ./memory.yaml }`. Choose either inline settings or a file. Resource paths resolve relative to the declaring file. A Recipe accepts a boolean or `configFile` only. A Recipe file replaces the entire Policy Memory configuration, so retain any necessary evidence filters and access restrictions.
 
 - The Organizer may revise categories and summaries, move findings or merge topics. Group findings by problem and record models and hardware in the conditions.
-- `targets.include` and `targets.exclude` select business bindings that get tools. `include: []` selects none. Scope the source material separately with `evidence.includeBindings`, `excludeBindings`, `includeSteps` and `excludeSteps`. Step filters apply to YAML only. `training-summary` restricts the candidate and feedback surface. `execution` restricts training feedback.
-- All writers are off by default. Only an authorized caller gets `write_session_note` and a short optional writing instruction. Business callers append `AgentMemory`. Reflection and Watchdog can add notes separately when permitted. The Runtime records only an activated change as a Reflection decision. It records Watchdog incidents and updates the recovery outcome from replay receipts even without a writing Agent. A hypothesis never overwrites those records.
-- The built-in plugin `memory.experience` uses `policy.memory.dreaming`. Set `implementation.config.agentRef` to select a declared Agent. Otherwise it reuses the sole Agent binding or falls back to the default Pi Agent. Replacement operations must implement [the Memory contract](../../../src/contracts/plugin-types/memory.ts).
+- `targets.include` and `targets.exclude` select business bindings that get tools. `include: []` selects none. Scope the source material separately with `evidence.includeBindings`, `excludeBindings`, `includeSteps` and `excludeSteps`. Step filters match the slash-separated names from `ctx.step`. `training-summary` restricts the candidate and feedback surface. `execution` restricts training feedback.
+- All writers are off by default. Only an authorized caller gets `write_session_note` and a short optional writing instruction. Business callers append `AgentMemory`. Reflection and Watchdog can add notes separately when permitted. The Runtime records only an activated change as a Reflection decision. The decision is visible only when all source calls are visible, including comparisons with earlier Sessions. It records Watchdog incidents and updates the recovery outcome from replay receipts even without a writing Agent. A hypothesis never overwrites those records.
+- The built-in plugin `memory.experience` uses `policy.memory.dreaming`. Set `implementation.config.agentRef` to select a binding backed by a registered Agent. Otherwise Memory uses the sole eligible Agent or falls back to the default Pi Agent. It keeps its own instance with the initial settings across Strategy revisions and restarts. Replacement operations must implement [the Memory contract](../../../src/contracts/plugin-types/memory.ts).
 
 ### Consolidation timing and frequency
 
-| Memory trigger | When it runs |
-| --- | --- |
+| Memory trigger                                            | When it runs                                                                                                                            |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Omit `trigger` or set `trigger: { on: policy-completed }` | Default. Once after normal completion, including an early successful exit. Omit `every`. Cancellation does not run final consolidation. |
-| `trigger: { on: loop, every: 3 }` | Every third top-level iteration or TypeScript checkpoint boundary. |
-| `trigger: { on: after-step, step: select, every: 2 }` | Every second completion of this serial YAML step or TypeScript checkpoint. |
+| `trigger: { on: session-completed, every: 3 }`            | After every third successfully completed Session.                                                                                       |
 
 With periodic triggers, completion checks for remaining changes. The Runtime skips an unchanged snapshot even when the last successful review produced no new finding. A new measurement can reopen an earlier Session. Explicit backfill can review unchanged material.
 
@@ -175,7 +176,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Preview `sources` and the selected Agent before running. Actual backfill can make model calls and publish a new version. It uses the saved configuration or built-in defaults if Memory was disabled. `--config` replaces the settings. Use `--call` for a scoped review.
+Preview `sources` and the selected Agent before running. Actual backfill can make model calls and publish a new version. It uses the saved Memory configuration and the Agent locked at initialization, even if a later revision changed the business Agent. It can restore the Agent’s files from saved artifacts without the original Recipe, Strategy directory or Harness executable. If Memory was disabled, backfill uses built-in defaults. `--config` replaces the Memory settings. Use `--call` for a scoped review.
 
 ## Enable sharing
 

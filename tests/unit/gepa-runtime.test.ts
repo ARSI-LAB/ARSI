@@ -185,7 +185,7 @@ test('a complete mutation round uses sampled evidence, admits strict improvement
   }
 });
 
-test('checkpoint resume in a fresh Manager preserves task sampling, budgets and module rotation without repeating external calls', async () => {
+test('GEPA resume repeats interrupted feedback while preserving the committed baseline and previous charges', async () => {
   const scores = (value: number): Record<string, number> =>
     Object.fromEntries(
       ['f1', 'f2', 'f3', 's1', 's2', 's3'].map((task) => [task, value]),
@@ -213,18 +213,27 @@ test('checkpoint resume in a fresh Manager preserves task sampling, budgets and 
     });
     assert.equal(resumed.interrupted?.status, 'cancelled');
     assert.deepEqual(resumed.output, complete.output);
-    assert.deepEqual(resumed.evaluationCalls, complete.evaluationCalls);
+    assert.deepEqual(resumed.evaluationCalls, [
+      complete.evaluationCalls[0],
+      complete.evaluationCalls[1],
+      ...complete.evaluationCalls.slice(1),
+    ]);
     assert.deepEqual(
       resumed.agentCalls.map((call) => call.moduleId),
       ['a', 'b'],
     );
-    assert.equal(resumed.evaluationCalls.length, 7);
+    assert.equal(resumed.evaluationCalls.length, 8);
     assert.equal(resumed.agentCalls.length, complete.agentCalls.length);
     assert.equal(resumed.output.rolloutsUsed, 14);
     assert.equal(resumed.output.completedRounds, 2);
-    assert.deepEqual(
+    const resumedUsage = object(
       (await resumed.manager.get('gepa-runtime')).usage,
+    );
+    const completeUsage = object(
       (await complete.manager.get('gepa-runtime')).usage,
+    );
+    assert.ok(
+      Number(resumedUsage.operations) > Number(completeUsage.operations),
     );
   } finally {
     await complete.manager.dispose();
@@ -834,7 +843,9 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and offers opti
       (call) =>
         call.metadata &&
         object(call.metadata).memory &&
-        object(object(call.metadata).memory).sessionId === 'default',
+        String(object(object(call.metadata).memory).sessionId).startsWith(
+          'session-',
+        ),
     ),
   );
   assert.equal(
@@ -905,7 +916,7 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
     const agent = calls.find(
       (call) =>
         call.parentCallId === evolutionCall!.callId &&
-        call.bindingId === 'agent',
+        call.contractId === 'contract.agent',
     );
     assert.equal(agent?.status, 'succeeded');
     const project = decodeTree(

@@ -258,7 +258,6 @@ export async function prepareStatic(
     config.historyWindow === 0
       ? []
       : (prior?.summaries ?? []).slice(-(config.historyWindow ?? 5));
-  context.reportRevisionUse?.('/historyWindow');
   return {
     parent: await readOperatorCandidate(identity.entryCandidateRef, context),
     baseline: await readAssessment(

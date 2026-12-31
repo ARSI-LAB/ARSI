@@ -24,7 +24,6 @@ import {
   type JsonObject,
   type JsonValue,
 } from '../contracts/index.js';
-import { PolicyCheckpoints } from '../runtime/policy/checkpoint.js';
 import {
   ExperimentStore,
   ExperimentFiles,
@@ -59,7 +58,18 @@ function elapsedMs(call: JsonObject): number | null {
   return Number.isFinite(elapsed) && elapsed >= 0 ? elapsed : null;
 }
 
-function metricsRound(path: JsonValue | undefined): number | undefined {
+function reportedRound(call: JsonObject): number | undefined {
+  const input = record(call.input);
+  if (
+    input?.phase === 'metrics' &&
+    typeof input.round === 'number' &&
+    Number.isSafeInteger(input.round) &&
+    input.round > 0
+  )
+    return input.round;
+}
+
+function legacyRound(path: JsonValue | undefined): number | undefined {
   if (typeof path !== 'string') return;
   const match =
     /^steps\/(?:run_metrics\/then\/)?metrics_loop\/iteration-(\d+)\//.exec(
@@ -84,11 +94,20 @@ async function committedRounds(
     return committed;
   }
   if (!hasReceipts) return null;
-  const checkpoint = await new PolicyCheckpoints(facts, experimentId).restore();
+  const checkpoint = await optionalFact(facts, 'checkpoints', experimentId);
+  if (checkpoint?.schemaVersion === 'rsi.strategy-head/v1') {
+    const entries = record(record(checkpoint.active)?.state)?.metricsRounds;
+    if (Array.isArray(entries))
+      for (const item of entries) {
+        const round = record(item)?.round;
+        if (typeof round === 'number') committed.add(round);
+      }
+    return committed;
+  }
   if (!checkpoint) return null;
   for (const [path, step] of Object.entries(record(checkpoint.journal) ?? {})) {
     if (!path.endsWith('/append_metric_round')) continue;
-    const round = metricsRound(path);
+    const round = legacyRound(path);
     const appended = record(record(step)?.patch)?.metricsRounds;
     if (
       round !== undefined &&
@@ -155,6 +174,7 @@ async function readOperatorSearchUsage(
   >();
   const parents = new Map<string, JsonObject>();
   const agents: JsonObject[] = [];
+  const sessions = new Map<string, number | null>();
   for await (const call of facts.scan('calls')) {
     if (call.experimentId !== experimentId) continue;
     if (call.contractId === agentContract.id) {
@@ -163,9 +183,31 @@ async function readOperatorSearchUsage(
     }
     if (call.parentCallId !== 'root' || typeof call.callId !== 'string')
       continue;
-    const round = metricsRound(call.path);
+    parents.set(call.callId, call);
+    const round = reportedRound(call);
+    const session = call.sessionId;
+    if (
+      round !== undefined &&
+      typeof session === 'string' &&
+      session !== 'default'
+    ) {
+      const known = sessions.get(session);
+      sessions.set(
+        session,
+        known === undefined || known === round ? round : null,
+      );
+    }
+  }
+
+  // Evaluations and selections can precede the call that identifies the
+  // round. Associate them only when the Session has one unambiguous round.
+  for (const call of parents.values()) {
+    const round =
+      reportedRound(call) ??
+      legacyRound(call.path) ??
+      sessions.get(String(call.sessionId));
     const elapsed = elapsedMs(call);
-    if (round !== undefined) {
+    if (typeof round === 'number') {
       const timing = roundReceipts.get(round) ?? {
         calls: 0,
         timedCalls: 0,
@@ -194,7 +236,6 @@ async function readOperatorSearchUsage(
       ++profiles.calls;
       profiles.elapsedMs += elapsed ?? 0;
     }
-    parents.set(call.callId, call);
   }
 
   // Fact order is unrelated to execution order. Associate Agent calls after

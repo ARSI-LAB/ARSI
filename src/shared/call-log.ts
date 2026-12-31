@@ -21,12 +21,18 @@ export function formatDuration(milliseconds: number): string {
   return `${Math.floor(seconds / 60)}m ${Math.floor(seconds % 60)}s`;
 }
 
+/** Strategy calls append an opaque invocation id to the optional Step path. */
+export function policyStepPath(path: string): string {
+  return path.replace(/\/call-[0-9a-f-]{36}$/, '');
+}
+
 export function callLabel(
   binding: string,
   path?: string,
   action?: JsonValue,
 ): string {
-  const step = path?.split('/').at(-1);
+  const stepPath = path && policyStepPath(path);
+  const step = stepPath === 'steps' ? undefined : stepPath?.split('/').at(-1);
   if (binding === '_application') {
     if (action === 'commit') return 'application.commit';
     return step || (typeof action === 'string' ? action : binding);

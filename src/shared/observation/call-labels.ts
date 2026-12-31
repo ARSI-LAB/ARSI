@@ -16,7 +16,7 @@ import type {
   CallSummary,
   MeasurementSummary,
 } from '../../contracts/observation.js';
-import { roundLabel, type HarnessStage } from './round-label-model.js';
+import { sessionLabel, type HarnessStage } from './session-label-model.js';
 
 export function callLabels(
   call: CallSummary,
@@ -27,7 +27,7 @@ export function callLabels(
   ),
 ): {
   title: string;
-  round: string | null;
+  session: string | null;
   plugins: string;
   path: string | null;
   parent: string | null;
@@ -87,11 +87,15 @@ export function callLabels(
     if (!parent) break;
     scope = parent;
   }
-  const roundPath = scope.triggerPath ?? scope.path;
-  const round = stage?.round ?? roundLabel(roundPath);
+  const sessionPath = scope.triggerPath ?? scope.path;
+  const session = stage?.session ?? sessionLabel(scope.sessionId);
   return {
     title: component,
-    round: round ?? (roundPath === 'steps/baseline' ? 'Baseline' : null),
+    session:
+      session ??
+      (scope.stepPath?.at(-1) === 'baseline' || sessionPath === 'steps/baseline'
+        ? 'Baseline'
+        : null),
     plugins:
       owner.callId === call.callId
         ? call.pluginId
@@ -142,7 +146,7 @@ export function callStages(
     const prior = stages.get(measurement.callId);
     if (
       prior &&
-      (prior.round !== stage.round || prior.variant !== stage.variant)
+      (prior.session !== stage.session || prior.variant !== stage.variant)
     )
       ambiguous.add(measurement.callId);
     stages.set(measurement.callId, stage);

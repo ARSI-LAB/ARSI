@@ -37,8 +37,10 @@ import {
 } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { configSchema as agentPiSchema } from '../../src/plugins/agent-pi/schema.js';
+import { strategyLayout } from '../../src/runtime/loaders/strategy-files.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import { restoreDefinition } from '../../src/runtime/manager/restore-definition.js';
 import { lockDefinition } from '../../src/runtime/manager/definition-lock.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { object } from '../../src/shared/json.js';
@@ -50,7 +52,6 @@ import {
   resolveCoveringRoots,
 } from '../../src/runtime/evolution/resources.js';
 
-const proposerTargets = { include: { proposer: ['instructions'] } };
 const reflectionFile = { configFile: './reflection.yaml' };
 
 test('Reflection addresses escaped Schema keys while keeping snapshot paths portable', () => {
@@ -77,12 +78,10 @@ async function fixture(t: TestContext, agents = ['backend']) {
   await mkdir(policyDir);
   await mkdir(recipeDir);
   await mkdir(join(policyDir, 'instructions'));
+  await writeFile(join(policyDir, 'instructions', 'index.md'), 'guide');
   await writeFile(join(policyDir, 'inherited.md'), 'policy prompt');
   await writeFile(join(recipeDir, 'override.md'), 'recipe prompt');
-  await writeFile(
-    join(policyDir, 'reflection.yaml'),
-    JSON.stringify({ targets: proposerTargets }),
-  );
+  await writeFile(join(policyDir, 'reflection.yaml'), JSON.stringify({}));
   const file = { type: 'string', 'x-rsi-path': 'file' };
   function register(
     id: string,
@@ -132,7 +131,6 @@ async function fixture(t: TestContext, agents = ['backend']) {
   register('reflection.test', reflectionContract);
   registerMemory(registry);
   const policy: JsonObject = {
-    schemaVersion: 'rsi.policy/v1',
     id: 'evolution',
     input_schema: { type: 'object' },
     output_schema: true,
@@ -153,15 +151,6 @@ async function fixture(t: TestContext, agents = ['backend']) {
         ),
       },
     },
-    steps: [
-      {
-        id: 'search',
-        type: 'loop',
-        maxIterations: 2,
-        steps: [{ id: 'propose', type: 'invoke', use: 'proposer' }],
-      },
-    ],
-    output: null,
   };
   const decl = {
     schemaVersion: 'rsi.recipe/v1',
@@ -169,12 +158,18 @@ async function fixture(t: TestContext, agents = ['backend']) {
     application: { plugin: 'application.test' },
     policy: { id: 'evolution' },
   };
-  const policyPath = join(policyDir, 'policy.yaml');
-  registry.registerPolicy('evolution', policyPath);
+  const policyPath = join(policyDir, 'policy.ts');
+  registry.registerPolicy('evolution', policyDir);
   async function load(overrides: JsonObject) {
-    await writeFile(policyPath, JSON.stringify(policy));
+    await writeFile(
+      policyPath,
+      'export default {...' +
+        JSON.stringify(policy) +
+        ', async run(){return {}}}',
+    );
     return Recipe.fromJSON({ ...decl, ...overrides }, registry, {
       sourcePath: join(recipeDir, 'recipe.yaml'),
+      runtimeDirectory: join(root, '.rsi'),
     });
   }
   return { root, registry, policy, policyDir, recipeDir, load };
@@ -255,8 +250,10 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
     on: 'policy-completed',
     every: 1,
   });
-  assert.deepEqual(recipe.reflection?.trigger, { on: 'loop', every: 3 });
-  assert.deepEqual(recipe.reflection?.targets, {});
+  assert.deepEqual(recipe.reflection?.trigger, {
+    on: 'session-completed',
+    every: 3,
+  });
   assert.deepEqual(recipe.memory?.consumers, ['proposer', 'backend']);
   assert.ok(recipe.memory);
   assert.equal(recipe.memory.writers, undefined);
@@ -296,183 +293,6 @@ for (const agents of [[], ['first', 'second']]) {
   });
 }
 
-test('only explicit Recipe files grant resource edits, regardless of the Policy preset', async (t) => {
-  const f = await fixture(t);
-  await writeFile(
-    join(f.recipeDir, 'reflection.yaml'),
-    JSON.stringify({ targets: { include: { proposer: ['prompt'] } } }),
-  );
-  const defaults = object(f.policy.defaults);
-  for (const fallback of [undefined, false, true, reflectionFile]) {
-    if (fallback === undefined) delete defaults.reflection;
-    else defaults.reflection = fallback;
-    for (const override of [undefined, false, true, reflectionFile]) {
-      const loaded = f.load(
-        override === undefined ? {} : { reflection: override },
-      );
-      if (override === false || override === undefined) {
-        assert.equal((await loaded).reflection, undefined);
-      } else if (override === reflectionFile) {
-        assert.deepEqual((await loaded).reflection?.targets, {
-          proposer: { resources: ['/prompt'] },
-        });
-      } else {
-        assert.deepEqual((await loaded).reflection?.targets, {});
-      }
-    }
-  }
-});
-
-test('Reflection requires a resource or parameter after exclusions', async (t) => {
-  const f = await fixture(t);
-  const file = join(f.recipeDir, reflectionFile.configFile);
-  for (const [declaration, reason] of [
-    [{ targets: { config: {} } }, /fewer than 1 properties/],
-    [{ targets: { config: { proposer: ['/prompt'] } } }, /tunable|protected/],
-    [{ targets: { config: { absent: ['/foo'] } } }, /unknown binding/],
-    [{ targets: {} }, /required property 'include'/],
-    [
-      { targets: { exclude: { proposer: '*' } } },
-      /required property 'include'/,
-    ],
-    [{ targets: { include: {} } }, /fewer than 1 properties/],
-    [{ targets: { parameters: {} } }, /fewer than 1 properties/],
-    [{ targets: { parameters: { proposer: {} } } }, /fewer than 1 properties/],
-    [
-      { targets: { parameters: { unknown: { '/count': {} } } } },
-      /parameters: unknown binding unknown/,
-    ],
-    [
-      { targets: { parameters: { proposer: { '/prompt': {} } } } },
-      /unprotected x-rsi-tunable/,
-    ],
-    [
-      { targets: { parameters: { proposer: { '/prompt': { minimun: 0 } } } } },
-      /property name|additional properties/,
-    ],
-    [
-      { targets: { parameters: { backend: { '/mode': { enum: 'fast' } } } } },
-      /must be array/,
-    ],
-    [
-      {
-        targets: {
-          exclude: { backend: '*' },
-          parameters: { backend: { '/mode': {} } },
-        },
-      },
-      /excluded binding backend/,
-    ],
-    [{ targets: { include: [] } }, /must be object/],
-    [{ targets: { include: null } }, /must be object/],
-    [
-      { targets: { include: { proposer: null } } },
-      /targets\/include\/proposer/,
-    ],
-    [{ targets: { include: { proposer: [] } } }, /fewer than 1 items/],
-    [
-      { targets: { include: { proposer: ['*', 'prompt'] } } },
-      /targets\/include\/proposer/,
-    ],
-    [
-      {
-        targets: {
-          include: { proposer: ['instructions'] },
-          exclude: { proposer: ['instructions'] },
-        },
-      },
-      /must select at least one editable resource/,
-    ],
-    [
-      { targets: { include: { proposer: '*' }, exclude: { proposer: ['*'] } } },
-      /must select at least one editable resource/,
-    ],
-    [
-      { targets: { include: { proposer: '*' }, exclude: { unknown: '*' } } },
-      /exclude: unknown binding unknown/,
-    ],
-    [
-      { targets: { include: { backend: ['*'], proposer: ['instructions'] } } },
-      /backend: no local x-rsi-path resources/,
-    ],
-  ] as const) {
-    await writeFile(file, JSON.stringify(declaration));
-    await assert.rejects(f.load({ reflection: reflectionFile }), reason);
-  }
-});
-
-test('Reflection locks independent file and parameter permissions for different bindings', async (t) => {
-  const f = await fixture(t);
-  const defaults = object(f.policy.defaults);
-  object(object(defaults.bindings).backend).config = { mode: 'fast' };
-  const parameters = { '/mode': { enum: ['fast', 'precise'] } };
-  await writeFile(
-    join(f.recipeDir, reflectionFile.configFile),
-    JSON.stringify({
-      targets: {
-        include: { proposer: ['prompt'] },
-        parameters: { backend: parameters },
-      },
-    }),
-  );
-  const recipe = await f.load({ reflection: reflectionFile });
-  const locked = await lockDefinition(
-    recipe,
-    f.registry,
-    new FileArtifacts(join(f.root, 'artifacts')),
-    join(f.root, 'lock'),
-  );
-  assert.deepEqual(
-    parseLockedConfig('reflection', locked.reflection!).targets,
-    {
-      proposer: { resources: ['/prompt'] },
-      backend: { resources: [], parameters },
-    },
-  );
-});
-
-test('Reflection rejects explicitly included URLs and binding wildcards only select local paths', async (t) => {
-  const f = await fixture(t);
-  const bindings = object(object(f.policy.defaults).bindings);
-  const proposer = object(object(bindings.proposer).config);
-  proposer.prompt = 'https://example.invalid/prompt.md';
-  const file = join(f.recipeDir, reflectionFile.configFile);
-  for (const selection of ['*', ['*']]) {
-    await writeFile(
-      file,
-      JSON.stringify({ targets: { include: { proposer: selection } } }),
-    );
-    assert.deepEqual(
-      (await f.load({ reflection: reflectionFile })).reflection?.targets,
-      {
-        proposer: { resources: ['/instructions'] },
-      },
-    );
-  }
-  await writeFile(
-    file,
-    JSON.stringify({
-      targets: {
-        include: { proposer: ['prompt', 'instructions'] },
-        exclude: { proposer: ['prompt'] },
-      },
-    }),
-  );
-  await assert.rejects(
-    f.load({ reflection: reflectionFile }),
-    /proposer\/prompt: cannot edit a remote URL/,
-  );
-  proposer.instructions = 'https://example.invalid/instructions';
-  await writeFile(
-    file,
-    JSON.stringify({ targets: { include: { proposer: '*' } } }),
-  );
-  await assert.rejects(
-    f.load({ reflection: reflectionFile }),
-    /proposer: no local x-rsi-path resources/,
-  );
-});
-
 test('explicit evolution Agent references select among multiple declared Agents', async (t) => {
   const f = await fixture(t, ['first', 'second']);
   for (const [kind, agentRef] of [
@@ -484,7 +304,7 @@ test('explicit evolution Agent references select among multiple declared Agents'
       JSON.stringify({
         implementation: { config: { agentRef } },
         ...(kind === 'reflection'
-          ? { targets: proposerTargets }
+          ? {}
           : { session: { writers: { bindings: ['proposer'] } } }),
       }),
     );
@@ -507,22 +327,17 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   await writeFile(
     file,
     JSON.stringify({
-      targets: proposerTargets,
       evidence: { excludeBindings: ['memory'] },
     }),
   );
   for (const memory of [true, false]) {
     const recipe = await f.load({ reflection: true, memory });
     assert.deepEqual(recipe.reflection?.observe.excludeBindings, ['memory']);
-    assert.equal(
-      recipe.reflection?.observe.bindings?.includes('memory'),
-      memory,
-    );
+    assert.equal(recipe.reflection?.observe.bindings, undefined);
   }
   await writeFile(
     file,
     JSON.stringify({
-      targets: proposerTargets,
       evidence: { includeBindings: ['memory'] },
     }),
   );
@@ -533,7 +348,6 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
   await writeFile(
     file,
     JSON.stringify({
-      targets: proposerTargets,
       evidence: { excludeBindings: ['typo'] },
     }),
   );
@@ -553,9 +367,12 @@ test('inline Memory defaults preserve file semantics, paths and explicit overrid
   };
   defaults.memory = settings;
   const inline = await f.load({});
-  assert.equal(inline.memory?.config.guide, join(f.policyDir, 'inherited.md'));
+  assert.equal(
+    await readFile(String(inline.memory?.config.guide), 'utf8'),
+    'policy prompt',
+  );
   assert.deepEqual(inline.memory?.consumers, ['proposer']);
-  assert.deepEqual(inline.memory?.observe.excludeSteps, ['steps/search']);
+  assert.deepEqual(inline.memory?.observe.excludeSteps, ['search']);
   assert.equal(
     (await f.load({ memory: true })).memory?.digest,
     inline.memory?.digest,
@@ -570,7 +387,13 @@ test('inline Memory defaults preserve file semantics, paths and explicit overrid
   const file = { configFile: './legacy.yaml' };
   await writeFile(join(f.policyDir, 'legacy.yaml'), JSON.stringify(settings));
   defaults.memory = file;
-  assert.equal((await f.load({})).memory?.digest, inline.memory?.digest);
+  const fileMemory = (await f.load({})).memory!;
+  assert.equal(
+    await readFile(String(fileMemory.config.guide), 'utf8'),
+    'policy prompt',
+  );
+  assert.deepEqual(fileMemory.observe, inline.memory?.observe);
+  assert.deepEqual(fileMemory.consumers, inline.memory?.consumers);
   const invalidSettings: JsonObject[] = [
     { ...settings, ...file },
     { targets: { unknown: [] } },
@@ -592,7 +415,7 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
     join(f.policyDir, 'memory.yaml'),
     JSON.stringify({
       library: 'policy-library',
-      trigger: { on: 'after-step', step: 'propose', every: 2 },
+      trigger: { on: 'session-completed', every: 2 },
       evidence: {
         view: 'training-summary',
         includeBindings: ['proposer'],
@@ -607,11 +430,10 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
   assert.equal(inherited.memory?.config.agentRef, 'backend');
   assert.deepEqual(inherited.memory?.consumers, ['proposer']);
   assert.deepEqual(inherited.memory?.trigger, {
-    on: 'after-step',
-    step: 'propose',
+    on: 'session-completed',
     every: 2,
   });
-  assert.deepEqual(inherited.memory?.observe.excludeSteps, ['steps/search']);
+  assert.deepEqual(inherited.memory?.observe.excludeSteps, ['search']);
   assert.equal(inherited.bindings._evolutionAgent, undefined);
   await writeFile(
     join(f.recipeDir, 'memory.yaml'),
@@ -674,7 +496,6 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   await writeFile(
     join(f.policyDir, 'reflection.yaml'),
     JSON.stringify({
-      targets: proposerTargets,
       evidence: { window: 'cumulative' },
     }),
   );
@@ -692,14 +513,6 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     () => parseLockedConfig('memory', { ...memory, sharedBranch: 'bad:ref' }),
     /sharedBranch/,
   );
-  // Earlier definition locks can contain an empty target set.
-  assert.deepEqual(
-    parseLockedConfig('reflection', {
-      ...object(locked.reflection!),
-      targets: {},
-    }).targets,
-    {},
-  );
   assert.equal(memory.evidenceView, 'training');
   assert.equal(reflection.evidenceView, 'training');
   assert.equal(reflection.evidenceWindow, 'cumulative');
@@ -714,21 +527,18 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     f.registry.identity('agent.pi'),
   );
   await rm(join(f.recipeDir, 'memory.yaml'));
-  const recovered = await Recipe.fromJSON(locked.recipe, f.registry, {
-    sourcePath: recipe.sourcePath,
-    policy: recipe.policy,
-    lockedEvolution: true,
-    memory,
-    reflection,
-  });
-  const retried = await lockDefinition(
-    recovered,
+  const { recipe: recovered, definition: retried } = await restoreDefinition(
+    locked,
+    undefined,
+    undefined,
     f.registry,
     store,
+    join(f.root, '.rsi'),
     dir,
     { ref: 'retry-probe' },
-    locked,
+    new AbortController().signal,
   );
+  t.after(() => recovered.localRegistry?.dispose());
   assert.deepEqual(retried.memory, locked.memory);
   assert.equal(recovered.reflection?.evidenceView, 'training');
   assert.equal(recovered.reflection?.evidenceWindow, 'cumulative');
@@ -754,97 +564,77 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   assert.equal(defaults.trigger.on, 'policy-completed');
 });
 
-test('invalid evolution declarations, resources, filters and parallel triggers reject before execution', async (t) => {
+test('Reflection rejects obsolete component limits and accepts Session or coordination triggers', async (t) => {
   const f = await fixture(t);
-  const steps = f.policy.steps;
-  assert.ok(Array.isArray(steps));
-  steps.push({ id: 'propose', type: 'invoke', use: 'proposer' });
-  steps.push({
-    id: 'fanout',
-    type: 'foreach',
-    foreach: [1, 2],
-    as: 'item',
-    key: '${{ item }}',
-    concurrency: 2,
-    steps: [{ id: 'inside', type: 'invoke', use: 'proposer' }],
-  });
-  for (const [kind, configuration, reason] of [
-    [
-      'memory',
-      { implementation: { config: { agentRef: 'proposer' } } },
-      /agentRef/,
-    ],
-    [
-      'memory',
-      { trigger: { on: 'after-step', step: 'inside' } },
-      /parallel foreach/,
-    ],
-    ['memory', { trigger: { on: 'loop', step: 'search' } }, /trigger/],
-    ['memory', { trigger: { every: 0 } }, /every/],
-    ['memory', { trigger: { on: 'before-step' } }, /step/],
-    [
-      'memory',
-      { trigger: { on: 'loop-end', step: 'search' } },
-      /on|step|required/,
-    ],
-    [
-      'memory',
-      { trigger: { on: 'after-step', step: 'propose' } },
-      /ambiguous/i,
-    ],
-    ['memory', { trigger: { on: 'loop-end' } }, /trigger/],
-    ['memory', { trigger: { on: 'loop-iteration' } }, /trigger/],
-    ['memory', { trigger: { on: 'experiment-end' } }, /trigger/],
-    ['memory', { evidence: { window: 'cumulative' } }, /window/],
-    [
-      'reflection',
-      { targets: proposerTargets, evidence: { window: 'unknown' } },
-      /window/,
-    ],
-    [
-      'memory',
-      { evidence: { excludeSteps: ['absent'] } },
-      /Unknown runtime evolution step/,
-    ],
-    ['memory', { targets: { include: ['absent'] } }, /unknown binding/],
-    ['memory', { directory: './override.md' }, /directory/],
-    ['memory', { goal: './override.md' }, /goal/],
-    ['memory', { library: '../private' }, /library/i],
-    ['memory', { recommendation: false }, /recommendation/],
-    [
-      'memory',
-      { session: { writers: { bindings: ['absent'] } } },
-      /unknown binding/,
-    ],
-    ['memory', { session: { writers: { watchdog: 1 } } }, /boolean/],
-    ['memory', { trigger: { on: 'policy-completed', every: 2 } }, /every/],
-    ['memory', { history: ['../foreign'] }, /history/],
-    ['memory', { budget: { tokens: 0 } }, /tokens/],
-    ['memory', { evidence: { maxMaterialBytes: 0 } }, /maxMaterialBytes/],
-    [
-      'reflection',
-      { targets: { ...proposerTargets, exclude: { proposer: ['absent'] } } },
-      /not declared/,
-    ],
-    [
-      'reflection',
-      { targets: { include: { absent: ['*'] } } },
-      /unknown binding/,
-    ],
-    [
-      'reflection',
-      { targets: proposerTargets, trigger: { afterPolicy: true } },
-      /additional properties/,
-    ],
-  ] as const) {
-    await writeFile(
-      join(f.recipeDir, 'invalid.yaml'),
-      JSON.stringify(configuration),
-    );
-    await assert.rejects(
-      f.load({ [kind]: { configFile: './invalid.yaml' } }),
-      reason,
-    );
+  const file = join(f.recipeDir, 'reflection.yaml');
+  async function load(config: JsonObject) {
+    await writeFile(file, JSON.stringify(config));
+    return f.load({ reflection: { configFile: './reflection.yaml' } });
   }
-  await assert.rejects(f.load({ memory: { enabled: false } }), /recipe/);
+  assert.equal(
+    (await load({ trigger: { on: 'coordination' } })).reflection?.trigger.on,
+    'coordination',
+  );
+  const obsolete: JsonObject[] = [
+    { policy: false },
+    { plugins: { create: false } },
+    { plugins: { exclude: ['backend'] } },
+  ];
+  for (const permissions of obsolete)
+    await assert.rejects(
+      load({ permissions }),
+      /reflection.permissions.*whole Strategy/,
+    );
+  for (const config of <JsonObject[]>[
+    { targets: { include: { proposer: ['prompt'] } } },
+    { trigger: { on: 'loop' } },
+    { trigger: { on: 'before-step' } },
+    { permissions: { plugins: { exclude: ['missing'] } } },
+    { permissions: { application: true } },
+  ])
+    await assert.rejects(
+      load(config),
+      /reflection|trigger|additional|unknown/i,
+    );
+});
+
+test('co-located system configuration, goals and plugin resources stay out of the editable Strategy', async (t) => {
+  const f = await fixture(t);
+  const memory = {
+    implementation: { ref: 'memory.test', config: { guide: './guide.md' } },
+  };
+  const reflection = {
+    goal: './goal.md',
+    implementation: {
+      ref: 'reflection.agent',
+      config: { prompt: './review.md' },
+    },
+  };
+  for (const [name, value] of Object.entries({
+    'memory.yaml': JSON.stringify(memory),
+    'reflection.yaml': JSON.stringify(reflection),
+    'guide.md': 'private guide',
+    'goal.md': 'fixed goal',
+    'review.md': 'private prompt',
+  }))
+    await writeFile(join(f.policyDir, name), value);
+  const recipe = await f.load({
+    memory: { configFile: '../policy/memory.yaml' },
+    reflection: { configFile: '../policy/reflection.yaml' },
+  });
+  t.after(() => recipe.localRegistry?.dispose());
+  assert.equal(recipe.reflection?.goal, 'fixed goal');
+  assert.equal(
+    recipe.memory?.config.guide,
+    await realpath(join(f.policyDir, 'guide.md')),
+  );
+  const files = strategyLayout(recipe.strategySource!).tree.files.map(
+    (f) => f.path,
+  );
+  assert.deepEqual(files.sort(), [
+    'config.json',
+    'inherited.md',
+    'instructions/index.md',
+    'policy.ts',
+  ]);
 });

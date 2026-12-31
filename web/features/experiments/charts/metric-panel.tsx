@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { useExperimentView, useRoundLabels } from '../experiment-view';
+import { useExperimentView, useSessionLabels } from '../experiment-view';
 import React from 'react';
 import { route } from '../../../app/routing';
 import { useRoute } from '../../../app/use-route';
@@ -27,7 +27,7 @@ export function ScoreCharts({
   comparison?: boolean;
   candidate?: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const {
     page: { candidates, measurements: evaluations, metrics, delivery: final },
   } = useExperimentView();
@@ -37,7 +37,7 @@ export function ScoreCharts({
       <CardHeader>
         <div className="section-heading">
           <div>
-            <h2>{comparison ? 'Candidate comparison' : 'Round scores'}</h2>
+            <h2>{comparison ? 'Candidate comparison' : 'Session scores'}</h2>
           </div>
         </div>
       </CardHeader>

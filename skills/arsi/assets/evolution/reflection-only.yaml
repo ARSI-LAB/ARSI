@@ -1,8 +1,6 @@
-trigger: { every: 1 }
+trigger: { on: session-completed, every: 1 }
 evidence:
   includeBindings: [proposer, evaluator, selector]
-targets:
-  include: { proposer: '*' }
 goal: ./reflection-goal.md
 implementation:
   config: { prompt: ./reflection.md }

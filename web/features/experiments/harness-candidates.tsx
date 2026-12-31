@@ -24,7 +24,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
-import { useExperimentView, useRoundLabels } from './experiment-view';
+import { useExperimentView, useSessionLabels } from './experiment-view';
 import { primaryScore } from '../../../src/shared/observation/measurement-score.js';
 import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 
@@ -37,17 +37,17 @@ export function HarnessCandidates({
   candidates: CandidateSummary[];
   selected?: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const { candidateCell } = useRoute();
   let selectionShown = false;
   const {
     page: { measurements: records },
   } = useExperimentView();
-  const rounds = [
+  const sessions = [
     ...new Set(
       [
-        ...records.map((m) => labels.harness(m.ref)?.round),
-        ...candidates.map((c) => labels.candidateStage(c.ref)?.round),
+        ...records.map((m) => labels.harness(m.ref)?.session),
+        ...candidates.map((c) => labels.candidateStage(c.ref)?.session),
       ].filter((r): r is string => !!r),
     ),
   ].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
@@ -56,16 +56,16 @@ export function HarnessCandidates({
       <Table className="harness-candidates-table">
         <TableHeader>
           <TableRow>
-            <TableHead>Round / Task</TableHead>
+            <TableHead>Session / Task</TableHead>
             {['Base', 'Invariant', 'Domain', 'Composed'].map((v) => (
               <TableHead key={v}>{v}</TableHead>
             ))}
           </TableRow>
         </TableHeader>
         <TableBody>
-          {rounds.map((round) => {
+          {sessions.map((session) => {
             const evaluations = records.filter(
-              (m) => labels.harness(m.ref)?.round === round,
+              (m) => labels.harness(m.ref)?.session === session,
             );
             const tasks = [
               ...new Set(
@@ -75,9 +75,9 @@ export function HarnessCandidates({
               ),
             ];
             return (
-              <TableRow key={round}>
+              <TableRow key={session}>
                 <TableCell>
-                  <strong className="harness-round-label">{round}</strong>
+                  <strong className="harness-round-label">{session}</strong>
                   <div className="harness-result-task muted">
                     {tasks.map((task) => (
                       <span key={task}>{task.replace(/^workbuddy\//, '')}</span>
@@ -96,7 +96,7 @@ export function HarnessCandidates({
                           .filter((c) => {
                             const stage = labels.candidateStage(c.ref);
                             return (
-                              stage?.round === round &&
+                              stage?.session === session &&
                               stage.variant === variant
                             );
                           })
@@ -108,7 +108,7 @@ export function HarnessCandidates({
                         <div className="harness-score-list">
                           {refs.length
                             ? refs.map((ref, index) => {
-                                const cell = `${round}:${variant}:${ref}`;
+                                const cell = `${session}:${variant}:${ref}`;
                                 const isSelected =
                                   selected === ref &&
                                   !selectionShown &&
@@ -147,7 +147,7 @@ export function HarnessCandidates({
                                     </strong>
                                     <span className="sr-only">
                                       {' '}
-                                      {round} {variant}
+                                      {session} {variant}
                                     </span>
                                   </a>
                                 );

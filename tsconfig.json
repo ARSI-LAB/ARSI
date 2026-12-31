@@ -8,6 +8,11 @@
     "forceConsistentCasingInFileNames": true,
     "resolveJsonModule": true,
     "types": ["node"],
+    "paths": {
+      "arsi/policy": ["./src/contracts/typescript-policy.ts"],
+      "arsi/contracts": ["./src/contracts/index.ts"],
+      "arsi": ["./src/index.ts"]
+    },
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },

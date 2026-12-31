@@ -273,32 +273,31 @@ test('a full Recipe with a baseline inherits the Policy release before inspectio
   const rt = await createRuntime({ rootDirectory: root, homeDirectory: false });
   t.after(() => rt.dispose());
   const id = 'policy.harness-runtime';
-  const policy = join(root, 'policy.yaml');
+  const policy = join(root, 'policy.ts');
   const solver = (version?: string) => ({
     name: 'codex',
     config: version ? { runtime: { version } } : {},
   });
   await writeFile(
     policy,
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id,
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { evaluator: { contract: 'contract.agentbench' } },
-      defaults: {
-        bindings: {
-          evaluator: {
-            plugin: 'evaluator.agentbench',
-            config: { evaluation: { solver: solver('0.167.0') } },
+    'export default {...' +
+      JSON.stringify({
+        id,
+        input_schema: { type: 'object' },
+        output_schema: { type: 'object' },
+        require: { evaluator: { contract: 'contract.agentbench' } },
+        defaults: {
+          bindings: {
+            evaluator: {
+              plugin: 'evaluator.agentbench',
+              config: { evaluation: { solver: solver('0.167.0') } },
+            },
           },
         },
-      },
-      steps: [{ id: 'evaluate', type: 'invoke', use: 'evaluator' }],
-      output: {},
-    }),
+      }) +
+      ',async run(){return {}}}',
   );
-  rt.registry.registerPolicy(id, policy);
+  rt.registry.registerPolicy(id, root);
   for (const version of [undefined, '0.171.0']) {
     const raw = {
       schemaVersion: 'rsi.recipe/v1',

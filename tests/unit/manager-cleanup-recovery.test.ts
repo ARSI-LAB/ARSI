@@ -92,7 +92,10 @@ test('dispose recovers a failed durable cleanup marker before attempting each di
       (await fixture.manager.run(recipe, { id: 'test', resume: true })).status,
       'succeeded',
     );
-    assert.equal(disposals, 1);
+    // A restarted Policy re-enters the driver in a new instance.
+    assert.equal(disposals, 2);
+    await fixture.manager.dispose();
+    assert.equal(disposals, 2);
   } finally {
     fixture.manager.records('test').write = write;
     await fixture.dispose();

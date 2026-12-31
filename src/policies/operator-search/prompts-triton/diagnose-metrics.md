@@ -77,5 +77,6 @@ Call `submit_diagnosis` once with one of the following complete arguments.
   Explain why no distinct bounded transformation can currently be justified and
   which missing evidence would help. Do not invent a fix merely to fill the Schema.
 
-No new hypothesis stops this search with the incumbent retained. It is a statement
-about the supplied evidence and scope, not proof that the operator is optimal.
+Without a new hypothesis the incumbent is retained. The Policy may end the search
+or schedule another metrics round. Explain the limits of the evidence and avoid
+claiming that the operator is optimal.

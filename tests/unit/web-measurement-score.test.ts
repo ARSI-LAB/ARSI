@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import {
   primaryMetric,
   primaryScore,
-  roundAverage,
+  sessionAverage,
   metricValue,
 } from '../../src/shared/observation/measurement-score.js';
 import {
@@ -57,7 +57,7 @@ test('primary score prefers the aggregate score and preserves zero and missing v
   };
   const withBoth = { ...measurement, metrics: [...measurement.metrics, score] };
   assert.equal(primaryScore(withBoth), 0.75);
-  assert.equal(roundAverage([[measurement], [withBoth]]), 0.75);
+  assert.equal(sessionAverage([[measurement], [withBoth]]), 0.75);
   assert.equal(
     primaryMetric([
       { ...score, status: 'unavailable', values: {} },
@@ -78,11 +78,11 @@ test('primary score prefers the aggregate score and preserves zero and missing v
     metrics: [{ ...measurement.metrics[0]!, values: { value } }],
   });
   assert.equal(
-    roundAverage([[withScore(0), withScore(1)], [withScore(1)]]),
+    sessionAverage([[withScore(0), withScore(1)], [withScore(1)]]),
     0.75,
   );
-  assert.equal(roundAverage([[], [withScore(0)]]), 0);
-  assert.equal(roundAverage([[]]), null);
+  assert.equal(sessionAverage([[], [withScore(0)]]), 0);
+  assert.equal(sessionAverage([[]]), null);
   assert.equal(primaryScore({ ...measurement, metrics: [] }), null);
   assert.equal(
     primaryScore({

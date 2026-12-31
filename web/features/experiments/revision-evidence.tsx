@@ -27,7 +27,9 @@ export function outcome(record: EvolutionRecord): string {
   if (record.restoredFrom && record.status === 'activated')
     return 'Rolled back';
   if (record.inProgress)
-    return record.status === 'validated' ? 'Activation pending' : 'In progress';
+    return record.status === 'validated' || record.status === 'pending'
+      ? 'Activation pending'
+      : 'In progress';
   return record.status;
 }
 
@@ -55,7 +57,11 @@ function Visits({
   const visits = record.executions;
   return (
     <div className="section-stack">
-      <h3>Execution under this Policy</h3>
+      <h3>
+        {record.strategyVersion
+          ? 'Business calls with this Strategy revision'
+          : 'Execution under this Policy'}
+      </h3>
       {!visits.length ? (
         <p className="muted">No business attempts recorded for this version.</p>
       ) : null}
@@ -184,7 +190,7 @@ export function RevisionEvidence({
   record: EvolutionRecord;
   records: EvolutionRecord[];
 }): React.JSX.Element {
-  const [showGraph, setShowGraph] = useState(false);
+  const [showTrace, setShowTrace] = useState(false);
   const [prior, setPrior] = useState(false);
   const parent = records.find((entry) => entry.id === record.parentRef);
   const selected = prior && parent ? parent : record;
@@ -194,7 +200,13 @@ export function RevisionEvidence({
       <a
         className="text-link"
         title={ref}
-        href={route(id, 'evolution', undefined, undefined, { revision: ref })}
+        href={route(
+          id,
+          record.strategyVersion ? 'policy' : 'evolution',
+          undefined,
+          undefined,
+          { revision: ref },
+        )}
       >
         {entry ? 'V' + (entry.depth + 1) : short(ref)}
       </a>
@@ -239,7 +251,9 @@ export function RevisionEvidence({
       ) : null}
       {record.parentRef ? (
         <p>
-          {record.kind === 'attempt' && !record.inProgress
+          {record.kind === 'attempt' &&
+          !record.inProgress &&
+          !record.strategyVersion
             ? 'Continuing with '
             : 'Parent '}
           {link(record.parentRef)}
@@ -258,6 +272,19 @@ export function RevisionEvidence({
       {record.snapshotMissing ? (
         <p role="status">
           The historical snapshot is missing. Use cannot be confirmed.
+        </p>
+      ) : null}
+      {record.strategyVersion ? (
+        <p>
+          <a
+            className="text-link"
+            title={record.strategyVersion}
+            href={route(id, 'policy', undefined, undefined, {
+              revision: record.strategyVersion,
+            })}
+          >
+            Strategy trace · {short(record.strategyVersion)}
+          </a>
         </p>
       ) : null}
       {record.strategyChanges.length ? (
@@ -298,17 +325,20 @@ export function RevisionEvidence({
           ))}
         </div>
       ) : null}
+      {record.strategyVersion && record.status === 'activated' ? (
+        <Visits id={id} record={record} />
+      ) : null}
       {record.hasStrategy ? (
         <>
           <div className="actions">
             <button
               className="quiet-button"
-              aria-expanded={showGraph}
-              onClick={() => setShowGraph(!showGraph)}
+              aria-expanded={showTrace}
+              onClick={() => setShowTrace(!showTrace)}
             >
-              {showGraph ? 'Hide Policy graph' : 'Show Policy graph'}
+              {showTrace ? 'Hide Strategy trace' : 'Show Strategy trace'}
             </button>
-            {parent?.hasStrategy && showGraph ? (
+            {parent?.hasStrategy && showTrace ? (
               <div role="group" className="actions" aria-label="Policy version">
                 {[parent, record].map((version) => (
                   <button
@@ -323,18 +353,14 @@ export function RevisionEvidence({
               </div>
             ) : null}
           </div>
-          {showGraph ? (
+          {showTrace ? (
             <React.Suspense
-              fallback={<p role="status">Loading Policy structure…</p>}
+              fallback={<p role="status">Loading Strategy trace…</p>}
             >
-              <PolicyStructure
-                id={id}
-                revision={selected.id}
-                comparison={record}
-              />
+              <PolicyStructure id={id} revision={selected.id} />
             </React.Suspense>
           ) : null}
-          <Visits id={id} record={showGraph ? selected : record} />
+          <Visits id={id} record={showTrace ? selected : record} />
         </>
       ) : null}
     </div>

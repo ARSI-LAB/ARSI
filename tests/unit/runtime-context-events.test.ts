@@ -128,7 +128,10 @@ test('Manager carries extensions through concurrent calls and independent listen
       assert.ok(
         receipts.some((receipt) => receipt.parentCallId === context.callId),
       );
-      await assert.rejects(context.invoke('worker', {}), /no longer accepts/);
+      await assert.rejects(
+        context.invoke('worker', {}),
+        /no longer accepts|admission is closed/,
+      );
     }
     for (const receipt of receipts) {
       assert.equal(receipt.testTrace, undefined);

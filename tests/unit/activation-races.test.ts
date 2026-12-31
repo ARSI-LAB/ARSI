@@ -49,8 +49,6 @@ async function fixture(
   options: {
     create?(version: number): Promise<void>;
     listener?(version: number): Promise<void>;
-    failCommit?: boolean;
-    bindingVersions?: JsonObject;
   } = {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-activation-races-'));
@@ -102,10 +100,12 @@ async function fixture(
         delivered.push(version);
         await options.listener?.(version);
       });
-      services.event.on('rsi/revision-activated', () => {
+      services.event.on('rsi/revision-activated', (event) => {
+        assert.equal(event.policyRevisionRef, activation.reflectionRevisionRef);
+        assert.equal('revisionRefs' in event, false);
         notifications.push({
           version,
-          revisionRef: activation.revisionRefs.worker!,
+          revisionRef: activation.reflectionRevisionRef,
           bindingVersion: activation.bindings.worker!.config.version!,
         });
       });
@@ -129,30 +129,16 @@ async function fixture(
     instances,
     async () => {},
   );
-  const writing = gate();
-  const commit = gate();
-  const write = facts.write.bind(facts);
-  facts.write = async (kind, id, value) => {
-    if (kind === 'activations' && value.activationId !== 'revision-old') {
-      writing.release();
-      await commit.promise;
-      if (options.failCommit) throw new Error('activation commit failed');
-    }
-    await write(kind, id, value);
-  };
+
   const activation = new RuntimeEvolutionActivation({
-    bindingVersions: options.bindingVersions,
     id: context.experimentId,
     bindings,
-    facts,
     registry,
     instances,
-    cleanup,
     event: events.event,
     diagnose: () => {},
   });
   t.after(async () => {
-    commit.release();
     await cleanup.start(
       async () => {},
       Promise.resolve(),
@@ -161,89 +147,26 @@ async function fixture(
     await registry.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  await activation.initialize({ worker: 'revision-old' }, 'revision-old');
   return {
     instances,
     events,
-    facts,
-    context,
-    bindings: activation.bindings,
-    revisionRefs: activation.revisionRefs,
     activation,
     oldBinding,
-    writing,
-    commit,
     created,
     disposed,
     delivered,
     notifications,
-    restore: () => activation.restore(),
-    disposedVersion: (version: number) => disposal.get(version)!.promise,
-    save: (assertScope = () => t.signal.throwIfAborted()) =>
-      activation.saveRevisions(
+    stage: () =>
+      activation.prepareStrategy(
         { worker: newBinding },
-        { worker: 'revision-new' },
-        'activation-new',
         'revision-new',
-        assertScope,
+        registry,
       ),
   };
 }
 
-test('restored activation publishes its binding and revision together to existing readers', async (t) => {
-  const f = await fixture(t);
-  f.commit.release();
-  await f.facts.write('activations', 'activation-race', {
-    activationId: 'activation-restored',
-    bindings: {
-      worker: {
-        plugin: 'activation.worker',
-        config: { version: 2 },
-      },
-    },
-    revisions: { worker: 'revision-restored' },
-  });
-  await f.restore();
-  const lease = await f.instances.acquire('worker', f.bindings.worker!);
-  try {
-    assert.deepEqual(await lease.operation.execute({}, f.context), {
-      version: 2,
-    });
-    assert.equal(f.revisionRefs.worker, 'revision-restored');
-    assert.deepEqual(f.notifications, []);
-    assert.deepEqual(f.created, [2]);
-  } finally {
-    lease.release();
-  }
-});
-
-test('a changed target definition invalidates the saved joint head before another cycle', async (t) => {
-  const f = await fixture(t, { bindingVersions: { worker: 'new definition' } });
-  f.commit.release();
-  await f.facts.write('activations', 'activation-race', {
-    activationId: 'prior-activation',
-    reflectionRevisionRef: 'prior-head',
-    bindings: {
-      worker: { plugin: 'activation.worker', config: { version: 2 } },
-    },
-    revisions: { worker: 'prior-head' },
-    bindingVersions: { worker: 'old definition' },
-  });
-  await f.restore();
-  assert.deepEqual(f.bindings.worker, f.oldBinding);
-  assert.deepEqual(f.revisionRefs, {});
-  assert.equal(f.activation.reflectionRevisionRef, null);
-  assert.equal(
-    (await f.facts.read('activations', 'activation-race'))
-      .reflectionRevisionRef,
-    null,
-  );
-  await f.activation.initialize({ worker: 'new-baseline' }, 'new-baseline');
-  assert.equal(f.activation.revisionRefs.worker, 'new-baseline');
-});
-
 test(
-  'activation replaces a cold binding acquired during its durable write and retains old leases and listeners',
+  'publication drains an old lease and listener before the new policy enters',
   { timeout: 5000 },
   async (t) => {
     const listener = gate();
@@ -252,232 +175,59 @@ test(
         if (version === 1) await listener.promise;
       },
     });
-    const saving = f.save();
-    await f.writing.promise;
-    const old = await f.instances.acquire('worker', f.oldBinding);
-    const oldNotification = f.events.event.parallel('test/activation-version');
+    const prior = await f.instances.acquire('worker', f.oldBinding);
+    const active = f.events.event.parallel('test/activation-version');
     try {
-      f.commit.release();
-      await saving;
-      assert.deepEqual(f.notifications, [
-        { version: 2, revisionRef: 'revision-new', bindingVersion: 2 },
-      ]);
-      const current = await f.instances.acquire('worker', f.bindings.worker!);
-      try {
-        assert.deepEqual(await current.operation.execute({}, f.context), {
-          version: 2,
-        });
-        assert.deepEqual(await old.operation.execute({}, f.context), {
-          version: 1,
-        });
-        assert.equal(f.revisionRefs.worker, 'revision-new');
-        assert.deepEqual(f.notifications, [
-          { version: 2, revisionRef: 'revision-new', bindingVersion: 2 },
-        ]);
-        await f.events.event.parallel('test/activation-version');
-        assert.deepEqual(f.delivered, [1, 2]);
-        old.release();
-        assert.deepEqual(f.disposed, []);
-        listener.release();
-        await oldNotification;
-        await f.disposedVersion(1);
-        assert.deepEqual(f.disposed, [1]);
-      } finally {
-        current.release();
-      }
-      await f.instances.disposeAll();
-      assert.deepEqual(f.created, [2, 1]);
-      assert.deepEqual(f.disposed, [1, 2]);
-    } finally {
-      old.release();
+      const staged = await f.stage();
+      assert.equal(f.activation.bindings.worker!.config.version, 1);
+      const switching = staged.publish();
+      assert.deepEqual(f.notifications, []);
+      prior.release();
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual(f.disposed, []);
       listener.release();
-      f.commit.release();
-      await oldNotification;
-      await saving;
-    }
-  },
-);
-
-test(
-  'activation does not wait for an old lazy factory or reinstall its listeners after it finishes',
-  { timeout: 5000 },
-  async (t) => {
-    const factory = gate();
-    const entered = gate();
-    const f = await fixture(t, {
-      create: async (version) => {
-        if (version === 1) {
-          entered.release();
-          await factory.promise;
-        }
-      },
-    });
-    const saving = f.save();
-    await f.writing.promise;
-    const admitted = f.instances.acquire('worker', f.oldBinding);
-    await entered.promise;
-    let old: Awaited<typeof admitted> | undefined;
-    try {
-      f.commit.release();
-      await saving;
+      await active;
+      await switching;
+      assert.deepEqual(f.disposed, [1]);
       assert.deepEqual(f.notifications, [
         { version: 2, revisionRef: 'revision-new', bindingVersion: 2 },
       ]);
-      const current = await f.instances.acquire('worker', f.bindings.worker!);
-      try {
-        assert.deepEqual(await current.operation.execute({}, f.context), {
-          version: 2,
-        });
-        factory.release();
-        old = await admitted;
-        assert.deepEqual(await old.operation.execute({}, f.context), {
-          version: 1,
-        });
-        await f.events.event.parallel('test/activation-version');
-        assert.deepEqual(f.delivered, [2]);
-        assert.deepEqual(f.disposed, []);
-        old.release();
-        await f.disposedVersion(1);
-        assert.deepEqual(f.disposed, [1]);
-      } finally {
-        current.release();
-      }
+      await f.events.event.parallel('test/activation-version');
+      assert.deepEqual(f.delivered, [1, 2]);
+      await staged.publish();
+      assert.equal(f.notifications.length, 1);
       await f.instances.disposeAll();
       assert.deepEqual(f.disposed, [1, 2]);
     } finally {
-      factory.release();
-      old ??= await admitted;
-      old.release();
-      f.commit.release();
-      await saving;
+      listener.release();
+      prior.release();
     }
   },
 );
 
-test(
-  'an old lazy factory failure cannot fail or replace an already committed activation',
-  { timeout: 5000 },
-  async (t) => {
-    const factory = gate();
-    const entered = gate();
-    const f = await fixture(t, {
-      create: async (version) => {
-        if (version === 1) {
-          entered.release();
-          await factory.promise;
-          throw new Error('old factory failed');
-        }
-      },
-    });
-    const saving = f.save();
-    await f.writing.promise;
-    const admitted = assert.rejects(
-      f.instances.acquire('worker', f.oldBinding),
-      /old factory failed/,
-    );
-    await entered.promise;
-    try {
-      f.commit.release();
-      await saving;
-      factory.release();
-      await admitted;
-      const current = await f.instances.acquire('worker', f.bindings.worker!);
-      try {
-        assert.deepEqual(await current.operation.execute({}, f.context), {
-          version: 2,
-        });
-        assert.equal(f.revisionRefs.worker, 'revision-new');
-        await f.events.event.parallel('test/activation-version');
-        assert.deepEqual(f.delivered, [2]);
-      } finally {
-        current.release();
-      }
-      await f.instances.disposeAll();
-      assert.deepEqual(f.disposed, [2]);
-    } finally {
-      factory.release();
-      f.commit.release();
-      await admitted;
-      await saving;
-    }
-  },
-);
-
-test('Reflection retires a prepared replacement when the scope expires before activation', async (t) => {
-  let expired = false;
-  const f = await fixture(t, {
-    create: async (version) => {
-      if (version === 2) expired = true;
-    },
-  });
-  f.commit.release();
-  await assert.rejects(
-    f.save(() => {
-      if (expired) throw new Error('scope expired');
-    }),
-    /scope expired/,
-  );
-  await f.disposedVersion(2);
-  assert.equal(f.revisionRefs.worker, 'revision-old');
-  assert.equal(
-    (await f.facts.read('activations', 'activation-race'))
-      .reflectionRevisionRef,
-    'revision-old',
-  );
+test('discarding a prepared graph disposes its staged scopes without affecting active listeners', async (t) => {
+  const f = await fixture(t);
+  const prior = await f.instances.acquire('worker', f.oldBinding);
+  prior.release();
+  const staged = await f.stage();
+  await staged.dispose();
+  assert.deepEqual(f.disposed, [2]);
+  assert.equal(f.activation.bindings.worker!.config.version, 1);
+  await f.events.event.parallel('test/activation-version');
+  assert.deepEqual(f.delivered, [1]);
+  assert.deepEqual(f.notifications, []);
 });
 
-for (const failure of ['prepare', 'commit'] as const) {
-  test(`failed cold-target activation ${failure} leaves the old binding and revision live`, async (t) => {
-    const f = await fixture(t, {
-      create: async (version) => {
-        if (failure === 'prepare' && version === 2)
-          throw new Error('activation prepare failed');
-      },
-      failCommit: failure === 'commit',
-    });
-    f.commit.release();
-    await assert.rejects(f.save(), /activation (prepare|commit) failed/);
-    assert.deepEqual(f.bindings.worker, f.oldBinding);
-    assert.equal(f.revisionRefs.worker, 'revision-old');
-    assert.deepEqual(f.notifications, []);
-    assert.equal(
-      (await f.facts.read('activations', 'activation-race'))
-        .reflectionRevisionRef,
-      'revision-old',
-    );
-    const current = await f.instances.acquire('worker', f.bindings.worker!);
-    try {
-      assert.deepEqual(await current.operation.execute({}, f.context), {
-        version: 1,
-      });
-      await f.events.event.parallel('test/activation-version');
-      assert.deepEqual(f.delivered, [1]);
-    } finally {
-      current.release();
-    }
-    assert.deepEqual(f.created, [2, 1]);
-    if (failure === 'commit') await f.disposedVersion(2);
-    await f.instances.disposeAll();
-    assert.deepEqual(
-      [...f.disposed].sort(),
-      failure === 'commit' ? [1, 2] : [1],
-    );
+test('factory failure during preparation leaves a cold binding available', async (t) => {
+  const f = await fixture(t, {
+    async create(version) {
+      if (version === 2) throw new Error('unavailable');
+    },
   });
-}
-
-test('a lost acknowledgement after durable activation publishes the revision to live readers', async (t) => {
-  const f = await fixture(t);
-  f.commit.release();
-  const write = f.facts.write.bind(f.facts);
-  f.facts.write = async (kind, id, data) => {
-    await write(kind, id, data);
-    if (kind === 'activations') throw new Error('lost acknowledgement');
-  };
-  await f.save();
-  assert.equal(f.activation.revisionRefs.worker, 'revision-new');
-  assert.equal(f.activation.bindings.worker!.config.version, 2);
-  assert.deepEqual(
-    (await f.facts.read('activations', 'activation-race')).revisions,
-    { worker: 'revision-new' },
-  );
+  await assert.rejects(f.stage(), /unavailable/);
+  const lease = await f.instances.acquire('worker', f.oldBinding);
+  lease.release();
+  assert.deepEqual(f.created, [2, 1]);
+  assert.equal(f.activation.reflectionRevisionRef, null);
+  assert.deepEqual(f.notifications, []);
 });

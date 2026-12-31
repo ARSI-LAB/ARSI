@@ -19,13 +19,10 @@ export type EvaluationProtocol = {
   dataset: { id: string; version: string };
   splits: { train: string[]; validation: string[]; test: string[] };
   scoring: { rule: 'mean'; metric: string; range: [number, number] };
-  acceptance: {
-    rule: 'strict-improvement';
-    direction: 'minimize' | 'maximize';
-    ties: 'keep';
-  };
+  /** Always check the selected result. Optionally check every Nth distinct publication. */
+  schedule?: 'final' | { every: number };
   coverage: { repeats: number; missing: 'block' };
-  feedback: 'incumbentRef'[];
+  feedback?: ('candidateRef' | 'score')[];
 };
 const name = { type: 'string', minLength: 1 };
 const names = { type: 'array', items: name, uniqueItems: true };
@@ -55,14 +52,22 @@ export const evaluationProtocolSchema = fields({
       items: { type: 'number' },
     },
   }),
-  acceptance: fields({
-    rule: { const: 'strict-improvement' },
-    direction: { enum: ['minimize', 'maximize'] },
-    ties: { const: 'keep' },
-  }),
+  schedule: {
+    oneOf: [
+      { const: 'final' },
+      fields({ every: { type: 'integer', minimum: 1, maximum: 2147483647 } }),
+    ],
+  },
   coverage: fields({
     repeats: { type: 'integer', minimum: 1, maximum: 2147483647 },
     missing: { const: 'block' },
   }),
-  feedback: { ...names, items: { const: 'incumbentRef' } },
+  feedback: { ...names, items: { enum: ['candidateRef', 'score'] } },
 });
+evaluationProtocolSchema.required = [
+  'evaluator',
+  'dataset',
+  'splits',
+  'scoring',
+  'coverage',
+];

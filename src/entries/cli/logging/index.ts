@@ -29,6 +29,7 @@ import {
 import { InvalidArgumentError } from 'commander';
 import { safeId } from '../../../runtime/storage/index.js';
 import {
+  policyStepPath,
   selectionLogDetails,
   type SelectionLogDetails,
 } from '../../../shared/call-log.js';
@@ -258,8 +259,7 @@ export function onTrainComplete(
   };
 }
 
-// Foreach keys identify repeats within one step. Wait for the next outer
-// step, since a worker may take another repeat after finishing its first.
+// Collect parallel samples until the next Step starts.
 function trackTrain(
   scope: Invocation,
   path: unknown,
@@ -277,8 +277,8 @@ function trackTrain(
     scope.groups.delete(prefix);
     if (group.ids.length > 1) scope.reportTrain?.(group);
   }
-  const prefix = /^(steps\/.+)\/key-[a-f0-9]+\/train$/.exec(path)?.[1];
-  if (!prefix) return {};
+  const prefix = policyStepPath(path);
+  if (!prefix.endsWith('/train')) return {};
   const group: TrainGroup = scope.groups.get(prefix) ?? {
     label,
     ids: [],

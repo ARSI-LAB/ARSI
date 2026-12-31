@@ -17,13 +17,11 @@ import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { metricSelectorContract } from '../../../contracts/plugin-types/selector-metrics.js';
 import type { Manager } from '../../../runtime/manager/index.js';
-import {
-  checkpointedCalls,
-  readRetryCalls,
-} from '../../../runtime/manager/retry.js';
-import { PolicyCheckpoints } from '../../../runtime/policy/checkpoint.js';
+import { checkpointedCalls } from '../../../runtime/manager/retry.js';
+import { optionalFact } from '../../../shared/optional-fact.js';
 import {
   callLabel,
+  policyStepPath,
   formatDuration,
   scalarMetric,
   selectionLogDetails,
@@ -49,17 +47,14 @@ function byStart(a: JsonObject, b: JsonObject): number {
   );
 }
 
-function roundFor(path: string): { key: string; label: string } | undefined {
-  const round = /^steps\/.+?\/iteration-(\d+)\//.exec(path);
-  if (!round) return;
-  const key = round[0];
-  const stage = key.startsWith('steps/static_search/')
-    ? 'Static · '
-    : key.startsWith('steps/metrics_loop/') ||
-        key.startsWith('steps/run_metrics/then/metrics_loop/')
-      ? 'Metrics · '
-      : '';
-  return { key, label: stage + 'Round ' + (Number(round[1]) + 1) };
+function sessionLabels(): (call: JsonObject) => string | undefined {
+  const labels = new Map<string, string>();
+  return ({ sessionId }) => {
+    if (typeof sessionId !== 'string' || sessionId === 'default') return;
+    if (!labels.has(sessionId))
+      labels.set(sessionId, 'Session ' + (labels.size + 1));
+    return labels.get(sessionId);
+  };
 }
 
 function selectionFor(call: JsonObject): SelectionLogDetails | undefined {
@@ -84,6 +79,7 @@ function reportReusedCalls(
   receipts: JsonObject[],
   onMeasurement: (experimentId: string, callId: string, ref: string) => void,
 ): void {
+  const sessionLabel = sessionLabels();
   for (const call of receipts.sort(byStart)) {
     const { callId, bindingId, path, experimentId } = call;
     if (
@@ -94,12 +90,12 @@ function reportReusedCalls(
     )
       continue;
 
-    const step = path.split('/').at(-1);
-    const round = roundFor(path);
+    const stepPath = policyStepPath(path);
+    const step = stepPath.split('/').at(-1);
     const phase =
-      step === 'baseline' || path === 'steps/evaluate_baseline'
+      step === 'baseline' || stepPath === 'steps/evaluate_baseline'
         ? 'Baseline'
-        : path === 'steps/evaluate_final'
+        : stepPath === 'steps/evaluate_final'
           ? 'Retest'
           : step === 'test'
             ? 'Test'
@@ -109,7 +105,7 @@ function reportReusedCalls(
       phase ? undefined : path,
       record(call.input)?.action,
     );
-    const group = phase ?? round?.label;
+    const group = phase ?? sessionLabel(call);
     const label = group ? `${group} · ${title}` : title;
     const elapsed =
       Date.parse(String(call.finishedAt)) - Date.parse(String(call.startedAt));
@@ -231,12 +227,22 @@ export function createResumeReport(manager: Manager): {
         .then(async () => {
           if (!open) return;
           const [calls, checkpoint] = await Promise.all([
-            readRetryCalls(manager.records(id), id),
-            new PolicyCheckpoints(manager.records(id), id).restore(),
+            manager.records(id).list('calls'),
+            optionalFact(manager.records(id), 'checkpoints', id).then((row) =>
+              row ? record(row.active) : undefined,
+            ),
           ]);
           render(
             checkpointedCalls(
-              calls,
+              new Map(
+                calls
+                  .filter(
+                    (call) =>
+                      call.parentCallId === 'root' &&
+                      typeof call.path === 'string',
+                  )
+                  .map((call) => [String(call.path), call]),
+              ),
               checkpoint,
               typeof record(experiment.application)?.initialCandidateRef ===
                 'string',
@@ -400,8 +406,11 @@ export async function reportRunSummary(
     )
       continue;
     // Keep unsuccessful repeats in the group so a partial mean is never reported.
-    if (call.path.endsWith('/train')) {
-      const key = roundFor(call.path)?.key ?? 'baseline';
+    if (policyStepPath(call.path).endsWith('/train')) {
+      const key =
+        typeof call.sessionId === 'string' && call.sessionId !== 'default'
+          ? call.sessionId
+          : 'baseline';
       const group = training.get(key) ?? [];
       group.push(call);
       training.set(key, group);
@@ -409,7 +418,8 @@ export async function reportRunSummary(
     if (call.status === 'succeeded') calls.push(call);
   }
   calls.sort(byStart);
-  const rounds = new Map<
+  const sessionLabel = sessionLabels();
+  const sessions = new Map<
     string,
     {
       label: string;
@@ -423,7 +433,8 @@ export async function reportRunSummary(
   const metricsByMeasurement = new Map<string, string>();
   for (const call of calls) {
     if (typeof call.path !== 'string') continue;
-    const step = call.path.split('/').at(-1);
+    const stepPath = policyStepPath(call.path);
+    const step = stepPath.split('/').at(-1);
     const output = record(call.output);
     const selection = selectionFor(call);
     if (selection)
@@ -437,18 +448,18 @@ export async function reportRunSummary(
     if (
       step === 'baseline' ||
       step === 'baseline_validation' ||
-      call.path === 'steps/evaluate_baseline'
+      stepPath === 'steps/evaluate_baseline'
     )
       baseline = output?.measurementRef;
     if (step === 'test') test = output?.measurementRef;
-    const round = roundFor(call.path);
-    if (!round) continue;
-    const summary = rounds.get(round.key) ?? { label: round.label };
+    const label = sessionLabel(call);
+    if (!label || typeof call.sessionId !== 'string') continue;
+    const summary = sessions.get(call.sessionId) ?? { label };
     if (step === 'validate') summary.validation = output?.measurementRef;
     if (selection) summary.selection = selection;
     if (step === 'propose' && output?.status === 'no-change')
       summary.noChange = true;
-    rounds.set(round.key, summary);
+    sessions.set(call.sessionId, summary);
   }
 
   const metricFor = (measurement: JsonObject): string | undefined =>
@@ -485,17 +496,17 @@ export async function reportRunSummary(
       ),
     );
   await appendTraining('baseline', 'Baseline', 0);
-  for (const [key, round] of rounds) {
+  for (const [key, session] of sessions) {
     const start = rows.length;
-    const { label } = round;
-    if (round.selection)
-      rows.push({ label, detail: formatSelection(round.selection) });
-    else if (round.noChange) rows.push({ label, detail: 'no change' });
+    const { label } = session;
+    if (session.selection)
+      rows.push({ label, detail: formatSelection(session.selection) });
+    else if (session.noChange) rows.push({ label, detail: 'no change' });
     else {
       const measurement = await readMeasurement(
         manager,
         experimentId,
-        round.validation,
+        session.validation,
       );
       if (measurement) {
         const row = summarizeMeasurement(

@@ -25,11 +25,27 @@ execFileSync(
   [require.resolve('typescript/bin/tsc'), '-p', 'tsconfig.build.json'],
   { cwd: root, stdio: 'inherit' },
 );
+execFileSync(
+  process.execPath,
+  ['--import', 'tsx', 'scripts/build-policy-catalog.mjs'],
+  { cwd: root, stdio: 'inherit' },
+);
 async function resources(from, to) {
   for (const entry of await readdir(from, { withFileTypes: true })) {
     const source = join(from, entry.name),
       target = join(to, entry.name);
-    if (entry.name === '__pycache__' || /\.py[co]$/.test(entry.name)) continue;
+    if (
+      [
+        '__pycache__',
+        'node_modules',
+        '.rsi',
+        '.git',
+        '.scratch',
+        'dist',
+      ].includes(entry.name) ||
+      /^\.env(?:\.|$)|\.py[co]$/.test(entry.name)
+    )
+      continue;
     if (entry.isDirectory()) await resources(source, target);
     else if (!/\.tsx?$/.test(entry.name)) {
       await mkdir(dirname(target), { recursive: true });
@@ -38,17 +54,15 @@ async function resources(from, to) {
   }
 }
 await resources(join(root, 'src'), join(root, 'dist/src'));
+// Strategy revisions require editable source as well as the compiled runtime.
+await cp(join(root, 'src/policies'), join(root, 'dist/src/policies'), {
+  recursive: true,
+  filter: (path) =>
+    !/(?:^|[/\\])(?:node_modules|dist|\.git|\.rsi|\.env(?:\..*)?)$/.test(path),
+});
 await cp(join(root, 'skills/arsi'), join(root, 'dist/skills/arsi'), {
   recursive: true,
 });
-const { packageSources } = await import(
-  '../dist/src/runtime/loaders/plugin-sources.js'
-);
-await packageSources(root);
-await cp(
-  join(root, 'pnpm-lock.yaml'),
-  join(root, 'dist/plugin-sources/dependencies.yaml'),
-);
 execFileSync(
   process.execPath,
   [

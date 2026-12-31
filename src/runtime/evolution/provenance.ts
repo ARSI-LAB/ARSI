@@ -23,17 +23,18 @@ function fields(value: JsonValue | undefined): JsonObject {
     ? value
     : {};
 }
-function split(
+export function taskScope(
   dataset: JsonObject,
-  record: JsonObject,
+  input: unknown,
+  evaluator = false,
 ): 'train' | 'restricted' | undefined {
-  if (record.bindingId === '_official') return 'restricted';
-  const input = fields(record.input);
-  const ids = Array.isArray(input.taskIds)
-    ? input.taskIds
-    : input.taskId !== undefined
-      ? [input.taskId]
-      : [];
+  if (!input || typeof input !== 'object') return;
+  const ids: unknown[] =
+    'taskIds' in input && Array.isArray(input.taskIds)
+      ? input.taskIds
+      : 'taskId' in input && input.taskId !== undefined
+        ? [input.taskId]
+        : [];
   const train = dataset.trainTaskIds;
   const held = [
     // GEPA can deliberately train and select on the same tasks.
@@ -42,14 +43,13 @@ function split(
     dataset.holdoutTaskIds,
   ].flatMap((value) => (Array.isArray(value) ? value : []));
   if (!Array.isArray(train) && !held.length) return;
-  if (!ids.length)
-    return record.contractId === 'contract.agentbench'
-      ? 'restricted'
-      : undefined;
+  if (!ids.length) return evaluator ? 'restricted' : undefined;
   if (
     ids.some(
       (id) =>
-        held.includes(id) || (Array.isArray(train) && !train.includes(id)),
+        typeof id !== 'string' ||
+        held.includes(id) ||
+        (Array.isArray(train) && !train.includes(id)),
     )
   )
     return 'restricted';
@@ -58,12 +58,11 @@ function split(
 
 function references(
   value: JsonValue | undefined,
-  known: Map<string, string>,
+  known: Map<string, Set<string>>,
   result: Set<string>,
 ): void {
   if (typeof value === 'string') {
-    const owner = known.get(value);
-    if (owner) result.add(owner);
+    for (const owner of known.get(value) ?? []) result.add(owner);
   } else if (value && typeof value === 'object') {
     for (const child of Object.values(value)) references(child, known, result);
   }
@@ -78,7 +77,7 @@ export async function restrictDerivedObservations(
 ): Promise<void> {
   const byPath = new Map<string, string>();
   const byId = new Map<string, JsonObject>();
-  const measurements = new Map<string, string>();
+  const measurements = new Map<string, Set<string>>();
   // A shared input prefix is independent of the named call's output and eligibility.
   const prefixes = new Map<string, string>();
   const eligible = new Set<string>();
@@ -94,9 +93,19 @@ export async function restrictDerivedObservations(
     if (record.parentCallId === 'root' && typeof record.path === 'string')
       byPath.set(record.path, id);
     const ref = fields(record.outputLinks ?? record.output).measurementRef;
-    if (typeof ref === 'string' && !isSelector(record))
-      measurements.set(ref, id);
-    const scope = split(dataset, record);
+    if (typeof ref === 'string' && !isSelector(record)) {
+      const owners = measurements.get(ref) ?? new Set<string>();
+      owners.add(id);
+      measurements.set(ref, owners);
+    }
+    const scope =
+      record.bindingId === '_official' || record.restrictedInput === true
+        ? 'restricted'
+        : taskScope(
+            dataset,
+            fields(record.input),
+            record.contractId === 'contract.agentbench',
+          );
     if (scope === 'restricted') excluded.add(id);
     else if (
       scope === 'train' &&
@@ -148,9 +157,15 @@ export async function restrictDerivedObservations(
     // a held-out delivery even when the selected measurement itself is public.
     if (
       record.policySources !== undefined ||
+      record.strategyCall === true ||
       (options.kind === 'memory' && isArtifactSelector(record))
     )
       references(record.inputLinks ?? input, measurements, sources);
+    if (record.strategyCall === true) {
+      // A projection or a nested plugin can rename a referenced Measurement.
+      references(record.output, measurements, sources);
+      sources.delete(id);
+    }
     if (record.bindingId === '_memory' && options.kind === 'reflection') {
       for (const callId of strings(input.callIds ?? [])) sources.add(callId);
       for (const ref of strings(input.evidenceRefs ?? [])) {
@@ -200,7 +215,7 @@ export async function restrictDerivedObservations(
   // A child can deliver copied Memory or evaluator data inside its parent's output.
   for (const [id, record] of byId)
     if (
-      dependencies.has(id) &&
+      (record.strategyCall === true || dependencies.has(id)) &&
       typeof record.parentCallId === 'string' &&
       byId.has(record.parentCallId)
     ) {

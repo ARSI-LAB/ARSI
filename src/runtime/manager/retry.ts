@@ -20,8 +20,8 @@ import type {
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { isHandledEvolutionFailure } from '../evolution/records.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { digest, object, string } from '../../shared/json.js';
-import type { Policy } from '../policy/policy.js';
 
 export function agentReplayKey(
   binding: string,
@@ -54,50 +54,114 @@ export function matchesAgentAttempt(
   return (
     receipt.bindingId === bindingId &&
     receipt.pluginId === binding.plugin &&
-    (receipt.revisionRef ?? null) === revisionRef &&
+    (receipt.policyRevisionRef ?? null) === revisionRef &&
     receipt.agentBindingDigest === digest(binding.config) &&
     digest({ ...saved, cwd: receipt.agentProjectArtifactRef ?? saved.cwd }) ===
       digest({ ...input, cwd: projectRef ?? input.cwd })
   );
 }
 
-function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
-  if (!Array.isArray(value)) throw new Error('Invalid locked Policy steps');
-  return value.map((raw) => {
-    const step = object(raw);
-    const shape: JsonObject = { id: step.id!, type: step.type! };
-    if (step.type === 'invoke')
-      shape.contract = object(requirements[string(step.use)]).contract!;
-    if (step.type === 'if') {
-      shape.then = stepShape(object(step.then).steps!, requirements);
-      shape.else = stepShape(object(step.else).steps!, requirements);
-    }
-    if (step.type === 'loop' || step.type === 'foreach')
-      shape.steps = stepShape(step.steps!, requirements);
-    return shape;
-  });
-}
-
-export function assertRetryShape(locked: JsonObject, policy: Policy): void {
-  if (policy.isTypescript || object(locked.policy).typescript !== undefined) {
-    if (digest(locked.policy) !== digest(policy.toJSON()))
-      throw new Error('Retry requires the locked TS Policy');
+/**
+ * Exact operation IDs are the only authority for uncertain independent calls.
+ * A resumed strategy can skip this branch, so reconcile before entering it.
+ */
+async function reconcileStrategyCall(
+  facts: FactStore,
+  receipt: JsonObject,
+): Promise<void> {
+  if (receipt.status !== 'unknown' && receipt.status !== 'running') return;
+  const id = string(receipt.callId);
+  const current = await optionalFact(facts, 'calls', id);
+  if (
+    current &&
+    current.callId === id &&
+    current.experimentId === receipt.experimentId &&
+    current.attemptId === receipt.attemptId &&
+    current.bindingId === receipt.bindingId &&
+    current.parentCallId === receipt.parentCallId &&
+    current.strategyCall === true &&
+    (current.status === 'succeeded' ||
+      current.status === 'failed' ||
+      current.status === 'cancelled')
+  )
     return;
-  }
-  const shape = (declaration: JsonObject): JsonObject => {
-    const requirements = object(declaration.require);
-    return {
-      requirements,
-      steps: stepShape(declaration.steps!, requirements),
-    };
-  };
-  if (digest(shape(object(locked.policy))) !== digest(shape(policy.toJSON())))
-    throw new Error(
-      'Retry requires the same Policy shape (steps and plugin contracts)',
-    );
+  throw Object.assign(
+    new Error('Cannot resume a Strategy with an unconfirmed outcome for ' + id),
+    { status: 'unknown' },
+  );
 }
 
-/** Index Policy and Agent invocations by their stable logical paths. */
+/**
+ * Only interrupted deliveries can cross a Strategy attempt. Their original
+ * operation key owns the journal. A completed sample is never a retry ticket.
+ */
+async function interruptedAgent(
+  facts: FactStore,
+  call: JsonObject,
+): Promise<boolean> {
+  if (
+    call.status === 'succeeded' ||
+    call.policyRejection ||
+    call.contractId !== agentContract.id
+  )
+    return false;
+  const id = string(call.callId);
+  if (call.agentDeliveryKey !== id) return false;
+  const journal = await optionalFact(facts, 'agent-delivery', id);
+  if (!journal) {
+    if (call.status === 'unknown')
+      throw Object.assign(
+        new Error(
+          'Cannot resume an Agent call with an unconfirmed execution outcome',
+        ),
+        { status: 'unknown' },
+      );
+    // The running journal precedes every launch. A receipt on its own
+    // therefore describes an interrupted admission with no external effect.
+    return call.status === 'running';
+  }
+  if (journal.experimentId !== call.experimentId)
+    throw new Error('Agent delivery recovery identity mismatch');
+  const { cwd: _cwd, capture = [], ...task } = object(call.input);
+  if (
+    call.agentProjectArtifactRef &&
+    journal.taskDigest !==
+      digest({
+        ...task,
+        capture,
+        inputProjectRef: call.agentProjectArtifactRef,
+      })
+  )
+    throw new Error('Agent delivery recovery identity mismatch');
+  if (journal.phase === 'sealed' || journal.phase === 'returned') {
+    const trace =
+      journal.phase === 'sealed'
+        ? journal.traceAttemptId
+        : object(journal.returned).traceAttemptId;
+    if (
+      (trace !== id &&
+        !(
+          typeof trace === 'string' &&
+          trace.startsWith(id + '-') &&
+          /^[a-f0-9]{24}$/.test(trace.slice(id.length + 1))
+        )) ||
+      (journal.phase === 'sealed' && !journal.result)
+    )
+      throw new Error(
+        'Agent delivery receipt does not match its original operation',
+      );
+    return true;
+  }
+  if (journal.phase === 'settled') return true;
+  throw Object.assign(
+    new Error(
+      'Previous Agent round did not settle; outcome remains unconfirmed',
+    ),
+    { status: 'unknown' },
+  );
+}
+
+/** Index replayable control operations and reconcile independent Strategy calls. */
 export async function readRetryCalls(
   facts: FactStore,
   id: string,
@@ -107,7 +171,16 @@ export async function readRetryCalls(
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
     const { path } = call;
-    if (call.experimentId !== id || typeof path !== 'string') continue;
+    if (call.experimentId !== id) continue;
+    if (call.strategyCall === true) {
+      if (!rootCallId) {
+        if (await interruptedAgent(facts, call))
+          receipts.set('delivery/' + string(call.callId), call);
+        else await reconcileStrategyCall(facts, call);
+      }
+      continue;
+    }
+    if (typeof path !== 'string') continue;
     if (
       rootCallId &&
       call.callId !== rootCallId &&
@@ -136,14 +209,14 @@ export function checkpointedCalls(
   restore: JsonObject | undefined,
   hasInitialCandidate: boolean,
 ): JsonObject[] {
-  const journal = restore ? object(restore.journal) : {};
+  const delivered = new Set(
+    Array.isArray(restore?.delivered) ? restore.delivered : [],
+  );
   return [...(calls?.entries() ?? [])]
     .filter(([path, call]) => {
-      const entry = journal[path];
       if (path === 'initialize')
         return hasInitialCandidate && call.status === 'succeeded';
-      if (!entry || object(object(entry).result).kind !== 'completed')
-        return false;
+      if (!delivered.has(path)) return false;
       return call.status === 'succeeded' || isHandledEvolutionFailure(call);
     })
     .map(([, call]) => call);

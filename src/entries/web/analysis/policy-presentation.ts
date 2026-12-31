@@ -18,7 +18,10 @@ import type {
   MeasurementSummary,
   MetricRecord,
 } from '../../../contracts/observation.js';
-import type { HarnessStage } from '../../../shared/observation/round-label-model.js';
+import {
+  sessionLabel,
+  type HarnessStage,
+} from '../../../shared/observation/session-label-model.js';
 
 const policies = new Set([
   'policy.harness2',
@@ -52,8 +55,18 @@ export function comparisonFromRecipe(value: unknown): ComparisonPolicy | null {
   return { taskIds: ids };
 }
 
-/** Paths are opaque execution-scope keys; step and branch names carry no UI semantics. */
+/** Pair each Harness² arm within the same attempt. Older receipts share an opaque path prefix. */
 function scope(call: CallSummary): string | null {
+  if (call.sessionAttemptId) {
+    const arms: Record<string, string> = {
+      execute_base: 'Base',
+      execute_inv: 'Invariant',
+      execute_dom: 'Domain',
+      execute_composed: 'Composed',
+    };
+    const arm = roles[call.bindingId] ?? arms[call.stepPath?.at(-1) ?? ''];
+    return arm ? JSON.stringify([call.sessionAttemptId, arm]) : null;
+  }
   const end = call.path?.lastIndexOf('/') ?? -1;
   return end > 0
     ? JSON.stringify([call.parentCallId, call.path!.slice(0, end)])
@@ -111,7 +124,7 @@ export function comparisonStages(
     if (index < 0) return null;
     const sources = proposals.get(key) ?? [];
     if (
-      sources.length > 1 ||
+      (sources.length > 1 && !call.sessionAttemptId) ||
       (sources.length === 1 && !roles[sources[0]!.bindingId])
     )
       return null;
@@ -123,11 +136,14 @@ export function comparisonStages(
       )
     )
       return null;
-    const stage = { round: `Round ${index + 1}`, variant };
+    const stage = {
+      session: sessionLabel(call.sessionId) ?? `Task ${index + 1}`,
+      variant,
+    };
     const previous = byScope.get(key);
     if (
       previous &&
-      (previous.round !== stage.round || previous.variant !== stage.variant)
+      (previous.session !== stage.session || previous.variant !== stage.variant)
     )
       return null;
     byScope.set(key, stage);

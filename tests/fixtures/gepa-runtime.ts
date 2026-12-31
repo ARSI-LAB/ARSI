@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { registerMemory, reviewMeasurements } from '../helpers/memory-agent.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, resolve, join, matchesGlob } from 'node:path';
 import { stringify } from 'yaml';
@@ -46,7 +46,6 @@ import {
 import { object, string } from '../../src/shared/json.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
-import { readPolicyDocument } from '../../src/runtime/compiler/document.js';
 import { paretoEvolutionProposerDefinition } from '../../src/plugins/proposer-pareto-evolution/index.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import {
@@ -681,9 +680,15 @@ export async function runGepa(options: {
     await writeFile(
       join(root, 'reflection.yaml'),
       stringify({
-        trigger: { on: 'loop', every: 1 },
-        evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
-        targets: { include: { proposer: '*' } },
+        trigger: { on: 'session-completed', every: 1 },
+        evidence: {
+          includeSteps: [
+            'proposal/evaluate_parent',
+            'proposal/evaluate_merge_parent',
+            'proposal/propose',
+            'proposal_evaluation',
+          ],
+        },
       }),
     );
     registerMemory(registry);
@@ -694,16 +699,15 @@ export async function runGepa(options: {
       join(root, 'memory.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-memory' },
-        trigger: { on: 'after-step', step: 'evaluate_parent' },
-        evidence: { includeSteps: ['evaluate_parent'] },
+        trigger: { on: 'session-completed', every: 1 },
+        evidence: { includeSteps: ['proposal/evaluate_parent'] },
       }),
     );
     await writeFile(
       join(root, 'reflection.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-reflection' },
-        trigger: { on: 'after-step', step: 'optimize', every: 1 },
-        targets: { include: { proposer: ['prompt'] } },
+        trigger: { on: 'session-completed', every: 1 },
       }),
     );
     registry.registerOperation({
@@ -735,7 +739,6 @@ export async function runGepa(options: {
           async execute() {
             return {
               status: 'no-change',
-              proposal: null,
               reason: 'Existing guidance covers this window',
             };
           },
@@ -750,51 +753,23 @@ export async function runGepa(options: {
     agent: 'agent',
   };
   let policyId = 'policy.gepa';
-  let policyPath = resolve('src/policies/gepa/policy.yaml');
+  let policyPath = resolve('src/policies/gepa');
   if (options.bindingNames) {
-    const policy = object(await readPolicyDocument(policyPath));
-    const requirements = object(policy.require);
-    const defaultProposer = object(
-      object(object(policy.defaults).bindings).proposer,
-    );
-    const proposerConfig = object(defaultProposer.config);
+    const template = policyPath;
     policyId = 'policy.gepa-custom-routes';
-    policy.id = policyId;
-    policy.require = {
-      evolutionProposer: requirements.evolutionProposer!,
-      [bindingNames.evaluator]: requirements.evaluator!,
-      [bindingNames.proposer]: requirements.proposer!,
-      [bindingNames.agent]: requirements.agent!,
-    };
-    policy.defaults = {
-      bindings: {
-        evolutionProposer: {
-          plugin: paretoEvolutionProposerDefinition.id,
-          config: {},
-        },
-        [bindingNames.proposer]: {
-          ...defaultProposer,
-          config: {
-            ...proposerConfig,
-            agentRef: bindingNames.agent,
-            prompt: resolve('src/policies/gepa', string(proposerConfig.prompt)),
-          },
-        },
-      },
-    };
-    const renameUses = (value: unknown): void => {
-      if (Array.isArray(value)) {
-        for (const entry of value) renameUses(entry);
-      } else if (value !== null && typeof value === 'object') {
-        const entry = object(value);
-        if (entry.use === 'evaluator') entry.use = bindingNames.evaluator;
-        if (entry.use === 'proposer') entry.use = bindingNames.proposer;
-        for (const child of Object.values(entry)) renameUses(child);
-      }
-    };
-    renameUses(policy.steps);
-    policyPath = join(root, 'custom-policy.yaml');
-    await writeFile(policyPath, stringify(policy));
+    policyPath = join(root, 'custom-policy');
+    await cp(template, policyPath, { recursive: true });
+    let source = (await readFile(join(template, 'policy.ts'), 'utf8')).replace(
+      'policy.gepa',
+      policyId,
+    );
+    for (const [name, alias] of Object.entries(bindingNames)) {
+      // Rename declaration keys, calls and agentRef without touching plugin or contract IDs.
+      source = source
+        .replaceAll(` ${name}:`, ` ${JSON.stringify(alias)}:`)
+        .replaceAll(`'${name}'`, JSON.stringify(alias));
+    }
+    await writeFile(join(policyPath, 'policy.ts'), source);
   }
   registry.registerPolicy(policyId, policyPath);
   const recipePath = join(root, 'recipe.yaml');
@@ -818,7 +793,6 @@ export async function runGepa(options: {
           : { reflection: { configFile: './reflection.yaml' } }),
       policy: {
         id: policyId,
-        input: { candidateRef: '${{ application.initialCandidate }}' },
         config: {
           dataset: {
             trainTaskIds: options.feedbackTasks,

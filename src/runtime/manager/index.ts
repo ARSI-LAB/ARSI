@@ -12,20 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
-import { readWatchdog } from '../watchdog/records.js';
-import {
-  callScope,
-  requireService,
-  assertTraining,
-  trainingTasks,
-  applicationScope,
-} from './capabilities.js';
-import { installer } from '../evolution/plugin-revision.js';
+import { restoreDefinition } from './restore-definition.js';
+import { trainingTasks } from './capabilities.js';
 import { graderDigest } from '../loaders/trust.js';
+import { StrategyRevisions } from '../evolution/strategy-revisions.js';
+import { StrategyHead } from '../policy/strategy-head.js';
+import { StrategyExecution } from '../policy/strategy-runner.js';
+import { createStrategyView } from './strategy-facts.js';
 import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
-import { verifyBackend } from '../services/plugin-execution/executor.js';
-import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { optionalFact } from '../../shared/optional-fact.js';
@@ -46,7 +40,7 @@ import {
 } from '../../contracts/runtime-evolution.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
-import { join, resolve, dirname } from 'node:path';
+import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
@@ -57,7 +51,7 @@ import type {
 } from '../../contracts/index.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
-import { object, string, digest } from '../../shared/json.js';
+import { object, string, strings, digest } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
 import { callIdentity, type CallExecutor, type CallSources } from './calls.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
@@ -69,20 +63,14 @@ import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import { FileWorkspaces, safeId } from '../storage/index.js';
 import type { Registry } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
-import { Policy } from '../policy/index.js';
+import { readStrategyFiles } from '../loaders/strategy-files.js';
 import {
   assertDefinitionLock,
-  restoreInstallation,
   definitionArchiveId,
   lockDefinition,
-  readResourceOrigins,
 } from './definition-lock.js';
 import { readExperimentRecord } from './records.js';
-import {
-  assertRetryShape,
-  checkpointedCalls,
-  readRetryCalls,
-} from './retry.js';
+import { checkpointedCalls, readRetryCalls } from './retry.js';
 import { BudgetLedger, ExperimentBudgetExceeded } from './budget.js';
 import {
   CleanupLifecycle,
@@ -94,8 +82,6 @@ import {
   RuntimeEvolutionActivation,
   evolutionSummary,
 } from '../evolution/activation.js';
-import { exportStrategy, portableRevision } from '../evolution/portable.js';
-import { projectionTransitions } from '../evolution/strategy.js';
 import { PolicySessions } from '../policy/session.js';
 import { SessionStore } from '../storage/session-memory.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
@@ -111,19 +97,8 @@ import {
   type ResourceGate,
 } from '../evolution/exclusion.js';
 import { openSnapshots } from '../evolution/application.js';
-import {
-  PolicyCheckpoints,
-  readPolicyCheckpoint,
-} from '../policy/checkpoint.js';
-import {
-  assertRetryApplicationState,
-  executeControlledPolicy,
-  PolicyOutputUnavailableError,
-  partialPolicyOutput,
-  recoverPolicy,
-  type BusinessDispatch,
-  type PolicyRecovery,
-} from '../policy/executor.js';
+import { PolicyCheckpoints } from '../policy/checkpoint.js';
+import type { BusinessDispatch } from '../policy/executor.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -142,6 +117,7 @@ export interface RunOptions {
   id?: string;
   signal?: AbortSignal;
   resume?: boolean;
+  replaceStrategy?: string;
   context?: HostContext;
   /** Report settled top-level calls reused from an earlier invocation. */
   onReusedCalls?(receipts: JsonObject[]): void;
@@ -235,7 +211,7 @@ export class Manager {
     );
     if (cleanup && this.cleanups.get(id) === cleanup) this.cleanups.delete(id);
   }
-  run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
+  run(recipePath = '', options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
       dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () => {
@@ -369,79 +345,41 @@ export class Manager {
       record.partialOutput !== undefined
     )
       return record;
-    const snapshot = await new PolicyCheckpoints(
+    const saved = await optionalFact(
       scopeFacts(this.facts, id),
+      'checkpoints',
       id,
-    ).restoreOrdered();
-    if (!snapshot) return record;
-    const locked = await this.facts.read('definitions', id);
-    assertDefinitionLock(locked);
-    if (object(locked.policy).partial_output === undefined) return record;
-    const policy = new Policy(locked.policy, {
-      sourcePath: string(locked.policySourcePath),
-      contracts: this.options.registry,
-    });
-    const settings = object(object(locked.recipe).policy);
-    const retry = object(locked.retry ?? {});
-    const saved =
-      retry.recovery === undefined ? undefined : object(retry.recovery);
-    const partial = partialPolicyOutput(
-      policy,
-      {
-        input: object(settings.input),
-        config: object(settings.config),
-        application: policyApplication(locked, object(record.application)),
-      },
-      snapshot,
-      saved && {
-        identity: string(saved.identity),
-        initialState: object(saved.initialState),
-      },
-      locked.reflection
-        ? await projectionTransitions(this.records(id), id)
-        : [],
     );
-    return partial === undefined
-      ? record
-      : { ...record, partialOutput: partial };
+    if (saved?.schemaVersion === 'rsi.strategy-head/v1') {
+      const active = object(saved.active);
+      const partialOutput = object(active.state).partialOutput;
+      return {
+        ...record,
+        ...(partialOutput !== undefined ? { partialOutput } : {}),
+        strategy: {
+          revision: active.revision!,
+          completed: active.completed!,
+          pending: saved.pending ? object(saved.pending).revision! : null,
+          decision: saved.decision ?? null,
+        },
+      };
+    }
+    return record;
   }
-  async exportPlugin(
-    revision: string,
-    binding: string,
-    directory: string,
-  ): Promise<JsonObject> {
-    const manifest = await portableRevision(
-      this.facts,
-      this.artifactsFor.bind(this),
-      revision,
-    );
-    const entry = object(
-      object(manifest.plugins ?? {})[binding],
-      'Committed plugin ' + binding,
-    );
-    const payload = object(object(manifest.packages)[string(entry.package)]);
-    const { writePluginPackage } = await import(
-      '../evolution/portable-plugin.js'
-    );
-    await writePluginPackage(resolve(directory), payload);
-    return {
-      directory: resolve(directory),
-      binding,
-      revision,
-      digest: digest(payload),
-    };
-  }
-  /** Export only the portable part of a committed revision into a fresh directory. */
+  /** Export a sealed Strategy to a new directory. Omitting revision selects the active one. */
   async exportStrategy(
-    revision: string,
+    id: string,
     directory: string,
+    revision?: string,
   ): Promise<JsonObject> {
-    const manifest = await portableRevision(
-      this.facts,
-      this.artifactsFor,
+    const { exportSavedStrategy } = await import('../evolution/portable.js');
+    return exportSavedStrategy(
+      id,
+      directory,
+      this.records(id),
+      this.artifactsFor(id),
       revision,
     );
-    return exportStrategy(manifest, directory);
   }
   /** Saved snapshots remain inspectable independently of an experiment's lifetime. */
   snapshots(kind: RuntimeEvolutionKind): ReturnType<typeof openSnapshots> {
@@ -560,18 +498,15 @@ export class Manager {
         }
       : undefined;
     let { recipe } = identity;
-    let resourceOrigins: Record<string, Record<string, string>> = {};
     const stopping = new AbortController();
     let failureCause: unknown;
     let failedCall: { callId: string; attemptId: string } | undefined;
     // Validate persisted identity under the lock before changing experiment facts.
     let resumedRecord: JsonObject | undefined;
     let definition: JsonObject | undefined;
-    let recovery: PolicyRecovery | undefined;
     let retryCalls: ReadonlyMap<string, JsonObject> | undefined;
-    const repairs = new Map<string, JsonObject>();
+
     let retryRef: string | undefined;
-    let restore: JsonObject | undefined;
     const checkpoints = new PolicyCheckpoints(facts, id);
     const resources = join(this.directory, 'experiments', id, 'resources');
     try {
@@ -608,6 +543,10 @@ export class Manager {
           resumedRecord.status === 'succeeded' ||
           resumedRecord.status === 'degraded'
         ) {
+          if (options.replaceStrategy)
+            throw new Error(
+              'Strategy replacement requires an unfinished experiment',
+            );
           publishLogRedactor(options, locked);
           await assertCleanupResolved(facts, id);
           controller.signal.throwIfAborted();
@@ -620,173 +559,31 @@ export class Manager {
           });
           return resumedRecord;
         }
-        const readPolicy = (source = locked) =>
-          new Policy(source.policy, {
-            sourcePath: string(source.policySourcePath),
-            contracts: recipe.localRegistry ?? this.options.registry,
-          });
-        await restoreInstallation(locked, execution.artifacts, resources);
-        nativeInputs.previous = locked;
-        const priorRetry = object(locked.retry ?? {});
-        const oldPolicyInputs = (source: JsonObject) => {
-          const policy = object(object(source.recipe).policy);
-          return {
-            config: object(policy.config),
-            input: object(policy.input),
-            application: policyApplication(
-              source,
-              object(resumedRecord!.application),
-            ),
-          };
-        };
-        if (priorRetry.recovery !== undefined) {
-          const saved = object(priorRetry.recovery);
-          recovery = {
-            identity: string(saved.identity),
-            initialState: object(saved.initialState),
-          };
-        }
-        const proposed = options.declaration ?? (await readYaml(recipePath));
-        const lockedProgram =
-          object(locked.policy).typescript !== undefined
-            ? new Policy(locked.policy, {
-                sourcePath: string(locked.policySourcePath),
-                contracts: this.options.registry,
-              })
-            : undefined;
-        if (locked.trust) {
-          const priorBudget = object(object(locked.recipe).budget ?? {});
-          const requestedBudget = object(object(proposed).budget ?? {});
-          for (const [metric, limit] of Object.entries(priorBudget)) {
-            const current = requestedBudget[metric];
-            if (
-              typeof limit === 'number' &&
-              (typeof current !== 'number' || current > limit)
-            )
-              throw new Error(
-                'Retry exceeds locked experiment budget ' + metric,
-              );
-          }
-        }
-        const runtimeLock = savedRuntime(locked);
-        recipe = await Recipe.fromJSON(proposed, this.options.registry, {
-          policy: lockedProgram,
-          sourcePath: recipePath,
-          lockedTrust: object(locked.trust ?? {}),
-          rootDirectory: this.rootDirectory,
-          runtimeDirectory: this.directory,
-          nativeInputs,
-          ...(runtimeLock && { runtimeLock }),
-          ...lockedEvolution(locked),
-          ...(locked.strategyOrigin
-            ? {
-                lockedStrategy: {
-                  request: string(object(locked.strategyOrigin).request),
-                  manifest: object(
-                    await execution.artifacts.readJson(
-                      string(object(locked.strategyOrigin).manifestRef),
-                    ),
-                  ),
-                },
-              }
-            : {}),
-        });
-        publishLogRedactor(options, recipe);
-        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
-          throw new Error(
-            'Retry cannot change the locked experiment trust boundary',
-          );
-        if (
-          digest(recipe.delivery ?? null) !==
-          digest(object(locked.recipe).delivery ?? null)
-        )
-          throw new Error(
-            'Retry cannot change the locked Recipe delivery requirement',
-          );
-        if (!locked.strategyOrigin && recipe.strategySource)
-          throw new Error('Retry cannot introduce a Policy strategy source');
-        assertRetryShape(locked, recipe.policy);
-        if (
-          recipe.reflection?.strategy &&
-          digest(locked.policy) !== digest(recipe.policy.toJSON())
-        )
-          throw new Error(
-            'Retry requires the original Policy declaration for online strategy revisions',
-          );
+        if (!locked.strategyOrigin)
+          throw new Error('Legacy experiments are read-only');
         retryCalls = await readRetryCalls(facts, id);
-        restore = await checkpoints.restore(
-          !!recipe.reflection &&
-            digest(locked.policy) === digest(recipe.policy.toJSON()),
-        );
-        if (restore) {
-          if (recovery) readPolicyCheckpoint(restore, recovery.identity);
-          else
-            recovery = recoverPolicy(
-              readPolicy(),
-              oldPolicyInputs(locked),
-              restore,
-            );
-        }
         retryRef = 'retry-' + randomUUID();
         const archiveId = definitionArchiveId(id, locked);
-        definition = await lockDefinition(
-          recipe,
-          recipe.localRegistry ?? this.options.registry,
-          execution.artifacts,
-          resources,
-          {
-            ref: retryRef,
-            previousDefinition: archiveId,
-            ...(recovery ? { recovery: { ...recovery } } : {}),
-          },
+        const restored = await restoreDefinition(
           locked,
+          (await StrategyHead.open(facts, id)).active,
+          options.declaration,
+          this.options.registry,
+          execution.artifacts,
+          this.directory,
+          resources,
+          { ref: retryRef, previousDefinition: archiveId },
           retrySignal,
-          nativeInputs.metadata,
         );
-        if (recipe.policy.isTypescript) {
-          const before = object(locked.recipe),
-            after = object(definition.recipe);
-          for (const k of [
-            'policy',
-            'bindings',
-            'application',
-            'policyExecution',
-          ])
-            if (digest(before[k]) !== digest(after[k]))
-              throw new Error('TS Policy retry cannot change ' + k);
-        }
-        if (
-          (recipe.reflection?.strategy || recipe.policy.isTypescript) &&
-          digest(locked.bindingVersions) !== digest(definition.bindingVersions)
-        )
-          throw new Error(
-            'Retry cannot replace bindings underneath an online Policy revision',
-          );
-        retrySignal.throwIfAborted();
-        if (restore && locked.policyApplicationConfig === true)
-          assertRetryApplicationState(
-            readPolicy(),
-            oldPolicyInputs(locked),
-            policyApplication(definition, object(resumedRecord.application)),
-          );
-        recipe = await Recipe.fromJSON(
-          definition.recipe,
-          recipe.localRegistry ?? this.options.registry,
-          {
-            sourcePath: recipe.sourcePath,
-            policy: recipe.policy,
-            packageInputs: recipe.trust?.packageInputs,
-            localRegistry: recipe.localRegistry,
-            ...lockedEvolution(definition),
-          },
-        );
+        recipe = restored.recipe;
+        definition = restored.definition;
+        publishLogRedactor(options, recipe);
         retrySignal.throwIfAborted();
         await archiveUnresolvedCleanup(facts, id, archiveId);
         await records.lockDefinition(definition, {
           ref: archiveId,
           value: locked,
         });
-        resourceOrigins = readResourceOrigins(definition);
       } else {
         await assertCleanupResolved(facts, id);
         if (!resumedRecord) await records.assertNew();
@@ -858,19 +655,7 @@ export class Manager {
       });
     const readPartialOutput = async (): Promise<JsonValue | undefined> => {
       try {
-        const snapshot = await checkpoints.restoreOrdered();
-        if (snapshot)
-          return partialPolicyOutput(
-            recipe.policy,
-            {
-              input: recipe.policyInput,
-              config: recipe.policyConfig,
-              application: policyApplication(definition, initial),
-            },
-            snapshot,
-            recovery,
-            recipe.reflection ? await projectionTransitions(facts, id) : [],
-          );
+        return (await StrategyHead.open(facts, id)).active?.state.partialOutput;
       } catch (error) {
         diagnose('rsi/partial-policy-output', error);
       }
@@ -889,6 +674,7 @@ export class Manager {
         throw new Error('Experiment no longer accepts business calls');
     };
     const diagnostics = new Set<Promise<void>>();
+    let writingProgress: Promise<void> | undefined;
     const businessTasks = new Set<Promise<unknown>>();
     const businessWait = <T>(
       job: Promise<T>,
@@ -919,10 +705,7 @@ export class Manager {
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
     const registry =
-      recipe.localRegistry ??
-      (recipe.security.pluginRuntime
-        ? this.options.registry.experimentView()
-        : this.options.registry);
+      recipe.localRegistry ?? this.options.registry.experimentView();
     const environment = new ExperimentExecution({
       base: execution,
       records,
@@ -1011,38 +794,58 @@ export class Manager {
           recipe.localRegistry ?? this.options.registry,
           artifacts,
           resources,
-          undefined,
-          undefined,
           signal,
           nativeInputs.metadata,
+          attempt?.instructions,
         );
         definition = locked;
         await records.lockDefinition(locked);
         // Make initialization recoverable if the worker dies before returning a candidate.
         await saveRunning();
-        resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, registry, {
           sourcePath: string(locked.recipeSourcePath),
-          packageInputs: recipe.trust?.packageInputs,
           policy: recipe.policy,
           localRegistry: recipe.localRegistry,
+          lockedStrategy: recipe.strategySource,
+          lockedGrader: locked.graderConfig
+            ? object(locked.graderConfig)
+            : undefined,
           ...lockedEvolution(locked),
         });
+        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
+          throw new Error(
+            'Official evaluator or scoring resources changed during capture',
+          );
       }
-      if (recipe.security.pluginRuntime)
-        await verifyBackend(
-          recipe.security.pluginRuntime.execution,
-          controller.signal,
-          recipe.trust?.isolation,
-        );
-      const limits = recipe.security.pluginRuntime;
+
       const protocol = recipe.security.evaluationProtocol;
-      const grader = protocol?.evaluator;
+      const grader = protocol && {
+        plugin: protocol.evaluator.plugin,
+        config: object(definition!.graderConfig ?? protocol.evaluator.config),
+      };
       const permittedTraining =
         protocol?.splits.train ?? trainingTasks(recipe.policyConfig.dataset);
-      const policy = recipe.policy;
+      let policy = recipe.policy;
+      let activeConfig = recipe.policyConfig;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
+      const strategyHead = await StrategyHead.open(facts, id);
+      const strategyExecution = new StrategyExecution();
+      // Progress is a display snapshot. Only cleanup waits for the writer.
+      let latestProgress: JsonObject | undefined;
+      const flushProgress = async (): Promise<void> => {
+        while (latestProgress) {
+          const entry = latestProgress;
+          latestProgress = undefined;
+          try {
+            await facts.write('strategy-progress', id, entry);
+          } catch (error) {
+            diagnose('strategy.progress', error);
+          }
+        }
+        writingProgress = undefined;
+      };
+      const origin = object(definition!.strategyOrigin);
       const sessionStore = new SessionStore(this.directory, id);
       const policySessions = new PolicySessions(
         memory
@@ -1050,26 +853,29 @@ export class Manager {
               sessionStore.control(facts, group, command, slot)
           : undefined,
       );
-      const controlAgent =
-        limits && reflection && typeof reflection.config.agentRef === 'string'
-          ? reflection.config.agentRef
-          : undefined;
-      if (
-        controlAgent &&
-        bindings[controlAgent] &&
-        reflection?.plugins?.bindings?.[controlAgent]
-      )
-        bindings._pinnedAgent = structuredClone(bindings[controlAgent]);
+      if (continuing)
+        await policySessions.recover(facts, strategyHead.active?.lastSession);
+      const initialBindings = object(object(definition!.recipe).bindings);
+      for (const kind of runtimeEvolutionKinds) {
+        const target = bindings['_' + kind];
+        const ref = target?.config.agentRef;
+        if (!target || typeof ref !== 'string' || ref.startsWith('_')) continue;
+        // A system Agent keeps its initial configuration even when the Strategy
+        // replaces or removes the business binding with the same name.
+        const saved = object(initialBindings[ref], kind + ' Agent');
+        const pinned = '_' + kind + 'Agent';
+        bindings[pinned] = {
+          plugin: string(saved.plugin),
+          config: object(saved.config),
+        };
+      }
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
-        facts,
         registry,
         instances,
-        cleanup,
         event: events.event,
         diagnose,
-        bindingVersions: definition && object(definition.bindingVersions),
       });
       activeEvolution = activation;
       // Calls and the evolution windows that consume them must agree on order.
@@ -1089,57 +895,34 @@ export class Manager {
       const sources =
         memory ||
         reflection ||
-        limits ||
         Object.values(bindings).some((b) => b.plugin === 'verifier.harness')
           ? new Map<string, CallSources>()
           : undefined;
       const {
         calls,
         experimentFacts,
-        isAgentBinding,
+        invokeNative,
         invokeBinding: dispatchBinding,
       } = environment.bind({
         evidenceTime,
         bindings: activation.bindings,
         adaptive: {
-          policyRejections: policy.isTypescript,
+          strategy: {
+            state: strategyExecution.state,
+            sessionAttempt: strategyExecution.sessionAttempt,
+            stepPath: strategyExecution.stepPath,
+            delivered: strategyExecution.delivered,
+            dataset: recipe.evidenceDataset
+              ? object(recipe.evidenceDataset)
+              : undefined,
+          },
           sessionId: () => policySessions.current,
           trainingScope: { protocol, training: permittedTraining },
           sources,
-          repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),
-          ...(reflection || policy.isTypescript
-            ? { policyRevision: () => activation.reflectionRevisionRef }
-            : {}),
-          ...(reflection
-            ? {
-                grantedFields: (name) => grantedFields(reflection, name),
-              }
-            : {}),
-
-          context: (name, callId, parent) => {
-            const scoped = context(name, callId, parent);
-            if (name === '_application') return applicationScope(scoped);
-            if (!limits || (name.startsWith('_') && name !== '_memory'))
-              return scoped;
-            const selected = activation.bindings[name];
-            if (!selected) return scoped;
-            const dynamic = selected.plugin.startsWith('generated.');
-            const grant =
-              limits.bindings?.[name === '_memory' ? 'memory' : name] ??
-              (dynamic &&
-              (!recipe.bindings[name] ||
-                recipe.trust?.packageInputs?.[name]?.added)
-                ? limits.added
-                : undefined);
-            return callScope(
-              scoped,
-              name,
-              grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
-              registry.get(selected.plugin).capabilities,
-              permittedTraining,
-            );
-          },
+          policyRevision: () =>
+            strategyHead.active?.revision ?? string(origin.revision),
+          context,
           binding: (name) =>
             name === '_application'
               ? recipe.application.toJSON()
@@ -1150,6 +933,7 @@ export class Manager {
         application: recipe.application.toJSON(),
         ...prepareEvolutionAgents(
           recipe,
+          activation.bindings,
           events,
           () => root,
           (path) => {
@@ -1177,7 +961,6 @@ export class Manager {
         get cleanup() {
           return cleanup.signal;
         },
-        revisionRefs: activation.revisionRefs,
         retryCalls,
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
@@ -1199,35 +982,32 @@ export class Manager {
       ): Promise<JsonValue> => {
         if (binding === officialBinding)
           throw new Error('Official evaluation is Runtime owned');
-        if (official) {
-          const selected = activation.bindings[binding];
-          if (selected) {
-            const projection = official.project(
-              registry.get(selected.plugin).contract.id,
-              input,
-            );
-            if (projection) return projection;
-          }
-        }
-        const result = await dispatchBinding(binding, input, caller, path);
-        if (official && caller.callId === 'root') await official.settle();
-        return result;
+        return dispatchBinding(binding, input, caller, path);
       };
       const baseServices = environment.services;
+      const bindingFor = (caller: string, ref: string) => {
+        if (
+          isEvolutionBinding(caller) &&
+          ref === bindings[caller]?.config.agentRef
+        ) {
+          const pinned = caller + 'Agent';
+          return bindings[pinned] ? pinned : ref;
+        }
+        if (ref.startsWith('_'))
+          throw new Error('System binding is Runtime owned');
+        return ref;
+      };
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
       const services: RuntimeContext = baseServices.extend({
         async readCandidate(this: RuntimeContext, ref) {
-          requireService(this, 'readCandidate');
           return experimentFacts.readCandidate(ref, this);
         },
         async readMeasurement(this: RuntimeContext, ref) {
-          if (requireService(this, 'readMeasurement'))
-            await assertTraining(this, ref, protocol);
           const value = await experimentFacts.readMeasurement(ref, this);
           if (
             protocol &&
-            value.evaluator.pluginId === protocol.evaluator.plugin &&
+            (await records.call(value.callId))?.bindingId === officialBinding &&
             this.bindingId !== '_root'
           )
             throw new Error('Denied official measurement access');
@@ -1236,7 +1016,6 @@ export class Manager {
         async recordCandidate(this: RuntimeContext, artifactRef, parentRef) {
           const ctx = this;
           assertBusiness();
-          requireService(ctx, 'proposeCandidate');
           const ref = await experimentFacts.recordCandidate(
             artifactRef,
             parentRef,
@@ -1259,7 +1038,6 @@ export class Manager {
         async recordMeasurement(this: RuntimeContext, measurement) {
           const ctx = this;
           assertBusiness();
-          requireService(ctx, 'recordMeasurement');
           const ref = await experimentFacts.recordMeasurement(measurement, ctx);
           try {
             services.event.emit('rsi/measurement-recorded', {
@@ -1275,7 +1053,6 @@ export class Manager {
         },
         async applicationMetadata(this: RuntimeContext) {
           const ctx = this;
-          requireService(ctx, 'applicationMetadata');
           if (ctx.experimentId !== id)
             throw new Error(
               'Application metadata belongs to another experiment',
@@ -1287,44 +1064,27 @@ export class Manager {
           };
         },
         async application(this: RuntimeContext, input) {
-          if (
-            requireService(this, 'proposeCandidate') &&
-            !['commit', 'validate'].includes(String(input.action))
-          )
-            throw new Error('Denied Application action');
           return object(
             await admit(() => calls.invoke('_application', input, this)),
           );
         },
         async invoke(this: RuntimeContext, binding, input) {
-          requireService(
-            this,
-            isAgentBinding(binding) ? 'invokeAgent' : 'invoke',
-            binding,
+          if (!acceptingBusiness)
+            throw new Error('Business admission is closed');
+          return admit(() =>
+            invokeBinding(bindingFor(this.bindingId, binding), input, this),
           );
-          if (isEvolutionBinding(binding))
-            throw new Error(
-              'Runtime evolution modules require a Policy trigger',
-            );
-          return admit(() => invokeBinding(binding, input, this));
         },
-        invokeAgent(this: RuntimeContext, ref, input, options) {
-          requireService(this, 'invokeAgent', ref);
-          if (
-            this.bindingId === '_reflection' &&
-            ref === controlAgent &&
-            bindings._pinnedAgent
-          )
-            ref = '_pinnedAgent';
-          return baseServices.invokeAgent.call(this, ref, input, options);
+        async invokeAgent(this: RuntimeContext, ref, input, options) {
+          return baseServices.invokeAgent.call(
+            this,
+            bindingFor(this.bindingId, ref),
+            input,
+            options,
+          );
         },
         async readEvidence(this: RuntimeContext, refs, options) {
-          const grant = requireService(this, 'readEvidence');
-          if (grant) {
-            if (!grant.evidence || grant.evidence !== options?.view)
-              throw new Error('Denied evidence view');
-            for (const ref of refs) await assertTraining(this, ref, protocol);
-          } else if (protocol)
+          if (protocol)
             for (const ref of refs)
               if (ref.startsWith('measurement-'))
                 await this.readMeasurement(ref);
@@ -1337,7 +1097,6 @@ export class Manager {
           use,
         ) {
           const ctx = this;
-          requireService(ctx, 'withInstance');
           return admit(async () => {
             const instanceId =
               'instance-' +
@@ -1347,6 +1106,7 @@ export class Manager {
                 capability,
               }).slice(0, 32);
             let error: unknown;
+            let needsRelease = false;
             try {
               const acquire = object(
                 await calls.invoke(
@@ -1354,32 +1114,41 @@ export class Manager {
                   { action: 'acquire', candidateRef, capability, instanceId },
                   ctx,
                   'acquire',
+                  {
+                    onDispatch() {
+                      needsRelease = true;
+                    },
+                  },
                 ),
               );
+              // A replayed acquisition also owns the prior instance.
+              needsRelease = true;
               return await use(object(acquire.execution));
             } catch (caught) {
               error = caught;
               throw caught;
             } finally {
-              const cleanupContext = ctx.extend({ signal: ctx.cleanup });
-              try {
-                await calls.invoke(
-                  '_application',
-                  { action: 'release', instanceId },
-                  cleanupContext,
-                  'release',
-                );
-              } catch (cleanupError) {
-                await cleanup.externalFailure(cleanupError, instanceId);
-                throw error === undefined
-                  ? cleanupError
-                  : Object.assign(
-                      new AggregateError(
-                        [error, cleanupError],
-                        'Instance cleanup was not confirmed',
-                      ),
-                      { status: 'unknown' },
-                    );
+              if (needsRelease) {
+                const cleanupContext = ctx.extend({ signal: ctx.cleanup });
+                try {
+                  await calls.invoke(
+                    '_application',
+                    { action: 'release', instanceId },
+                    cleanupContext,
+                    'release',
+                  );
+                } catch (cleanupError) {
+                  await cleanup.externalFailure(cleanupError, instanceId);
+                  throw error === undefined
+                    ? cleanupError
+                    : Object.assign(
+                        new AggregateError(
+                          [error, cleanupError],
+                          'Instance cleanup was not confirmed',
+                        ),
+                        { status: 'unknown' },
+                      );
+                }
               }
             }
           });
@@ -1389,92 +1158,52 @@ export class Manager {
       for (const b of [
         recipe.application.toJSON(),
         ...Object.values(bindings),
+        ...(grader ? [grader] : []),
       ]) {
         if (!registrations.has(b.plugin))
           if (!b.plugin.startsWith('generated.'))
-            registrations.set(b.plugin, this.options.registry.retain(b.plugin));
+            registrations.set(b.plugin, registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
-      if (protocol && recipe.trust) {
+      if (protocol && grader && recipe.trust) {
+        const verifyGrader = async (stage = '') => {
+          if (
+            (await graderDigest(
+              protocol,
+              this.options.registry,
+              grader.config,
+            )) !== recipe.trust?.graderResources
+          )
+            throw new Error(
+              'Official evaluator or scoring resources changed' + stage,
+            );
+        };
         official = new OfficialEvaluation({
           lock: recipe.trust.digest,
           protocol,
           records,
           artifacts,
           invoke: async (input, path) => {
-            if (
-              (await graderDigest(protocol, this.options.registry)) !==
-              recipe.trust?.graderResources
-            )
-              throw new Error(
-                'Official evaluator or scoring resources changed',
-              );
+            await verifyGrader();
             const result = await calls.invoke(
               officialBinding,
               input,
               root,
               path,
             );
-            if (
-              (await graderDigest(protocol, this.options.registry)) !==
-              recipe.trust?.graderResources
-            )
-              throw new Error(
-                'Official evaluator or scoring resources changed during dispatch',
-              );
+            await verifyGrader(' during dispatch');
             return result;
           },
         });
         await official.restore();
       }
       const requirement = recipe.delivery;
-      const checkDelivery =
-        requirement || (policy.isTypescript && !official)
-          ? (output: JsonValue) =>
-              verifyFinalMeasurement(
-                requirement,
-                output,
-                root,
-                policy.isTypescript,
-              )
-          : undefined;
+      const checkDelivery = requirement
+        ? (output: JsonValue) =>
+            verifyFinalMeasurement(requirement, output, root)
+        : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
-        ...(recipe.trust &&
-        recipe.security.pluginRuntime &&
-        recipe.security.evolutionScope &&
-        reflection?.plugins
-          ? {
-              installPlugins: installer(
-                registry,
-                root,
-                recipe.security.pluginRuntime,
-                protocol,
-              ),
-              plugins: {
-                grants: recipe.trust.grants,
-                reservedIds: this.options.registry.catalog().plugins,
-                source: async (id: string) => {
-                  const { resolvePluginSource } = await import(
-                    '../loaders/plugin-sources.js'
-                  );
-                  return resolvePluginSource(
-                    id,
-                    this.options.registry.identity(id),
-                    (
-                      recipe.security.pluginRuntime?.sourceDirectories ?? []
-                    ).map((dir) => resolve(dirname(recipe.sourcePath), dir)),
-                  );
-                },
-                scope: recipe.security.evolutionScope,
-                runtime: recipe.security.pluginRuntime,
-                known: (id: string) => this.options.registry.findContract(id),
-              },
-            }
-          : {}),
-        checkDelivery:
-          official && requirement
-            ? async (output) => official!.checkProjection(output, requirement)
-            : checkDelivery,
+        remainingOperations: () => budget.remainingOperations,
         dataset: recipe.evidenceDataset,
         evidenceTime,
         context: root,
@@ -1486,8 +1215,6 @@ export class Manager {
         recipe,
         activation,
         attempt: retryRef,
-        sourceResources: resourceOrigins,
-        bindingSchemas: policy.bindingSchemas,
         checkpoints,
         getDefinition: (name) => registry.get(name),
         callId: (binding, input, path) => {
@@ -1504,39 +1231,47 @@ export class Manager {
         ),
       });
       activeCoordinator = evolution;
-      await evolution.start(events, continuing);
-      if (continuing) {
-        const incident = (await readWatchdog(this.facts, id)).at(-1);
-        if (
-          incident?.decision === 'request-repair' &&
-          incident.outcome === 'resuming'
-        ) {
-          const callId = string(incident.repairCallId);
-          const failed = await facts.read('calls', callId);
-          if (failed.status !== 'succeeded') {
-            const outcome = await evolution.repair(
-              incident,
-              failed,
-              recipe.trust?.digest ?? '',
-              recipe.watchdog && recipe.watchdog.mode,
-            );
-            if (outcome.status === 'blocked')
-              throw new Error(
-                'Plugin repair blocked. ' + string(outcome.reason),
-              );
-            repairs.set(callId, outcome);
-          }
+      const revisions = new StrategyRevisions(
+        recipe,
+        strings(definition!.services),
+        this.options.registry,
+        activation,
+        artifacts,
+        this.directory,
+        signal,
+      );
+      if (options.replaceStrategy) {
+        const prior = strategyHead.active;
+        if (!prior) throw new Error('No saved Strategy to replace');
+        const layout = await readStrategyFiles(
+          resolve(options.replaceStrategy),
+        );
+        const source = await revisions.read(prior);
+        if (source.manifest.entry !== layout.entry)
+          throw new Error('Replacement must use the exported source root');
+        const next = await revisions.check(source, layout.tree, signal);
+        const sourceRef = await artifacts.putJson(next.source.manifest);
+        const replacement = await revisions.prepare(
+          {
+            parent: prior.revision,
+            id: randomUUID(),
+            sourceRef,
+            revision: string(next.source.manifest.revision),
+          },
+          prior,
+        );
+        try {
+          signal.throwIfAborted();
+          await strategyHead.replace(prior.revision, replacement.snapshot);
+          await replacement.publish();
+          policy = replacement.policy;
+          activeConfig = replacement.config ?? activeConfig;
+        } catch (error) {
+          await replacement.dispose();
+          throw error;
         }
-        if (limits)
-          for (const row of await facts.list('plugin-repairs'))
-            if (
-              row.experimentId === id &&
-              row.trust === recipe.trust?.digest &&
-              row.revision === activation.reflectionRevisionRef &&
-              typeof row.callId === 'string'
-            )
-              repairs.set(row.callId, row);
       }
+      await evolution.start(events, continuing);
       const experimentInfo = {
         experimentId: id,
         recipeId: recipe.id,
@@ -1551,7 +1286,7 @@ export class Manager {
         reportReused(
           checkpointedCalls(
             retryCalls,
-            restore,
+            strategyHead.active,
             typeof initial.initialCandidateRef === 'string',
           ),
         );
@@ -1568,7 +1303,6 @@ export class Manager {
       await saveRunning();
       if (official) {
         await official.submit(string(initial.initialCandidateRef));
-        await businessWait(official.settle());
       }
       try {
         services.event.emit('rsi/experiment-started', experimentInfo);
@@ -1576,69 +1310,89 @@ export class Manager {
         diagnose('rsi/experiment-started', error);
       }
       const result = await businessWait(
-        executeControlledPolicy(policy, {
-          sessions: policySessions,
-          policyExecution: recipe.policyExecution,
-          continuation: evolution.strategy?.progress,
-          traceSources: sources
-            ? (path, paths, base, branches) => {
-                sources.set(path, {
-                  policySources: paths,
-                  ...(memory && branches ? { memoryBranches: branches } : {}),
-                  ...(base ? { policySourceBase: base } : {}),
+        policy
+          .execute({
+            sessions: policySessions,
+            strategy: {
+              head: strategyHead,
+              execution: strategyExecution,
+              handoff: (active) => attempt?.handoff?.(active, cleanupMs),
+              revision:
+                strategyHead.active?.revision ?? string(origin.revision),
+              prepare: (pending, current) =>
+                revisions.prepare(pending, current),
+              coordinate: (kind, snapshot) =>
+                evolution.coordinate(
+                  kind,
+                  snapshot,
+                  strategyHead,
+                  revisions,
+                  strategyExecution.delivered(),
+                ),
+              sourceRef: string(origin.manifestRef),
+              view: createStrategyView(
+                root,
+                strategyExecution.delivered,
+                recipe.evidenceDataset
+                  ? object(recipe.evidenceDataset)
+                  : undefined,
+                records,
+              ),
+              invoke: (name, value, path, opts) =>
+                admit(() => invokeNative(name, value, root, path, opts)),
+              progress(value) {
+                latestProgress = {
+                  ...structuredClone(value),
+                  experimentId: id,
+                  revision: strategyHead.active!.revision,
+                };
+                writingProgress ??= Promise.resolve().then(flushProgress);
+              },
+              drain: async () => {
+                do {
+                  await Promise.all([
+                    calls.idle(),
+                    CleanupLifecycle.bounded(events.idle(), cleanupMs),
+                  ]);
+                } while (calls.pending || events.pending);
+              },
+              record: async (key, value) => {
+                await facts.write('strategy-attempts', key, {
+                  ...value,
+                  experimentId: id,
                 });
-              }
-            : undefined,
-          dispatch,
-          input: recipe.policyInput,
-          config: recipe.policyConfig,
-          application: policyApplication(definition, initial),
-          context: root,
-          restore,
-          recovery,
-          routing: {
-            committedOutput(path, binding) {
-              // Uncheckpointed Agent receipts require admission and request matching.
-              if (
-                policy.isTypescript ||
-                official ||
-                reflection ||
-                isAgentBinding(binding)
-              )
-                return undefined;
-              const call = retryCalls?.get(path);
-              if (call?.status !== 'succeeded' || call.output === undefined)
-                return undefined;
-              reportReused?.([call]);
-              return call.output;
+              },
             },
-          },
-          events: {
-            info: {
-              experimentId: id,
-              policyScopeId: 'root',
-              checkpointRef: id,
+            traceSources: sources
+              ? (path, paths, base, branches) => {
+                  sources.set(path, {
+                    policySources: paths,
+                    ...(memory && branches ? { memoryBranches: branches } : {}),
+                    ...(base ? { policySourceBase: base } : {}),
+                  });
+                }
+              : undefined,
+            dispatch,
+            input: recipe.policyInput,
+            config: activeConfig,
+            application: policyApplication(definition, initial),
+            context: root,
+            events: {
+              info: {
+                experimentId: id,
+                policyScopeId: 'root',
+                checkpointRef: id,
+              },
+              diagnose,
             },
-            diagnose,
-          },
-          invoke: (binding, value, path) =>
-            invokeBinding(binding, value, root, path),
-          incrementalCheckpoint: checkpoints,
-        }).then(
-          async (output) => {
-            if (official) output = await official.finish(output, requirement);
+            invoke: (binding, value, path) =>
+              invokeBinding(binding, value, root, path),
+          })
+          .then(async (output) => {
+            await official?.assess(output, requirement);
             await checkDelivery?.(output);
             return { status: 'succeeded' as const, output };
-          },
-          (error: unknown) => {
-            if (official || !(error instanceof PolicyOutputUnavailableError))
-              throw error;
-            return {
-              status: 'degraded' as const,
-              outputUnavailableReason: error.message,
-            };
-          },
-        ),
+          }),
       );
       await cleanup.within(drain(true));
       signal.throwIfAborted();
@@ -1657,14 +1411,18 @@ export class Manager {
             }
           : {}),
         evolution: evolutionSummary(recipe, activation),
+        ...(strategyHead
+          ? {
+              strategy: {
+                ...strategyHead.status,
+                completed: strategyHead.active?.completed ?? 0,
+              },
+            }
+          : {}),
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
         finishedAt: new Date().toISOString(),
       };
-      if (result.status === 'degraded' && policy.partialOutput) {
-        const partial = await readPartialOutput();
-        if (partial !== undefined) complete.partialOutput = partial;
-      }
       if (
         result.status === 'succeeded' &&
         recipe.application.pluginId === 'application.harness'
@@ -1738,12 +1496,8 @@ export class Manager {
           : wasCancelled
             ? 'cancelled'
             : 'failed';
-      const partialOutput =
-        budgetMetric !== undefined || recipe.policy.partialOutput
-          ? await readPartialOutput()
-          : undefined;
-      // A retry may have stopped before it could confirm the prior attempt's projection.
-      if (recipe.policy.partialOutput) delete previous.partialOutput;
+      const partialOutput = await readPartialOutput();
+      delete previous.partialOutput;
       delete previous.failedCall;
       await cleanup.markPending();
       terminalSaveAttempted = true;
@@ -1800,7 +1554,10 @@ export class Manager {
       const cleanupJob = cleanup.start(
         drain,
         finalNotification,
-        () => Promise.allSettled([...diagnostics]),
+        async () => {
+          await writingProgress;
+          await Promise.allSettled([...diagnostics]);
+        },
         terminal !== 'succeeded' && terminal !== 'degraded',
       );
       void cleanupJob.then(

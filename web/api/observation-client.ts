@@ -19,20 +19,9 @@ import type {
 } from '../../src/contracts/aisbench-observation.js';
 import { connectionError, setDisconnected } from './connection-state.js';
 import type { JsonValue } from '../../src/contracts/json.js';
-import { isStructureRangePreviewBounds } from '../../src/shared/observation/policy-range-preview.js';
 import { agentRecordRound } from '../../src/shared/observation/agent-round.js';
-import type {
-  PolicyStructure,
-  StructureExpressionPreview,
-} from '../../src/shared/observation/policy-structure.js';
-export type {
-  PolicyStructure,
-  StructureDataEdge,
-  StructureDataNode,
-  StructureDetail,
-  StructureFlowEdge,
-  StructureStep,
-} from '../../src/shared/observation/policy-structure.js';
+import type { PolicyStructure } from '../../src/shared/observation/policy-structure.js';
+export type { PolicyStructure } from '../../src/shared/observation/policy-structure.js';
 import type {
   CallTrace,
   CallInstructions,
@@ -155,18 +144,21 @@ export function parseOverview(raw: unknown): ExperimentOverview {
           },
         }),
     ...(official &&
-    typeof official.score === 'number' &&
-    typeof official.adoptionCount === 'number' &&
-    typeof official.pendingValidations === 'number'
+    (official.status === 'succeeded' ||
+      official.status === 'failed' ||
+      official.status === 'not-run')
       ? {
           official: {
-            score: official.score,
-            testScore:
-              typeof official.testScore === 'number'
-                ? official.testScore
-                : null,
-            adoptionCount: official.adoptionCount,
-            pendingValidations: official.pendingValidations,
+            status: official.status,
+            ...(typeof official.candidateRef === 'string'
+              ? { candidateRef: official.candidateRef }
+              : {}),
+            ...(typeof official.score === 'number'
+              ? { score: official.score }
+              : {}),
+            ...(typeof official.testScore === 'number'
+              ? { testScore: official.testScore }
+              : {}),
           },
         }
       : {}),
@@ -224,6 +216,15 @@ function parseCall(raw: unknown): CallSummary {
           },
         }
       : {}),
+    ...(data.sessionId === undefined
+      ? {}
+      : { sessionId: text(data.sessionId) }),
+    ...(data.sessionAttemptId === undefined
+      ? {}
+      : { sessionAttemptId: text(data.sessionAttemptId) }),
+    ...(data.stepPath === undefined
+      ? {}
+      : { stepPath: array(data.stepPath, text) }),
     callId: text(data.callId),
     ...(data.attemptId === undefined
       ? {}
@@ -583,274 +584,65 @@ function jsonValue(value: unknown): JsonValue {
   );
 }
 
-function parseStructureExpressionPreview(
-  raw: unknown,
-): StructureExpressionPreview {
-  const item = record(raw);
-  const location = text(item.location);
-  const kind = choice(item.kind, ['config', 'value', 'range']);
-  if (kind === 'config')
-    return { location, kind, path: array(item.path, text) };
-  if (kind === 'value') return { location, kind, value: jsonValue(item.value) };
-  const start = number(item.start);
-  const end = number(item.end);
-  if (!isStructureRangePreviewBounds(start, end))
-    throw new Error('Invalid Policy range preview bounds');
-  return { location, kind, start, end };
-}
-
-/** Validate the single saved-definition response before graph layout or rendering. */
 export function parsePolicyStructure(raw: unknown): PolicyStructure {
-  const value = record(raw);
-  const source = record(value.source);
-  const availability = record(value.availability);
-  const flow = record(value.flow);
-  const data = record(value.data);
-  const states = ['complete', 'partial', 'unavailable'] as const;
-  const endpoint = (raw: unknown): { nodeId: string; portId: string } => {
-    const item = record(raw);
-    return { nodeId: text(item.nodeId), portId: text(item.portId) };
-  };
-  const model: PolicyStructure = {
-    source: {
-      experimentId: text(source.experimentId),
-      policyId: nullable(source.policyId),
-      definitionDigest: nullable(source.definitionDigest),
-      snapshot: choice(source.snapshot, ['initial', 'revision']),
-    },
-    availability: {
-      overall: choice(availability.overall, states),
-      flow: choice(availability.flow, states),
-      data: choice(availability.data, states),
-      details: choice(availability.details, states),
-    },
-    steps: array(value.steps, (raw) => {
-      const item = record(raw);
+  const data = record(raw);
+  const progress = data.progress === null ? null : record(data.progress);
+  const decision = data.decision === null ? null : record(data.decision);
+  return {
+    experimentId: text(data.experimentId),
+    active: nullable(data.active),
+    pending: nullable(data.pending),
+    selected: nullable(data.selected),
+    completed: data.completed === null ? null : number(data.completed),
+    notice: nullable(data.notice),
+    decision: decision
+      ? { status: text(decision.status), reason: nullable(decision.reason) }
+      : null,
+    progress: progress
+      ? {
+          name: text(progress.name),
+          current: number(progress.current),
+          total: progress.total === null ? null : number(progress.total),
+          revision: nullable(progress.revision),
+        }
+      : null,
+    attempts: array(data.attempts, (value) => {
+      const row = record(value);
       return {
-        id: text(item.id),
-        localId: text(item.localId),
-        label: text(item.label),
-        type: choice(item.type, [
-          'invoke',
-          'state',
-          'if',
-          'loop',
-          'foreach',
-          'control',
-        ]),
-        location: text(item.location),
-        scopeId: text(item.scopeId),
-        childScopeIds: array(item.childScopeIds, text),
-        detailId: text(item.detailId),
+        id: text(row.id),
+        session: text(row.session),
+        name: text(row.name),
+        revision: nullable(row.revision),
+        status: text(row.status),
       };
     }),
-    scopes: array(value.scopes, (raw) => {
-      const item = record(raw);
+    calls: array(data.calls, (value) => {
+      const row = record(value);
       return {
-        id: text(item.id),
-        parentStepId: nullable(item.parentStepId),
-        region: choice(item.region, [
-          'root',
-          'then',
-          'else',
-          'iteration',
-          'item',
-        ]),
-        location: text(item.location),
-        stepIds: array(item.stepIds, text),
-        entryId: text(item.entryId),
-        exitId: text(item.exitId),
+        id: text(row.id),
+        parent: nullable(row.parent),
+        startedAt: nullable(row.startedAt),
+        binding: text(row.binding),
+        status: text(row.status),
+        session: nullable(row.session),
+        attempt: nullable(row.attempt),
+        steps: array(row.steps, text),
+        revision: nullable(row.revision),
+        error: nullable(row.error),
       };
     }),
-    flow: {
-      nodes: array(flow.nodes, (raw) => {
-        const item = record(raw);
-        return {
-          id: text(item.id),
-          kind: choice(item.kind, ['step', 'entry', 'exit', 'failure']),
-          stepId: nullable(item.stepId),
-          scopeId: text(item.scopeId),
-          label: text(item.label),
-        };
-      }),
-      edges: array(flow.edges, (raw) => {
-        const item = record(raw);
-        return {
-          id: text(item.id),
-          source: text(item.source),
-          target: text(item.target),
-          kind: choice(item.kind, [
-            'sequence',
-            'branch',
-            'repetition',
-            'break',
-            'continue',
-            'fail',
-          ]),
-          label: nullable(item.label),
-          location: text(item.location),
-        };
-      }),
-    },
-    data: {
-      nodes: array(data.nodes, (raw) => {
-        const item = record(raw);
-        return {
-          id: text(item.id),
-          kind: choice(item.kind, [
-            'step',
-            'input',
-            'config',
-            'state',
-            'output',
-            'application',
-            'loop',
-            'item',
-          ]),
-          stepId: nullable(item.stepId),
-          label: text(item.label),
-          scopeId: text(item.scopeId),
-          detailId: text(item.detailId),
-          ports: array(item.ports, (raw) => {
-            const port = record(raw);
-            return {
-              id: text(port.id),
-              label: text(port.label),
-              role: choice(port.role, [
-                'field',
-                'input',
-                'output',
-                'expression',
-              ]),
-              path: array(port.path, text),
-              location: text(port.location),
-            };
-          }),
-        };
-      }),
-      edges: array(data.edges, (raw) => {
-        const item = record(raw);
-        if (typeof item.dynamic !== 'boolean')
-          throw new Error('Invalid Policy dynamic reference');
-        return {
-          id: text(item.id),
-          source: endpoint(item.source),
-          target: endpoint(item.target),
-          kind: choice(item.kind, [
-            'reference',
-            'state-write',
-            'item-binding',
-            'output-mapping',
-          ]),
-          dynamic: item.dynamic,
-          label: nullable(item.label),
-          location: text(item.location),
-        };
-      }),
-    },
-    details: array(value.details, (raw) => {
-      const item = record(raw);
+    reviews: array(data.reviews, (value) => {
+      const row = record(value);
       return {
-        id: text(item.id),
-        declaration: jsonValue(item.declaration),
-        configuration: jsonValue(item.configuration),
-        bindingId: nullable(item.bindingId),
-        ...(item.expressionPreviews === undefined
-          ? {}
-          : {
-              expressionPreviews: array(
-                item.expressionPreviews,
-                parseStructureExpressionPreview,
-              ),
-            }),
-      };
-    }),
-    bindings: array(value.bindings, (raw) => {
-      const item = record(raw);
-      return {
-        id: text(item.id),
-        name: text(item.name),
-        contract: nullable(item.contract),
-        plugin: nullable(item.plugin),
-        ...(item.pluginDescription === undefined
-          ? {}
-          : { pluginDescription: text(item.pluginDescription) }),
-        configuration: jsonValue(item.configuration),
-      };
-    }),
-    diagnostics: array(value.diagnostics, (raw) => {
-      const item = record(raw);
-      return {
-        category: choice(item.category, [
-          'missing-source',
-          'unsupported-source',
-          'invalid-source',
-          'analysis',
-          'oversized',
-        ]),
-        view: choice(item.view, ['all', 'flow', 'data', 'details']),
-        nodeId: nullable(item.nodeId),
-        location: nullable(item.location),
-        message: text(item.message),
+        id: text(row.id),
+        parent: nullable(row.parent),
+        status: text(row.status),
+        revision: nullable(row.revision),
+        reason: nullable(row.reason),
+        changes: array(row.changes, text),
       };
     }),
   };
-  validateStructureLinks(model);
-  return model;
-}
-
-function validateStructureLinks(model: PolicyStructure): void {
-  const index = <T extends { id: string }>(items: T[]): Map<string, T> => {
-    const result = new Map(items.map((item) => [item.id, item]));
-    if (result.size !== items.length)
-      throw new Error('Duplicate Policy structure identity');
-    return result;
-  };
-  const steps = index(model.steps),
-    scopes = index(model.scopes),
-    flow = index(model.flow.nodes),
-    data = index(model.data.nodes);
-  const ports = new Map(
-    model.data.nodes.map((node) => [node.id, index(node.ports)]),
-  );
-  index(model.flow.edges);
-  index(model.data.edges);
-  index(model.details);
-  index(model.bindings);
-  const invalid = (): never => {
-    throw new Error('Invalid Policy structure relationship');
-  };
-  for (const step of steps.values()) {
-    if (!scopes.get(step.scopeId)?.stepIds.includes(step.id)) invalid();
-    for (const scopeId of step.childScopeIds)
-      if (scopes.get(scopeId)?.parentStepId !== step.id) invalid();
-    const ancestors = new Set<string>();
-    let parent: string | null = scopes.get(step.scopeId)?.parentStepId ?? null;
-    while (parent !== null) {
-      if (parent === step.id || ancestors.has(parent)) invalid();
-      ancestors.add(parent);
-      const owner = steps.get(parent);
-      if (!owner) throw new Error('Invalid Policy scope owner');
-      parent = scopes.get(owner.scopeId)?.parentStepId ?? null;
-    }
-  }
-  for (const scope of scopes.values()) {
-    if (
-      (scope.parentStepId !== null && !steps.has(scope.parentStepId)) ||
-      scope.stepIds.some((id) => steps.get(id)?.scopeId !== scope.id)
-    )
-      invalid();
-  }
-  for (const edge of model.flow.edges)
-    if (!flow.has(edge.source) || !flow.has(edge.target)) invalid();
-  for (const edge of model.data.edges) {
-    for (const endpoint of [edge.source, edge.target])
-      if (
-        !data.has(endpoint.nodeId) ||
-        !ports.get(endpoint.nodeId)?.has(endpoint.portId)
-      )
-        invalid();
-  }
 }
 
 export function parseUpdates(raw: unknown): ExperimentUpdates {
@@ -892,7 +684,7 @@ function parseStage(raw: unknown): HarnessStage | null {
     variant !== 'Composed'
   )
     throw new Error('Invalid version');
-  return { variant, round: text(data.round) };
+  return { variant, session: text(data.session) };
 }
 export function parseView(raw: unknown): ViewPage {
   const data = record(raw);
@@ -934,7 +726,7 @@ export function parseView(raw: unknown): ViewPage {
     offset: number(data.offset),
     visible: array(data.visible, text),
     components: array(data.components, text),
-    rounds: array(data.rounds, text),
+    sessions: array(data.sessions, text),
     statuses: array(data.statuses, text),
     stages: array(data.stages, text),
     isHarness: flag(data.isHarness),

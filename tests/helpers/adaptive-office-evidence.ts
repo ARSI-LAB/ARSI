@@ -157,37 +157,54 @@ export async function readOfficeRun(
       }),
     };
   }
-  const decisions: RunReceipt['decisions'] = [];
-  for (const decision of rows(state.decisions)) {
-    const [receipt, ...others] = rows(decision.receipts);
-    if (!receipt || others.length || decision.score !== receipt.score)
-      throw new Error('Invalid G3 adoption evidence');
+  const validations: RunReceipt['validations'] = [];
+  let test: RunReceipt['test'];
+  const selected =
+    typeof state.selected === 'string' ? state.selected : undefined;
+  for (const report of rows(state.reports)) {
+    if (report.status !== 'succeeded') continue;
+    const [receipt, ...others] = rows(report.receipts);
+    if (
+      !receipt ||
+      others.length ||
+      report.score !== receipt.score ||
+      (report.split !== 'validation' && report.split !== 'test')
+    )
+      throw new Error('Invalid G3 assessment evidence');
     const verified = await score(string(receipt.measurementRef), {
-      candidate: string(decision.candidateRef),
-      split: 'validation',
+      candidate: string(report.candidateRef),
+      split: report.split,
       receipt,
     });
-    decisions.push({ ...verified, incumbent: string(decision.incumbentRef) });
+    if (report.split === 'validation') validations.push(verified);
+    else if (
+      test ||
+      report.candidateRef !== selected ||
+      state.completed !== true
+    )
+      throw new Error('Invalid held-out assignment');
+    else test = verified;
   }
-  const final = rows(state.test);
-  const chosen = decisions.at(-1);
-  if (final.length > 1) throw new Error('Multiple held-out runs');
-  const test =
-    state.frozen === true && final[0] && chosen
-      ? await score(string(final[0].measurementRef), {
-          candidate: chosen.incumbent,
-          split: 'test',
-          receipt: final[0],
-        })
-      : undefined;
+  let businessTaskCount = 0;
   const training: RunReceipt['training'] = [];
   for (const call of calls) {
     if (
       call.bindingId === 'evaluator' &&
       call.status === 'succeeded' &&
       call.contractId === 'contract.agentbench'
-    )
-      training.push(await score(string(object(call.output).measurementRef)));
+    ) {
+      const ids = strings(object(call.input).taskIds);
+      if (
+        ids.some(
+          (task) =>
+            expected.validation.includes(task) || expected.test.includes(task),
+        )
+      )
+        throw new Error('Hidden task reached search');
+      businessTaskCount += ids.length;
+      if (ids.every((task) => expected.train.includes(task)))
+        training.push(await score(string(object(call.output).measurementRef)));
+    }
   }
   const reads = await experiment.list('plugin-reads');
   function directedEvidence(
@@ -195,27 +212,29 @@ export async function readOfficeRun(
     consumer: JsonObject,
     candidate: string,
   ) {
-    const round = string(consumer.path).slice(
-      0,
-      string(consumer.path).lastIndexOf('/'),
-    );
     const train = calls.find(
       (c) =>
-        c.path === round + '/train' &&
+        !!consumer.sessionAttemptId &&
+        c.sessionAttemptId === consumer.sessionAttemptId &&
+        c.sessionAttemptId === call.sessionAttemptId &&
         c.status === 'succeeded' &&
-        c.bindingId === 'evaluator',
+        c.bindingId === 'evaluator' &&
+        strings(object(c.input).taskIds).every((task) =>
+          expected.train.includes(task),
+        ),
     );
     const measurement = train && object(train.output).measurementRef;
     if (
       typeof measurement !== 'string' ||
       consumer.policyRevisionRef !== call.policyRevisionRef ||
-      !strings(call.policySources ?? []).includes(round + '/train') ||
+      !train ||
+      !strings(call.policySources ?? []).includes(string(train.path)) ||
       !reads.some(
         (r) =>
           r.callId === call.callId &&
           r.attempt === (call.recoveredFrom ?? call.callId) &&
           r.experimentId === id &&
-          r.view === 'training-summary' &&
+          (r.view === 'training-summary' || r.view === 'training') &&
           strings(r.refs).includes(measurement),
       )
     )
@@ -246,80 +265,73 @@ export async function readOfficeRun(
   }
   const plugins: RunReceipt['plugins'] = [];
   const revisions = rows(snapshot.revisions);
-  const repairs = await experiment.list('plugin-repairs');
-  for (const row of revisions) {
-    for (const p of rows(row.plugins ?? [])) {
-      if (!strings(row.changedBindings ?? []).includes(string(p.binding)))
-        continue;
-      const revision = string(row.id);
-      const repaired = repairs.find((r) => r.revision === revision);
-      const binding = string(p.binding);
-      const attempts = rows(p.attempts)
-        .map((a) => {
-          const consumer = byId.get(a.consumerCallId);
-          const call = byId.get(a.callId);
-          if (
-            !call ||
-            call.status !== 'succeeded' ||
-            attemptKey(call) !== a.attemptId ||
-            call.pluginArtifactDigest !== p.artifactDigest ||
-            call.policyRevisionRef !== revision
-          )
-            return null;
-          const link =
-            consumer &&
-            consumer.status === 'succeeded' &&
-            attemptKey(consumer) === a.consumerAttemptId;
-          const output =
-            link &&
-            consumer.output &&
-            typeof consumer.output === 'object' &&
-            !Array.isArray(consumer.output)
-              ? consumer.output
-              : {};
-          return {
-            id: string(a.callId),
-            attemptId: string(a.attemptId),
-            path: string(a.path),
-            ...(link
-              ? {
-                  consumer: string(consumer.callId),
-                  consumerAttemptId: attemptKey(consumer),
-                  consumerPath: string(consumer.path),
-                  consumerBinding: string(consumer.bindingId),
-                  ...(typeof output.candidateRef === 'string'
-                    ? {
-                        candidate: output.candidateRef,
-                        ...directedEvidence(
-                          call,
-                          consumer,
-                          output.candidateRef,
-                        ),
-                      }
-                    : {}),
-                }
-              : {}),
-          };
-        })
-        .filter((value) => value !== null);
-      plugins.push({
+  const initialRevision = string(object(lock.strategyOrigin).revision);
+  const initialBindings = object(object(lock.recipe).bindings ?? {});
+  for (const call of calls) {
+    if (
+      !String(call.pluginId).startsWith('local.') ||
+      call.status !== 'succeeded' ||
+      call.policyRevisionRef === initialRevision ||
+      call.pluginArtifactDigest !== call.policyRevisionRef
+    )
+      continue;
+    const revision = string(call.policyRevisionRef),
+      binding = string(call.bindingId);
+    const consumer = calls.find((row) => {
+      if (
+        row.status !== 'succeeded' ||
+        row.bindingId !== 'proposer' ||
+        row.sessionAttemptId !== call.sessionAttemptId ||
+        row.policyRevisionRef !== revision ||
+        !strings(row.policySources ?? []).includes(string(call.path))
+      )
+        return false;
+      const input = object(row.input);
+      const analysis = object(
+        object(input.observations ?? {}).trainingAnalysis ?? {},
+      );
+      return (
+        analysis.sourceCallId === call.callId &&
+        digest(analysis) ===
+          digest(object(call.output).trainingAnalysis ?? null)
+      );
+    });
+    const candidate = consumer && object(consumer.output).candidateRef;
+    let plugin = plugins.find(
+      (p) => p.revision === revision && p.binding === binding,
+    );
+    if (!plugin) {
+      plugin = {
         revision,
         binding,
-        implementation: string(p.implementation),
-        contract: string(p.contract),
-        action: string(p.action),
-        artifact: string(p.artifactDigest),
-        built: p.built === true,
-        loaded: p.loaded === true,
-        activated:
-          row.status === 'activated' ||
-          repaired?.status === 'repaired' ||
-          repaired?.status === 'rolled-back',
-        attempts,
-      });
+        artifact: string(call.pluginArtifactDigest),
+        contract: string(call.contractId),
+        implementation: string(call.pluginId),
+        action: Object.hasOwn(initialBindings, binding) ? 'replace' : 'add',
+        built: true,
+        loaded: true,
+        activated: true,
+        attempts: [],
+      };
+      plugins.push(plugin);
     }
+    plugin.attempts.push({
+      id: string(call.callId),
+      attemptId: attemptKey(call),
+      path: string(call.path),
+      ...(consumer
+        ? {
+            consumer: string(consumer.callId),
+            consumerAttemptId: attemptKey(consumer),
+            consumerPath: string(consumer.path),
+            consumerBinding: string(consumer.bindingId),
+            ...(typeof candidate === 'string'
+              ? { candidate, ...directedEvidence(call, consumer, candidate) }
+              : {}),
+          }
+        : {}),
+    });
   }
-  const builds = await experiment.list('plugin-builds');
   const run = await experiment.read('experiments', id);
   return {
     id,
@@ -328,21 +340,15 @@ export async function readOfficeRun(
     completed: run.status === 'succeeded',
     submissions,
     training,
-    decisions,
+    validations,
+    selected,
+    businessTaskCount,
     test,
     skills: [...skills],
     plugins,
     elapsedMs:
       Date.parse(string(run.finishedAt)) - Date.parse(string(run.startedAt)),
     usage: object(snapshot.usage),
-    buildMs: builds.reduce((n, b) => n + numeric(b.buildMs), 0),
-    testMs: builds.reduce((n, b) => n + numeric(b.testMs), 0),
-    repairs: repairs.map((r) => ({
-      id: r.id!,
-      callId: r.callId!,
-      status: r.status!,
-      repairCount: r.repairCount!,
-    })),
     failures: calls.filter(
       (c) => c.status === 'failed' || c.status === 'unknown',
     ).length,

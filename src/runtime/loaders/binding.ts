@@ -12,24 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { dirname } from 'node:path';
 import type { Binding as BindingData } from '../../contracts/recipe.js';
 import { bindingDeclarationSchema } from '../../contracts/recipe.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { PluginContract } from '../../contracts/contract.js';
 import type { OperationDefinition } from '../../contracts/operation.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { validate, validateResolved } from '../../shared/schema.js';
 import type { Policy } from '../policy/policy.js';
+import { injectedBindings } from '../registry/strategy-plugin.js';
 import type { Registry } from '../registry/index.js';
-import { configPathFields } from '../../shared/paths.js';
-import { evaluateTemplate } from '../policy/expression.js';
-import {
-  applyStrategyFields,
-  validateStrategyFields,
-  type ImportedBinding,
-} from './strategy.js';
-import { pointerParent, resolvePaths } from './config.js';
+import { resolvePaths } from './config.js';
 
 export interface BindingSource {
   /** Raw declaration data is validated before any internal merge. */
@@ -41,11 +34,9 @@ export interface ResolveBindingOptions {
   name: string;
   required: PluginContract;
   registry: Registry;
-  /** Validated application binding available to Policy default resource expressions. */
-  application?: BindingData;
   defaults?: BindingSource;
   override?: BindingSource;
-  strategy?: ImportedBinding;
+  resolved?: boolean;
 }
 
 const pointerPart = (part: string): string =>
@@ -57,77 +48,39 @@ const isObject = (value: JsonValue | undefined): value is JsonObject =>
 export function mergeDeclarations(
   defaults: JsonObject,
   override: JsonObject,
-  defaultsDirectory: string | ((pointer: string) => string),
+  defaultsDirectory: string,
   overrideDirectory: string,
 ): {
   value: JsonObject;
   directory(pointer: string): string;
-  expressions: ReadonlySet<string>;
 } {
-  const origins = new Map<string, string>();
-  const expressions = new Set<string>();
-  const recordOrigins = (
-    value: JsonValue,
-    pointer: string,
-    directory: string | ((pointer: string) => string),
-    inherited = false,
-  ): void => {
-    if (
-      inherited &&
-      typeof value === 'string' &&
-      value.trimStart().startsWith('${{')
-    )
-      expressions.add(pointer);
-    origins.set(
-      pointer,
-      typeof directory === 'string' ? directory : directory(pointer),
-    );
-    if (Array.isArray(value))
-      value.forEach((entry, index) =>
-        recordOrigins(entry, `${pointer}/${index}`, directory, inherited),
-      );
-    else if (isObject(value))
-      for (const [key, entry] of Object.entries(value))
-        recordOrigins(
-          entry,
-          `${pointer}/${pointerPart(key)}`,
-          directory,
-          inherited,
-        );
-  };
+  const overridden = new Set<string>();
   const merge = (
     base: JsonObject,
     extra: JsonObject,
     pointer: string,
-    directory: string,
   ): JsonObject => {
     const result = structuredClone(base);
     for (const [key, value] of Object.entries(extra)) {
       const child = `${pointer}/${pointerPart(key)}`;
       if (isObject(value) && isObject(result[key]))
-        result[key] = merge(result[key], value, child, directory);
+        result[key] = merge(result[key], value, child);
       else {
         result[key] = structuredClone(value);
-        for (const known of origins.keys())
-          if (known === child || known.startsWith(`${child}/`)) {
-            origins.delete(known);
-            expressions.delete(known);
-          }
-        recordOrigins(value, child, directory);
+        overridden.add(child);
       }
     }
     return result;
   };
-  recordOrigins(defaults, '', defaultsDirectory, true);
-  const value = merge(defaults, override, '', overrideDirectory);
   return {
-    value,
-    expressions,
+    value: merge(defaults, override, ''),
     directory(pointer) {
       let current = pointer;
-      while (!origins.has(current) && current.includes('/'))
+      while (current.includes('/')) {
+        if (overridden.has(current)) return overrideDirectory;
         current = current.slice(0, current.lastIndexOf('/'));
-      return origins.get(current)!;
+      }
+      return defaultsDirectory;
     },
   };
 }
@@ -163,27 +116,42 @@ export class Binding {
     registry: Registry,
     provided: JsonObject,
     recipeDirectory: string,
-    application?: BindingData,
-    strategy?: ImportedBinding,
+    resolved = false,
+    complete = false,
   ): Binding {
+    if (
+      [
+        'contract.application',
+        'contract.memory',
+        'contract.memory.stage',
+        'contract.reflection',
+        'contract.watchdog',
+      ].includes(policy.requirements[name]!.id)
+    )
+      throw new Error('System component cannot be a Strategy binding: ' + name);
     const defaults = object(policy.defaults.bindings ?? {});
     const binding = Binding.resolve({
       name,
+      resolved,
       required: policy.requirements[name]!,
       registry,
-      application,
-      strategy,
-      ...(Object.hasOwn(defaults, name) && {
-        defaults: {
-          declaration: defaults[name],
-          directory: dirname(policy.sourcePath),
-        },
-      }),
+      ...(!complete &&
+        Object.hasOwn(defaults, name) && {
+          defaults: {
+            declaration: defaults[name],
+            directory: policy.directory,
+          },
+        }),
       ...(Object.hasOwn(provided, name) && {
         override: { declaration: provided[name], directory: recipeDirectory },
       }),
     });
-    if (strategy) validateStrategyFields(binding, strategy);
+    for (const dependency of injectedBindings(registry.get(binding.pluginId))) {
+      if (!Object.hasOwn(policy.requirements, dependency))
+        throw new Error(
+          'Binding ' + name + ' injects undeclared dependency ' + dependency,
+        );
+    }
     if (Object.hasOwn(policy.bindingSchemas, name))
       validate(
         policy.bindingSchemas[name]!,
@@ -235,32 +203,15 @@ export class Binding {
       switched ? options.override!.directory : fallbackDirectory,
       options.override?.directory ?? fallbackDirectory,
     );
-    if (options.strategy) applyStrategyFields(merged.value, options.strategy);
-    if (options.application && merged.expressions.size) {
-      const environment = { application: { ...options.application } };
-      for (const { pointer, reference } of configPathFields(
-        definition.configSchema,
-        merged.value,
-        merged.expressions,
-      )) {
-        if (!merged.expressions.has(pointer)) continue;
-        const path = string(
-          evaluateTemplate(reference, environment),
-          `${label}.config${pointer}`,
-        );
-        const { parent, key } = pointerParent(merged.value, pointer);
-        if (Array.isArray(parent)) parent[Number(key)] = path;
-        else parent[key] = path;
-      }
-    }
-    validate(definition.configSchema, merged.value, `${label}.config`);
+    (options.resolved ? validateResolved : validate)(
+      definition.configSchema,
+      merged.value,
+      `${label}.config`,
+    );
     const config = resolvePaths(
       merged.value,
       definition.configSchema,
-      (pointer) =>
-        options.strategy && Object.hasOwn(options.strategy.resources, pointer)
-          ? options.override!.directory
-          : merged.directory(pointer),
+      merged.directory,
     );
     return new Binding(name, definition, config);
   }

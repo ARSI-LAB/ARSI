@@ -15,6 +15,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { join } from 'node:path';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { memoryFixture } from '../helpers/memory-runtime.js';
@@ -24,7 +26,11 @@ import {
   submit,
   type AgentHandler,
 } from '../helpers/memory-agent.js';
-import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import {
+  OperationRejectedError,
+  type JsonObject,
+  type RuntimeContext,
+} from '../../src/contracts/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { SessionReader } from '../../src/runtime/evolution/session-reader.js';
@@ -46,7 +52,7 @@ const source = (body: string) => `import {definePolicy} from 'arsi/policy';
 export default definePolicy({
  id:'policy.memory-session',
  require:{driver:'contract.test-driver',backend:'contract.agent'},
- checkpoints:['next'],stateSchema:{type:'object'},outputSchema:true,
+ stateSchema:{type:'object'},outputSchema:true,
  async run(ctx){${body}}
 });`;
 async function setup(
@@ -63,15 +69,14 @@ async function setup(
     config === 'inherit' ? {} : config,
   );
   const root = f.manager.rootDirectory;
-  await writeFile(join(root, 'example.ts'), source(body));
+  await writeFile(join(root, 'policy.ts'), source(body));
   await writeFile(
     join(root, 'recipe.yaml'),
     stringify({
       schemaVersion: 'rsi.recipe/v1',
       id: 'test',
       watchdog: false,
-      policy: { file: './example.ts' },
-      policyExecution: { trust: 'cooperative' },
+      policy: { path: '.' },
       application: { plugin: 'test.application' },
       bindings: {
         driver: { plugin: 'test.driver' },
@@ -108,21 +113,70 @@ async function ask(ctx: RuntimeContext): Promise<JsonObject> {
   };
 }
 
-test('TS carries an open Session and stable Policy note across checkpoint recovery. A later Session resolves the earlier measurement.', async (t) => {
-  let calls = 0,
-    reads = 0;
+test('A Reflection decision needs all source Sessions even with only local links in the index', async (t) => {
   const f = await setup(
     t,
     `
-    if(!ctx.resume){
+    await ctx.session.run('first', async () => { await ctx.invoke('driver',{}); });
+    await ctx.session.run('second', async () => { await ctx.invoke('driver',{}); });
+    return {};`,
+  );
+  await f.run();
+  const sources = (await f.records.list('calls')).filter(
+    (call) => call.bindingId === 'driver',
+  );
+  const callIds = sources.map((call) => string(call.callId));
+  await f.records.write('evolution-runs', 'review', {
+    kind: 'reflection',
+    experimentId: 'test',
+    evolutionId: 'review',
+    status: 'submitted',
+    callIds: [callIds[1]!],
+    includedCallIds: callIds,
+    reason: 'Decision from private result',
+  });
+  const head = await f.records.read('checkpoints', 'test');
+  await f.records.write('checkpoints', 'test', {
+    ...head,
+    decisions: {
+      review: {
+        status: 'activated',
+        id: 'review',
+        revision: 'r1',
+        parent: 'r0',
+      },
+    },
+  });
+  const all = await f.reader();
+  const sessionId = string(sources[1]!.sessionId);
+  const query = { sessionId, source: 'ReflectionMemory' };
+  const allowed = JSON.stringify(all.search(query));
+  assert.match(allowed, /Decision from private result/);
+  assert.doesNotMatch(allowed, /policySources/);
+  const limited = await SessionReader.open(all.history, {
+    callIds: [callIds[1]!],
+  });
+  assert.deepEqual(limited.search(query).items, []);
+});
+
+test('TS carries an open Session and stable Policy note across checkpoint recovery. A later Session resolves the earlier measurement.', async (t) => {
+  let calls = 0,
+    reads = 0;
+  let first = '',
+    second = '';
+  const f = await setup(
+    t,
+    `
+    if(!ctx.session.resumable){
       const base=await ctx.invoke('driver',{parent:ctx.application.initialCandidate});
       if (!base||Array.isArray(base)||typeof base!=='object'||typeof base.measurementRef!=='string')throw new Error('missing baseline');
       await ctx.session.start('round-4');
       const note={id:'comparison-base',text:'Use this measurement',refs:[ctx.application.initialCandidate,String(base.measurementRef)]};
       await ctx.memory.write(note);
       await ctx.memory.write(note);
-      return ctx.checkpoint('next',{});
+      await ctx.checkpoint('next');throw new Error('Restart after checkpoint');
     }
+    await ctx.session.resume(ctx.session.resumable.id);
     await ctx.invoke('driver',{});
     await ctx.session.end();
     await ctx.session.start('round-5');
@@ -141,16 +195,17 @@ test('TS carries an open Session and stable Policy note across checkpoint recove
       };
     },
     async (_request, ctx) => {
-      const expected = ['round-4', 'round-5', 'default'][reads++];
       const index = object(await ctx.callAgentTool('session_index', {}));
-      assert.equal(index.sessionId, expected);
+      if (reads === 0) first = string(index.sessionId);
+      if (reads === 1) second = string(index.sessionId);
+      assert.equal(index.sessionId, [first, second, 'default'][reads++]);
       const query = async (id: string) =>
         object(
           JSON.parse(
             string(
               object(
                 await ctx.callAgentTool('session_query', {
-                  sessionId: 'round-4',
+                  sessionId: first,
                   id,
                 }),
               ).text,
@@ -167,27 +222,13 @@ test('TS carries an open Session and stable Policy note across checkpoint recove
       assert.equal(candidate.ref, measurement.candidateRef);
       assert.match(string(measurement.ref), /^measurement-/);
       await assert.rejects(
-        ctx.callAgentTool('session_query', { sessionId: 'round-5', id: 'M1' }),
+        ctx.callAgentTool('session_query', {
+          sessionId: second || 'other',
+          id: 'M1',
+        }),
         /unavailable/,
       );
       return { text: 'verified' };
-    },
-  );
-  const write = f.records.write.bind(f.records);
-  let stop = true;
-  t.mock.method(
-    f.records,
-    'write',
-    async (kind: string, id: string, row: JsonObject) => {
-      if (
-        stop &&
-        kind === 'checkpoint-entries' &&
-        row.path === 'steps/ts-1/op-0/intent'
-      ) {
-        stop = false;
-        throw new Error('Restart after checkpoint');
-      }
-      await write(kind, id, row);
     },
   );
   await assert.rejects(f.run(), /Restart after checkpoint/);
@@ -196,17 +237,22 @@ test('TS carries an open Session and stable Policy note across checkpoint recove
   assert.deepEqual([calls, reads], [4, 3]);
   const sessions = (await f.records.list('calls'))
     .filter((c) => c.bindingId === 'driver')
-    .sort((a, b) => string(a.path).localeCompare(string(b.path)))
     .map((c) => c.sessionId);
-  assert.deepEqual(sessions, ['default', 'round-4', 'round-5', 'default']);
-  const dir = f.sessionDir('round-4');
+  assert.notEqual(first, second);
+  assert.deepEqual(
+    sessions.sort(),
+    ['default', first, second, 'default'].sort(),
+  );
+  const attempts = await f.records.list('strategy-attempts');
+  assert.equal(attempts.filter((a) => a.id === first).length, 2);
+  const dir = f.sessionDir(first);
   const original = await readFile(join(dir, 'refs.json'), 'utf8');
   assert.equal(JSON.parse(original).status, 'closed');
   const index = await readFile(join(dir, 'index.md'), 'utf8');
   assert.equal(index.match(/Use this measurement/g)?.length, 1);
   await unlink(join(dir, 'index.md'));
   const view = await f.reader();
-  assert.equal(view.entry('round-4', 'K1').data.noteId, 'comparison-base');
+  assert.equal(view.entry(first, 'K1').data.noteId, 'comparison-base');
   assert.equal(await readFile(join(dir, 'index.md'), 'utf8'), index);
   assert.equal(await readFile(join(dir, 'refs.json'), 'utf8'), original);
   await unlink(join(dir, 'refs.json'));
@@ -218,10 +264,7 @@ test('TS calls without markers use one Session and concurrent siblings share onl
   const f = await setup(
     t,
     `
-    if(!ctx.resume){
-      await ctx.invoke('driver',{});
-      return ctx.checkpoint('next',{});
-    }
+    await ctx.once('first',()=>ctx.invoke('driver',{}));
     await Promise.all([ctx.invoke('driver',{id:1}),ctx.invoke('driver',{id:2})]);
     return ctx.invoke('driver',{});
   `,
@@ -239,7 +282,7 @@ test('TS calls without markers use one Session and concurrent siblings share onl
   assert.deepEqual(counts, [0, 1, 1, 3]);
   assert.deepEqual([...(await f.reader()).sessions.keys()], ['default']);
 });
-test('Parallel YAML foreach includes no sibling results even for queued items', async (t) => {
+test('Concurrent TypeScript Steps can only inspect earlier delivered history', async (t) => {
   const counts: number[] = [];
   const f = await memoryFixture(
     t,
@@ -254,19 +297,9 @@ test('Parallel YAML foreach includes no sibling results even for queued items', 
     },
     { dreaming: false },
     1,
-    [
-      { id: 'before', type: 'invoke', use: 'driver' },
-      {
-        id: 'fanout',
-        type: 'foreach',
-        foreach: [1, 2, 3],
-        as: 'item',
-        key: '${{ item }}',
-        concurrency: 2,
-        steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
-      },
-      { id: 'after', type: 'invoke', use: 'driver' },
-    ],
+    `await ctx.invoke('driver',{});
+     await Promise.all([1,2,3].map(i=>ctx.step('parallel'+i,()=>ctx.invoke('driver',{}))));
+     return ctx.invoke('driver',{});`,
   );
   await f.run();
   assert.deepEqual(counts, [0, 1, 1, 1, 4]);
@@ -278,18 +311,7 @@ for (const [name, operations, error] of [
     "await ctx.session.start('R');await ctx.session.start('S');",
     /nest/,
   ],
-  [
-    'reused',
-    "await ctx.session.start('R');await ctx.session.end();await ctx.session.start('R');",
-    /already exists/,
-  ],
   ['unmatched', 'await ctx.session.end();', /No open Session/],
-  [
-    'parallel',
-    "await Promise.all([ctx.invoke('driver',{}),ctx.session.start('R')]);",
-    /Await all/,
-  ],
-  ['path', "await ctx.session.start('../other');", /Invalid Session/],
   [
     'conflict',
     "await ctx.memory.write({id:'K',text:'One'});await ctx.memory.write({id:'K',text:'Two'});",
@@ -307,6 +329,140 @@ for (const [name, operations, error] of [
     assert.equal((await f.records.list('evolution-runs')).length, 0);
   });
 }
+test('Invalid Policy notes can be corrected and free text inherits each delivered call even without a citation', async (t) => {
+  const f = await setup(
+    t,
+    `const baseline = {id:'base',text:'Before work',refs:[ctx.application.initialCandidate]};
+    try {
+      await ctx.memory.write({...baseline,refs:['measurement-missing']});
+      throw new Error('Missing measurement accepted');
+    } catch (error) {
+      if (!String(error).includes('measurement-missing')) throw error;
+    }
+    await ctx.memory.write(baseline);
+    const value = await ctx.step('private',()=>ctx.invoke('driver',{}));
+    await ctx.memory.write(baseline);
+    await ctx.memory.write({id:'unlinked',text:JSON.stringify(value)});
+    await ctx.memory.write({...baseline,id:'linked',text:JSON.stringify(value)});
+    return {};`,
+    async () => ({ result: 'withheld' }),
+    undefined,
+    { dreaming: false, evidence: { excludeSteps: ['private'] } },
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const view = await f.reader();
+  const search = view.search({ source: 'PolicyMemory' });
+  assert.ok(Array.isArray(search.items));
+  assert.equal(search.items.length, 1);
+  assert.equal(object(search.items[0]).text, 'Before work');
+  assert.doesNotMatch(JSON.stringify(view.index({})), /withheld/);
+  const visible = string(object(search.items[0]).id);
+  const pinned = await SessionReader.open(view.history, { pin: view.pin() });
+  for (const id of ['K1', 'K2', 'K3']) {
+    if (id === visible) continue;
+    await assert.rejects(
+      view.detail({ sessionId: 'default', id }),
+      /unavailable/,
+    );
+    await assert.rejects(
+      pinned.detail({ sessionId: 'default', id }),
+      /unavailable/,
+    );
+  }
+  const all = await SessionReader.open(
+    new MemoryHistory(view.history.context, {
+      ...view.history.config,
+      observe: {},
+    }),
+  );
+  const unrestricted = all.search({ source: 'PolicyMemory' });
+  assert.ok(Array.isArray(unrestricted.items));
+  assert.equal(unrestricted.items.length, 3);
+});
+
+test('Policy notes inherit the visibility of a caught business rejection', async (t) => {
+  const f = await setup(
+    t,
+    `try {
+      await ctx.step('private', () => ctx.invoke('driver', {}));
+    } catch (error) {
+      await ctx.memory.write({id:'rejected', text:String(error)});
+    }
+    return {};`,
+    async () => {
+      throw new OperationRejectedError('withheld');
+    },
+    undefined,
+    { dreaming: false, evidence: { excludeSteps: ['private'] } },
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const view = await f.reader();
+  assert.doesNotMatch(
+    JSON.stringify(view.search({ source: 'PolicyMemory' })),
+    /withheld/,
+  );
+  const all = await SessionReader.open(
+    new MemoryHistory(view.history.context, {
+      ...view.history.config,
+      observe: {},
+    }),
+  );
+  assert.match(
+    JSON.stringify(all.search({ source: 'PolicyMemory' })),
+    /withheld/,
+  );
+});
+
+for (const outcome of ['written', 'absent', 'unrelated']) {
+  test(
+    'Only the matching note confirms an interrupted Policy write: ' + outcome,
+    async (t) => {
+      const f = await setup(
+        t,
+        `
+      try { await ctx.memory.write({id:'test',text:'Original'}) } catch {}
+      return {};`,
+      );
+      const rename = fs.promises.rename;
+      const notes = join(f.sessionDir('default'), 'notes');
+      let interrupted = 0;
+      const mock = t.mock.method(
+        fs.promises,
+        'rename',
+        async (...args: Parameters<typeof rename>) => {
+          if (!String(args[1]).startsWith(notes)) return rename(...args);
+          interrupted++;
+          if (outcome === 'unrelated') {
+            const body = JSON.parse(await readFile(string(args[0]), 'utf8'));
+            await writeFile(
+              string(args[0]),
+              JSON.stringify({ ...body, policySources: ['steps/other'] }),
+            );
+          }
+          if (outcome !== 'absent') await rename(...args);
+          throw new Error('Lost note acknowledgement');
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        if (outcome === 'written')
+          assert.equal((await f.run()).status, 'succeeded');
+        else await assert.rejects(f.run(), /Unconfirmed Session note: test/);
+        assert.equal(interrupted, 1);
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
+      if (outcome === 'absent')
+        assert.equal((await f.resume()).status, 'succeeded');
+      const view = await f.reader();
+      if (outcome === 'unrelated')
+        assert.throws(() => view.entry('default', 'K1'), /unavailable/);
+      else assert.equal(view.entry('default', 'K1').data.text, 'Original');
+    },
+  );
+}
+
 test('Retry, reordered writes and rebuilding preserve every allocated ID, even for locally repeated C1 and M1', async (t) => {
   const f = await setup(t, 'return {};');
   const store = new SessionStore(f.manager.directory, 'test');
@@ -486,6 +642,7 @@ test('TS defaults run Dreaming once without a Memory file and delegate five of t
       sessions: ['round-4', 'round-5', 'round-6'],
     },
   ];
+  let ids: string[] = [];
   const visited: string[] = [];
   const f = await setup(
     t,
@@ -497,6 +654,11 @@ test('TS defaults run Dreaming once without a Memory file and delegate five of t
       if (Array.isArray(data.overview)) {
         visited.push('lead');
         assert.equal(data.overview.length, 20);
+        ids = data.overview.map((item) => string(object(item).sessionId));
+        for (const task of tasks)
+          task.sessions = task.sessions.map(
+            (name) => ids[Number(name.slice(6)) - 1]!,
+          );
         for (const row of data.overview)
           assert.deepEqual(Object.keys(object(row)).sort(), [
             'calls',
@@ -517,7 +679,7 @@ test('TS defaults run Dreaming once without a Memory file and delegate five of t
         assert.ok(Array.isArray(visible));
         assert.deepEqual(
           visible.map((s) => object(s).sessionId).sort(),
-          target.sessions,
+          [...target.sessions].sort(),
         );
         const { items } = object(
           await ctx.callAgentTool('session_query', {
@@ -527,7 +689,7 @@ test('TS defaults run Dreaming once without a Memory file and delegate five of t
         );
         assert.ok(Array.isArray(items) && items.length === 1);
         const id = string(object(items[0]).id);
-        const denied = target.id === 'repair' ? 'round-1' : 'round-20';
+        const denied = target.id === 'repair' ? ids[0]! : ids[19]!;
         assert.deepEqual(
           object(
             await ctx.callAgentTool('session_query', { sessionId: denied }),
@@ -673,6 +835,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
   const original = (await f.records.list('calls')).find(
     (r) => r.bindingId === 'driver',
   )!;
+  const sid = string(original.sessionId);
   const incident = {
     id: 'incident-4',
     detail: message,
@@ -688,7 +851,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
     tools?.map((item) => item.name),
     ['session_index', 'session_query', 'global_index', 'global_query'],
   );
-  assert.equal(object(attachment.metadata.memory).sessionId, 'round-4');
+  assert.equal(object(attachment.metadata.memory).sessionId, sid);
   const read = activeTools(attachment.context)!;
   assert.ok(!read.handles('write_session_note'));
   const empty = await watchdogMemory(
@@ -722,7 +885,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
     await persist(status);
   const view = await f.reader();
   const result = JSON.parse(
-    (await view.detail({ sessionId: 'round-4', id: 'W1' })).text,
+    (await view.detail({ sessionId: sid, id: 'W1' })).text,
   );
   assert.equal(result.detail, message);
   assert.equal(result.outcome, 'unknown');
@@ -731,7 +894,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
     ['failed', 'cancelled', 'unknown'],
   );
   assert.equal(result.links.length, 1);
-  assert.ok(!view.sessions.get('round-4')!.entries.has('W2'));
+  assert.ok(!view.sessions.get(sid)!.entries.has('W2'));
   const global = await GlobalReader.open(f.manager.experimentContext('next'), {
     ...parseLockedConfig('memory', definition.memory!),
     history: ['test'],
@@ -739,7 +902,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
   const prior = {
     source: 'history',
     experimentId: 'test',
-    sessionId: 'round-4',
+    sessionId: sid,
     id: 'W1',
   };
   await persist('succeeded');
@@ -772,7 +935,7 @@ test('Watchdog opens the interrupted Session before the retry decision and never
     },
   );
   const revised = await f.reader();
-  assert.equal(revised.entry('round-4', 'W1').data.outcome, 'succeeded');
-  assert.equal(revised.entry('round-4', 'W2').data.source, 'WatchDogMemory');
-  assert.deepEqual(revised.entry('round-4', 'W2').links, result.links);
+  assert.equal(revised.entry(sid, 'W1').data.outcome, 'succeeded');
+  assert.equal(revised.entry(sid, 'W2').data.source, 'WatchDogMemory');
+  assert.deepEqual(revised.entry(sid, 'W2').links, result.links);
 });

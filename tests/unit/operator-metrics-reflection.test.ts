@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import { glob, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { parseDocument } from 'yaml';
 import {
@@ -36,7 +36,7 @@ import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 const { createRuntime } = await loadOperatorRuntime();
 useOperatorSdkTestEnvironment();
 
-test('entered metrics rounds use Reflection edits before proposing and stop without an extra review', async (t) => {
+test('metrics proposals use Strategy revisions after each measured Session', async (t) => {
   const fixture = await prepareOperatorProposerFixture();
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
@@ -58,6 +58,10 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
           ),
         );
         if (input.evidenceIndex) {
+          const constraints = object(input.editConstraints);
+          const session = Number(constraints.completedSessions);
+          if (session === 1 || session > 3)
+            return { text: 'Keep the Strategy unchanged' };
           const calls = join(request.cwd, 'context/evolution/calls');
           const summaries: { round: number; candidateMs: number }[] = [];
           for (const path of (await readdir(calls)).filter((p) =>
@@ -80,19 +84,27 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
             summaries.length,
             'Reflection ran before the first metrics result',
           );
-          const prompt = join(
+          const strategy = join(
             request.cwd,
-            'candidate/resources/proposer/promptsDirectory/diagnose-metrics.md',
+            'candidate',
+            dirname(string(constraints.entry)),
           );
-          await writeFile(prompt, advice[summaries.length - 1]!);
-          const parameters = join(
-            request.cwd,
-            'candidate/parameters/proposer.json',
+          await writeFile(
+            join(strategy, 'prompts-triton/diagnose-metrics.md'),
+            advice[summaries.length - 1]!,
           );
+          const parameters = join(strategy, 'config.json');
           const values = object(JSON.parse(await readFile(parameters, 'utf8')));
-          values['/historyWindow'] = summaries.length - 1;
-          values['/embedding/similarityThreshold'] = 0.8;
+          const config = object(
+            object(object(values.bindings).proposer).config,
+          );
+          config.historyWindow = summaries.length - 1;
+          object(config.embedding).similarityThreshold = 0.8;
           await writeFile(parameters, JSON.stringify(values));
+          for (const name of ['checkStrategy', 'submitStrategy']) {
+            const result = object(await context.callAgentTool(name, {}));
+            assert.equal(result.ok, true, JSON.stringify(result));
+          }
           return {
             text: 'Adjusted diagnosis guidance and the number of recent rounds.',
           };
@@ -148,9 +160,8 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
   await writeFile(
     join(fixture.root, 'example', 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'before_metrics_proposal', every: 1 },
+      trigger: { on: 'session-completed', every: 1 },
       evidence: { window: 'cumulative' },
-      targets: { config: '*', include: { proposer: ['promptsDirectory'] } },
     }),
   );
   recipe.set('policy', {
@@ -194,6 +205,14 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
     id: 'metrics-round-reflection',
   });
   assert.equal(run.status, 'succeeded', JSON.stringify(run));
+  const reviews = (await runtime.manager.facts.list('evolution-runs')).filter(
+    (r) => r.kind === 'reflection',
+  );
+  assert.equal(
+    reviews.filter((r) => r.status === 'submitted').length,
+    2,
+    JSON.stringify(reviews.map((r) => [r.status, r.reason])),
+  );
   assert.deepEqual(order, [
     'static',
     { proposalRevision: 0, history: [] },

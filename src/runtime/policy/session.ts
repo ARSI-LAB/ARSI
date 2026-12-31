@@ -12,13 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { FactStore, JsonObject } from '../../contracts/index.js';
 import type { JsonValue } from '../../contracts/json.js';
-import { digest, object, string, strings } from '../../shared/json.js';
+import { object, string, strings } from '../../shared/json.js';
+
+export class SessionWriteUncertain extends Error {
+  readonly status = 'unknown';
+}
 
 export type SessionCommand =
   | { action: 'start'; id: string }
   | { action: 'end' }
-  | { action: 'write'; id: string; text: string; refs: string[] };
+  | {
+      action: 'write';
+      id: string;
+      text: string;
+      refs: string[];
+      policySources?: string[];
+    };
 
 export function sessionId(value: unknown): string {
   const id = string(value);
@@ -58,18 +69,10 @@ export function sessionCommand(
   }
 }
 
-export function restoreCommand(raw: JsonValue): SessionCommand {
-  const request = object(raw);
-  const command = sessionCommand(string(request.binding), request.input!);
-  if (!command) throw new Error('Invalid TS Policy Session command');
-  return command;
-}
-
-/** This cursor is local to one execution. Replay restores it in the same order as the Policy journal. */
+/** One execution owns this cursor. A saved Session ID can be resumed explicitly. */
 export class PolicySessions {
   current = 'default';
   private readonly used = new Set(['default']);
-  private readonly notes = new Map<string, string>();
 
   constructor(
     private readonly save?: (
@@ -79,16 +82,37 @@ export class PolicySessions {
     ) => Promise<void>,
   ) {}
 
+  /** The durable head decides completion even if writing the Session index was interrupted. */
+  async recover(facts: FactStore, last?: JsonValue): Promise<void> {
+    const closed = last ? object(last) : undefined;
+    const attempts = await facts.list('strategy-attempts');
+    for (const row of attempts) {
+      if (row.attempt === closed?.attempt) {
+        const id = sessionId(row.id);
+        if (id !== closed?.id)
+          throw new Error('Saved Session attempt identity mismatch');
+        await this.save?.(id, { action: 'end' }, id + '/end');
+        if (row.status !== 'completed') await persist(row, 'completed');
+      } else if (row.status === 'running') await persist(row, 'interrupted');
+    }
+    async function persist(row: JsonObject, status: string) {
+      await facts.write('strategy-attempts', string(row.attempt), {
+        ...row,
+        status,
+      });
+    }
+  }
   async apply(
     command: SessionCommand,
     slot: string,
-    replay: boolean,
+    resuming: boolean,
+    policySources: string[] = [],
   ): Promise<void> {
     switch (command.action) {
       case 'start': {
         if (this.current !== 'default') throw new Error('Cannot nest Sessions');
         const key = command.id.toLowerCase();
-        if (this.used.has(key))
+        if (!resuming && this.used.has(key))
           throw new Error('Session already exists: ' + command.id);
         this.used.add(key);
         this.current = command.id;
@@ -97,17 +121,12 @@ export class PolicySessions {
       case 'end':
         if (this.current === 'default') throw new Error('No open Session');
         break;
-      case 'write': {
-        const id = this.current + '/' + command.id;
-        const prior = this.notes.get(id);
-        const hash = digest(command);
-        if (prior && prior !== hash)
-          throw new Error('Conflicting PolicyMemory note: ' + id);
-        this.notes.set(id, hash);
-        break;
-      }
+      case 'write':
+        // Only the durable note can reserve an ID, including across restarts.
+        await this.save?.(this.current, { ...command, policySources }, slot);
+        return;
     }
-    if (!replay) await this.save?.(this.current, command, slot);
+    if (!resuming) await this.save?.(this.current, command, slot);
     if (command.action === 'end') this.current = 'default';
   }
 }

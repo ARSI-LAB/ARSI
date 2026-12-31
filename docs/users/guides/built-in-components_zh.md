@@ -10,23 +10,31 @@
 - `arsi list plugins`：查看插件描述、契约及输入、输出和配置 Schema。
 - `arsi list policies`：查看 Policy 描述、Schema、所需契约及符合契约的插件。
 
-内置注册定义见[内置注册表](../../../src/runtime/builtins.ts)。在使用时需要内置组件时注意：契约匹配表示接口兼容，选择插件时还需确认其功能是否适合当前任务。
+[内置注册表](../../../src/runtime/builtins.ts) 注册插件，并加载 [Policy 目录和共享源码清单](../../../src/runtime/builtin-policies.ts)。契约匹配表示接口兼容，选择插件时还需确认其功能是否适合当前任务。
 
 ## Policy
 
-按优化需求选择内置 Policy，具体配置和运行方式见对应 README：
+所有内置搜索 Policy 都使用 TypeScript Strategy。Recipe 通过 ID 选择策略。策略入口 `policy.ts` 声明 Schema、依赖契约、默认配置和执行逻辑。策略可以从 TypeScript 模块导入共享声明。Policy 自行管理 `maxRounds` 等搜索上限，在 Session 结束前将当前选择和搜索进度写入状态。Session 正常结束时自动进入安全点，Runtime 可以在此交接策略执行权。恢复从最近提交的状态开始，之后尚未提交的工作可能再次执行。
 
-| Policy                                                         | 适用场景                                             | 使用说明                                                                    |
-| -------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
-| `policy.harness2`（[论文](https://arxiv.org/abs/2610.14224)）  | 尝试多种 Agent 改进方案，按最终交付质量选择结果。`deliveries` 保存选中结果，`missingDeliveries` 列出未选出结果的任务及原因。    | [README](../../../examples/harness/dsh-harness2/README.md)                  |
-| `policy.greedy` | 先评测基线，每轮提出修改，仅在相同任务上得分提高时替换当前候选。 | [示例](../../../examples/harness/README.zh-CN.md) |
-| `policy.wikiskill`（[论文](https://arxiv.org/abs/2608.27454)） | 根据训练任务的经验持续改进 Agent 的 Skill。          | [README](../../../examples/harness/dsh-wikiskill/README.md)                 |
-| `policy.gepa` | 通过反馈驱动的变异和种群搜索优化模块化提示词。 | [README](../../../examples/harness/dsh-gepa/README.md) |
-| `policy.parameter-agent` | 先建立可测量的基线，再由 Agent 提出并验证推理引擎参数。 | [README](../../../examples/artifacts/inference/parameter-agent/README.md) |
-| `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。       | [README](../../../examples/artifacts/inference/parameter-grid/README.md)    |
-| `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。 | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)     |
-| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
-| `policy.gym-rsi` | 满足约束且验证分数持平的候选可以晋级。Gym 在保密集上要求候选相对原版的提升严格大于 `minDelta`。 | [README](../../../examples/harness/dsh-gym-gaia/README.md) |
+每个内置搜索策略都声明自己的输入 Schema。策略优先使用 `policy.input.candidateRef`，未指定时使用 Application 的初始候选。
+
+每个内置策略的快照都包含策略目录。三个参数搜索策略还会额外包含[共享搜索模块](../../../src/policies/parameter/search.ts)。[WikiSkill](../../../src/policies/wikiskill/skill-search.ts) 和 [Gym RSI](../../../src/policies/gym-rsi/skill-search.ts) 各自维护搜索循环和提案提示词。修改其中一个策略导出的搜索代码或提示词，不会影响另一个策略。
+
+各 Policy 的配置和运行方式见下表。
+
+| Policy                                                         | 适用场景                                                                                                                     | 使用说明                                                                                                                                                                     |
+| -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `policy.harness2`（[论文](https://arxiv.org/abs/2610.14224)）  | 尝试多种 Agent 改进方案，按最终交付质量选择结果。`deliveries` 保存选中结果，`missingDeliveries` 列出未选出结果的任务及原因。 | [README](../../../examples/harness/dsh-harness2/README.md)                                                                                                                   |
+| `policy.greedy`                                                | 先评测基线，每轮提出修改，仅在相同任务上得分提高时替换当前候选。                                                             | [示例](../../../examples/harness/README.zh-CN.md)                                                                                                                            |
+| `policy.wikiskill`（[论文](https://arxiv.org/abs/2608.27454)） | 根据训练任务的经验持续改进 Agent 的 Skill。                                                                                  | [README](../../../examples/harness/dsh-wikiskill/README.md)                                                                                                                  |
+| `policy.gepa`                                                  | 通过反馈驱动的变异和种群搜索优化模块化提示词。                                                                               | [README](../../../examples/harness/dsh-gepa/README.md)                                                                                                                       |
+| `policy.parameter-agent`                                       | 先建立可测量的基线，再由 Agent 提出并验证推理引擎参数。                                                                      | [README](../../../examples/artifacts/inference/parameter-agent/README.md)                                                                                                    |
+| `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。                                                                               | [README](../../../examples/artifacts/inference/parameter-grid/README.md)                                                                                                     |
+| `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。                                                                         | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)                                                                                                      |
+| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。                                                              | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
+| `policy.gym-rsi`                                               | 满足约束且验证分数持平的候选可以晋级。Gym 在保密集上要求候选相对原版的提升严格大于 `minDelta`。                              | [README](../../../examples/harness/dsh-gym-gaia/README.md)                                                                                                                   |
+
+GEPA 会为每次提案保存父候选的测量引用。重试时会复用已交付的测量。交付前中断的采样可以再次执行，所有尝试的开销都会计入预算。
 
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
 
@@ -34,30 +42,30 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 ## Loop 组件
 
-| 角色        | 内置组件                                        | 用途                                                                  | 常用场景                                     |
-| ----------- | ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
-| Application | [`application.harness`](#application)       | 管理 Harness 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
-| Application | [`application.inference`](#application)         | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                 |
-| Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。                       | 优化 NPU 算子代码。                          |
-| Proposer    | `proposer.agent`                                | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                   |
-| Proposer    | `proposer.operator`                             | 根据源码分析、评测或性能分析结果生成和修复算子候选。                  | 迭代改进算子实现。                           |
-| Proposer    | `proposer.grid`                                 | 按预设取值逐一生成参数组合。                                          | 取值有限、组合较少的参数搜索。               |
-| Proposer    | `proposer.optuna`                               | 通过 Optuna 提出参数组合并接收评测反馈。                              | 在有限预算内逐步调优。                       |
-| Proposer | `proposer.pareto-evolution` | 通过反馈提案、Pareto 采样和基于血缘的交叉演化提示词模块。 | 根据训练与验证任务的反馈优化提示词。 |
-| Evaluator   | `evaluator.agentbench`                          | 运行 Agent 基准任务并保存得分与执行证据。                             | 检验提示词、Skill 或代码修改的效果。         |
-| Evaluator   | `evaluator.inferencebench`                      | 对推理服务执行基准测试，测量吞吐量、延迟等指标。                      | 比较不同服务配置的性能。                     |
-| Evaluator   | `evaluator.operatorbench`                       | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。             |
-| Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。 |
-| Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                     | 在搜索结束后执行严格提升的发布门禁。         |
-| Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
-| Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
-| Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。                         |
-| Agent 后端  | [`agent.pi`](configuration_zh.md#pi-后端)       | 通过 Pi 执行提案生成、内容评审和经验总结等任务。                      | 使用自选模型服务驱动优化流程。               |
-| Agent 后端  | [`agent.codex`](configuration_zh.md#原生-cli-后端) | 通过本机 Codex 执行提案生成、内容评审和经验总结等任务。               | 配置 [ARSI 的 Codex 会话目录](configuration_zh.md#codex-会话目录)。 |
-| Agent 后端  | [`agent.claudecode`](configuration_zh.md#原生-cli-后端) | 通过本机 Claude Code CLI 执行 Agent 任务。                            | 用原生 Skills 和子 Agent 执行编辑任务。 |
-| Agent 后端  | [`agent.dsh`](configuration_zh.md#原生-cli-后端)     | 通过官方 DSH headless CLI 执行优化 Agent 任务。                       | 复用 DSH 原生配置和工具。                    |
-| Agent 后端 | [`agent.opencode`](configuration_zh.md#原生-cli-后端) | 通过本机 OpenCode V2 CLI 执行 Agent 任务。 | 用原生模型配置和工具编辑候选文件。 |
-| Agent 后端 | [`agent.trae`](configuration_zh.md#原生-cli-后端) | 通过本机 TRAE CLI 执行 Agent 任务。 | 复用 TRAE 的模型配置和原生工具。 |
+| 角色        | 内置组件                                                | 用途                                                                  | 常用场景                                                                                                                                 |
+| ----------- | ------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Application | [`application.harness`](#application)                   | 管理 Harness 的文件版本和运行实例。                                   | 优化提示词、Skill 和 Agent 代码。                                                                                                        |
+| Application | [`application.inference`](#application)                 | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                                                                                                             |
+| Application | [`application.kernel`](#application)                    | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。           | 优化 NPU 算子代码。                                                                                                                      |
+| Proposer    | `proposer.agent`                                        | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                                                                                                               |
+| Proposer    | `proposer.operator`                                     | 根据源码分析、评测或性能分析结果生成和修复算子候选。                  | 迭代改进算子实现。                                                                                                                       |
+| Proposer    | `proposer.grid`                                         | 按预设取值逐一生成参数组合。                                          | 取值有限、组合较少的参数搜索。                                                                                                           |
+| Proposer    | `proposer.optuna`                                       | 通过 Optuna 提出参数组合并接收评测反馈。                              | 在有限预算内逐步调优。                                                                                                                   |
+| Proposer    | `proposer.pareto-evolution`                             | 通过反馈提案、Pareto 采样和基于血缘的交叉演化提示词模块。             | 根据训练与验证任务的反馈优化提示词。                                                                                                     |
+| Evaluator   | `evaluator.agentbench`                                  | 运行 Agent 基准任务并保存得分与执行证据。                             | 检验提示词、Skill 或代码修改的效果。                                                                                                     |
+| Evaluator   | `evaluator.inferencebench`                              | 对推理服务执行基准测试，测量吞吐量、延迟等指标。                      | 比较不同服务配置的性能。                                                                                                                 |
+| Evaluator   | `evaluator.operatorbench`                               | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。                                                                                                         |
+| Evaluator   | `evaluator.gym`（`mode: evaluate`）                     | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                     | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。                                                                                      |
+| Evaluator   | `evaluator.gym`（`mode: promote`）                      | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                      | 在搜索结束后执行严格提升的发布门禁。                                                                                                     |
+| Selector    | `selector.metric`                                       | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。                                                                                             |
+| Selector    | `selector.inference`                                    | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。                                                                                         |
+| Selector    | `selector.artifact`                                     | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。 |
+| Agent 后端  | [`agent.pi`](configuration_zh.md#pi-后端)               | 通过 Pi 执行提案生成、内容评审和经验总结等任务。                      | 使用自选模型服务驱动优化流程。                                                                                                           |
+| Agent 后端  | [`agent.codex`](configuration_zh.md#原生-cli-后端)      | 通过本机 Codex 执行提案生成、内容评审和经验总结等任务。               | 配置 [ARSI 的 Codex 会话目录](configuration_zh.md#codex-会话目录)。                                                                      |
+| Agent 后端  | [`agent.claudecode`](configuration_zh.md#原生-cli-后端) | 通过本机 Claude Code CLI 执行 Agent 任务。                            | 用原生 Skills 和子 Agent 执行编辑任务。                                                                                                  |
+| Agent 后端  | [`agent.dsh`](configuration_zh.md#原生-cli-后端)        | 通过官方 DSH headless CLI 执行优化 Agent 任务。                       | 复用 DSH 原生配置和工具。                                                                                                                |
+| Agent 后端  | [`agent.opencode`](configuration_zh.md#原生-cli-后端)   | 通过本机 OpenCode V2 CLI 执行 Agent 任务。                            | 用原生模型配置和工具编辑候选文件。                                                                                                       |
+| Agent 后端  | [`agent.trae`](configuration_zh.md#原生-cli-后端)       | 通过本机 TRAE CLI 执行 Agent 任务。                                   | 复用 TRAE 的模型配置和原生工具。                                                                                                         |
 
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
@@ -83,6 +91,8 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 `policy.operator-search` 按算子格式从 `prompts-triton/` 或 `prompts-ascendc/` 加载提示词。要覆盖 Proposer 或 Summarizer 的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`。
 
+如需固定指标搜索轮数，可参照 MMOE 复测示例设置 `policy.config.fixedMetricsRounds: true`。遇到空提案、连续未提升或没有新假设时，策略保留当前最优候选，继续执行至 `maxRounds`。必需的性能采样失败仍会终止搜索。该选项默认为 `false`。
+
 对于 Triton，静态诊断发现任务划分问题后，可以在 Target 授权范围内同步调整启动网格和内核。只有在所有支持的调用中都恰好执行一次的循环才可以直接移除。指标优化从已验证的当前最优候选出发，参考历史失败记录。修复阶段从失败候选出发。
 
 ### 修改范围（Target）
@@ -104,13 +114,13 @@ application:
 
 这里的 `baseline` 是初始文件目录，`target.yaml` 定义允许的修改。具体定义与准备方式见快速入门中的 [Baseline](../getting-started_zh.md#baseline) 和 [Target](../getting-started_zh.md#target)。
 
-| 要限制什么         | Target 字段                                                  | 填写方式                                                       |
-| ------------------ | ------------------------------------------------------------ | -------------------------------------------------------------- |
-| 哪些文件可以改     | `entries[].path`、`entries[].kind`、`entries[].include`      | 指定文件或目录，以及目录内的匹配规则，如只匹配 `*/SKILL.md`。  |
-| 允许哪些操作       | `entries[].changes`                                          | 从 `create`、`modify`、`delete` 中选择允许的操作。             |
+| 要限制什么         | Target 字段                                                  | 填写方式                                                                                  |
+| ------------------ | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------- |
+| 哪些文件可以改     | `entries[].path`、`entries[].kind`、`entries[].include`      | 指定文件或目录，以及目录内的匹配规则，如只匹配 `*/SKILL.md`。                             |
+| 允许哪些操作       | `entries[].changes`                                          | 从 `create`、`modify`、`delete` 中选择允许的操作。                                        |
 | 哪些文件必须保护   | `protected`                                                  | 列出禁止修改的文件或路径模式，如 `plugins/*/package.json`、`plugins/*/cordis.patch.yml`。 |
-| 单个文件可以多大   | `entries[].content.maxBytes`                                 | 按字节设置文件大小上限。                                       |
-| 一次提交可以改多少 | `constraints.maxChangedFiles`、`constraints.maxChangedBytes` | 分别限制变更文件数和这些文件的内容总大小（字节）。             |
+| 单个文件可以多大   | `entries[].content.maxBytes`                                 | 按字节设置文件大小上限。                                                                  |
+| 一次提交可以改多少 | `constraints.maxChangedFiles`、`constraints.maxChangedBytes` | 分别限制变更文件数和这些文件的内容总大小（字节）。                                        |
 
 Application 在提交新候选前检查实际文件改动，超出范围、包含未授权操作或超过已配置上限时，会拒绝这次提交。文件大小、变更文件数和总内容大小的上限按需填写，省略时 Target 不设置对应上限。具体规则见[文件修改检查实现](../../../src/plugins/shared/file-application/target.ts)。
 
@@ -122,7 +132,7 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 
 ### Reflection
 
-在 Recipe 中使用 `reflection: true` 开启 Reflection 后，可调整业务插件的可调配置。Operator Search 从指标优化第 2 轮起可在提案前调整历史窗口和相似度阈值。Recipe 指定的配置文件可以授权编辑提示词和 Skills。见 [Reflection 使用指南](reflection_zh.md)。
+在 Recipe 中设置 `reflection: true` 即可启用 Reflection。Reflection 可以修订 TypeScript Policy 及其使用的业务插件，包括 Evaluator。Operator Search 在每个 Session 正常结束后请求反思，并使用累计证据。见 [Reflection 使用指南](reflection_zh.md)。
 
 ### 推理配置候选
 

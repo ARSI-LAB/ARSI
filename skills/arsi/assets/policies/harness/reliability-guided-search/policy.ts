@@ -31,10 +31,9 @@ export default definePolicy({
     verifier: 'contract.verifier',
   },
   config: { tasks: '', goal: '', itemMetric: 'score', minRange: 0.1 },
-  async run(
-    ctx,
-    s: State = { pilot: [], candidate: '', controls: [], trials: [] },
-  ) {
+  state: { pilot: [], candidate: '', controls: [], trials: [] } as State,
+  async run(ctx) {
+    const s = ctx.state;
     const { goal, itemMetric, minRange } = ctx.config;
     const tasks = ctx.config.tasks.split(',').map((t) => t.trim());
     if (
@@ -53,7 +52,7 @@ export default definePolicy({
         .measurementRef;
     if (!s.pilot.length) {
       for (let i = 0; i < 3; i++) s.pilot.push(await measure(base));
-      return ctx.checkpoint('pilot', s);
+      await ctx.checkpoint('pilot');
     }
     const pilot = await ctx.invoke('selector', {
       incumbentMeasurementRefs: s.pilot,
@@ -102,14 +101,17 @@ export default definePolicy({
           pilot,
         };
       s.candidate = edit.candidateRef;
-      return ctx.checkpoint('proposed', s);
+      await ctx.checkpoint('proposed');
     }
-    const reverse = s.controls.length > 0;
-    const first = await measure(reverse ? s.candidate : base);
-    const second = await measure(reverse ? base : s.candidate);
-    s.controls.push(reverse ? second : first);
-    s.trials.push(reverse ? first : second);
-    if (focus && !reverse) return ctx.checkpoint('first-pair', s);
+    while (s.controls.length < (focus ? 2 : 1)) {
+      await ctx.session.run('pair', async () => {
+        const reverse = s.controls.length > 0;
+        const first = await measure(reverse ? s.candidate : base);
+        const second = await measure(reverse ? base : s.candidate);
+        s.controls.push(reverse ? second : first);
+        s.trials.push(reverse ? first : second);
+      });
+    }
     await ctx.invoke('selector', {
       incumbentMeasurementRefs: [s.pilot[0], s.controls[0]],
       itemMetric,

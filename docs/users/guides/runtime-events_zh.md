@@ -13,7 +13,7 @@
 | `emit`      | 发布事件后继续执行，不等待异步监听完成。                       | `rsi/candidate-recorded`：候选保存后通知插件更新统计。                            |
 | `parallel`  | 并发执行监听，并等待异步监听完成。                             | `rsi/experiment-finished`：等待监听刷新日志、释放本地资源。                       |
 | `serial`    | 按顺序执行监听，前一个完成后再执行下一个；抛错会阻止后续流程。 | `rsi/before-experiment`：依次执行实验启动前的检查。                               |
-| `waterfall` | 沿监听链逐层返回值，由发布者取得最终结果。   | `rsi/before-call`：按 binding 判断是否允许调用，返回 `proceed` 或 `reject` 决策。 |
+| `waterfall` | 沿监听链逐层返回值，由发布者取得最终结果。                     | `rsi/before-call`：按 binding 判断是否允许调用，返回 `proceed` 或 `reject` 决策。 |
 
 - `serial` 生命周期通知的监听函数只能返回 `undefined` 或 `Promise<undefined>`。返回 `true`、`0`、字符串或对象等值，会提前结束本次事件分发，跳过后续监听；
 
@@ -34,26 +34,26 @@
 
 **事件与专用参数：**
 
-| 事件                      | 发布时机                                      | 分发方式   | 专用参数                                                                                     |
-| ------------------------- | --------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
-| `rsi/before-experiment`   | Application 初始化或恢复执行之前              | `serial`   | `policyId: string`：将要执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
-| `rsi/experiment-started`  | 实验的 `running` 记录保存后，根 Policy 执行前 | `emit`     | `policyId: string`：本次执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
+| 事件                      | 发布时机                                      | 分发方式   | 专用参数                                                                                                                           |
+| ------------------------- | --------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `rsi/before-experiment`   | Application 初始化或恢复执行之前              | `serial`   | `policyId: string`：将要执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。                                           |
+| `rsi/experiment-started`  | 实验的 `running` 记录保存后，根 Policy 执行前 | `emit`     | `policyId: string`：本次执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。                                           |
 | `rsi/experiment-finished` | 关闭新业务调用并保存实验终态后                | `parallel` | `status` 可取 `succeeded`、`degraded`、`failed` 或 `cancelled`。`degraded` 表示独立工作已执行完，最终输出依赖的 Agent 结果不可用。 |
 
 ### 插件调用
 
 **通用参数：**
 
-| 字段           | 类型                                                               | 含义                                                                             |
-| -------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
-| `experimentId` | `string`                                                           | 所属实验的 ID。                                                                  |
-| `callId`       | `string`                                                           | 被观察的插件调用 ID。                                                            |
-| `bindingId`    | `string`                                                           | 被调用的绑定名，如 `evaluator`。                                                 |
-| `parentCallId` | `string`                                                           | 发起本次调用的上层执行 ID。                                                      |
-| `path`         | `string`                                                           | 调用在流程中的位置；Policy 调用通常对应步骤路径，其他调用可能使用发起方执行 ID。 |
-| `bindingRef`   | `string`                                                           | 该绑定选择的插件 ID，如 `evaluator.agentbench`。                                 |
-| `revisionRef`  | `string \| null`                                                   | 本次调用使用的插件修订引用；没有生效修订时为 `null`。                            |
-| `status`       | `'running' \| 'succeeded' \| 'failed' \| 'cancelled' \| 'unknown'` | 本次调用的状态；`before-call` 对应 `running`，其余事件与事件名中的状态一致。     |
+| 字段                | 类型                                                               | 含义                                                                             |
+| ------------------- | ------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `experimentId`      | `string`                                                           | 所属实验的 ID。                                                                  |
+| `callId`            | `string`                                                           | 被观察的插件调用 ID。                                                            |
+| `bindingId`         | `string`                                                           | 被调用的绑定名，如 `evaluator`。                                                 |
+| `parentCallId`      | `string`                                                           | 发起本次调用的上层执行 ID。                                                      |
+| `path`              | `string`                                                           | 调用在流程中的位置；Policy 调用通常对应步骤路径，其他调用可能使用发起方执行 ID。 |
+| `bindingRef`        | `string`                                                           | 该绑定选择的插件 ID，如 `evaluator.agentbench`。                                 |
+| `policyRevisionRef` | `string \| null`                                                   | 调用获准时的 Strategy 版本。独立执行没有生效版本时为 `null`。                    |
+| `status`            | `'running' \| 'succeeded' \| 'failed' \| 'cancelled' \| 'unknown'` | 本次调用的状态；`before-call` 对应 `running`，其余事件与事件名中的状态一致。     |
 
 **事件与专用参数：**
 
@@ -71,12 +71,12 @@
 
 Agent 准入期间，监听器的 `ctx.signal` 会响应调用方取消和已配置的整次 Agent 调用超时。两个准入钩子中的异步操作都应接收此信号。
 
-| 字段 | 类型 | 含义 |
-| --- | --- | --- |
-| `experimentId` | `string` | 当前实验 ID。 |
-| `callerBindingId` | `string` | 发起 Agent 调用的绑定名。 |
-| `callerDirectory` | `string` | 调用方拥有的执行目录。 |
-| `agentRef` | `string` | 选用的 Agent 绑定名。 |
+| 字段              | 类型                   | 含义                                                                                                                               |
+| ----------------- | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `experimentId`    | `string`               | 当前实验 ID。                                                                                                                      |
+| `callerBindingId` | `string`               | 发起 Agent 调用的绑定名。                                                                                                          |
+| `callerDirectory` | `string`               | 调用方拥有的执行目录。                                                                                                             |
+| `agentRef`        | `string`               | 选用的 Agent 绑定名。                                                                                                              |
 | `input`           | `Readonly<AgentInput>` | 递归冻结的请求快照，包含 `message` 和 `cwd`。可选字段包括用于业务操作的 `tools`、用于委派的 `role`、用于直接编辑文件的 `capture`。 |
 
 ### Agent 对话观察
@@ -113,24 +113,19 @@ ctx.event.emit('rsi/agent-observation', {
 
 **事件与专用参数：**
 
-| 事件                            | 发布时机                                          | 分发方式 | 专用参数                                                                                                                                                                                                                                          |
-| ------------------------------- | ------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rsi/policy-started`            | 输入、配置和恢复身份校验后，Policy 执行首个步骤前 | `serial` | `resumed: boolean`：是否从已保存的 Policy 检查点恢复。                                                                                                                                                                                            |
-| `rsi/policy-step-completed`     | Policy 中新执行步骤的检查点保存后                 | `emit`   | `stepPath: string`：完成步骤的完整路径，如 `steps/evaluate`。                                                                                                                                                                                     |
-| `rsi/policy-boundary-completed` | 串行执行到达边界、Policy 继续执行前 | `serial` | 见下表。 |
-| `rsi/policy-completed`          | Policy 最终输出校验后                             | `emit`   | 无，只有通用参数。                                                                                                                                                                                                                                |
+| 事件                            | 发布时机                                   | 分发方式 | 专用参数                                                             |
+| ------------------------------- | ------------------------------------------ | -------- | -------------------------------------------------------------------- |
+| `rsi/policy-started`            | 核对版本和检查点后，首次进入 `run(ctx)` 前 | `serial` | `resumed` 表示是否从保存的检查点恢复。                               |
+| `rsi/policy-step-completed`     | `ctx.step` 的回调成功返回后                | `emit`   | `stepPath` 是沿当前异步调用链拼接的名称路径，例如 `trial/evaluate`。 |
+| `rsi/policy-boundary-completed` | Session 正常结束或 Policy 正常返回时       | `serial` | 根据 `boundary` 区分下表中的两种情况。                               |
+| `rsi/policy-completed`          | 最终输出校验和结束时的协调工作完成后       | `emit`   | 只有通用参数。                                                       |
 
-监听 `rsi/policy-boundary-completed` 时，可以根据 `event.boundary` 处理不同边界。
+| `boundary`          | 触发时机                                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------------- |
+| `session-completed` | 保存 Session 完成记录和检查点之后，决定是否切换版本之前。`sessionId` 标识已结束的 Session。 |
+| `policy-completed`  | 校验最终输出并等待受管工作结束后。                                                          |
 
-| 边界 | 触发时机 |
-| --- | --- |
-| `iteration-completed` | 顶层循环每轮迭代完成后，`iteration` 从零开始。 |
-| `loop-completed` | 顶层循环结束时触发一次。 |
-| `step-starting` | 确定进入串行步骤后、输入求值前触发。并行 `foreach` 内各项的步骤不产生此边界。 |
-| `step-completed` | 串行步骤完成后触发，并行 `foreach` 内各项的步骤不产生此边界。 |
-| `policy-completed` | 最后一个顶层步骤完成后，Policy 确定最终输出前。 |
-
-步骤和循环边界通过 `stepId`、`stepPath` 标识对应步骤。`hasTopLevelLoop` 表示 Policy 是否声明顶层循环。
+两个边界都提供 `completedSessions`，只计算正常结束的 Session。Step 只用于分组和观测，可以嵌套或并行执行。Step 完成时不会自动保存检查点。单独调用 `ctx.yield()`、`ctx.checkpoint()` 或 `ctx.safePoint()` 也不会发布这两个边界事件。
 
 ### 候选、测量与版本
 
@@ -142,12 +137,12 @@ ctx.event.emit('rsi/agent-observation', {
 
 **事件与专用参数：**
 
-| 事件                       | 发布时机                                         | 分发方式 | 专用参数                                                                                                                                                                                                                                                                                                                    |
-| -------------------------- | ------------------------------------------------ | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rsi/candidate-recorded`   | 候选保存后                                       | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`candidateRef: string`：已保存的候选引用。<br>`parentRef: string \| null`：父候选引用；初始候选为 `null`。                                                                                                                          |
-| `rsi/measurement-recorded` | 测量校验并保存后                                 | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`measurementRef: string`：已保存的测量引用。                                                                                                                                                                                        |
-| `rsi/revision-activated`   | 激活记录保存、有效绑定及已有插件实例的订阅切换后 | `emit`   | `activationId: string`：本次修订启用记录的 ID。<br>`bindingIds: readonly string[]`：本次启用修订涉及的绑定名列表。<br>`revisionRefs: Readonly<Record<string, string>>`：本次启用的修订映射，键为绑定名，值为修订引用。<br>`policyRevisionRef?: string`：可选。契约预留的 Policy 修订引用；当前 Runtime 发布该事件时不设置。 |
-| `rsi/memory-consolidated` | Runtime 保存已完成的 Memory 整理结果后触发。 | `emit` | `experimentId`、`evolutionId`、`library`、`sourceSnapshot`、`taskCount`、`findingCount` 和 `globalMemoryVersion`。 |
+| 事件                       | 发布时机                                     | 分发方式 | 专用参数                                                                                                                                                                                           |
+| -------------------------- | -------------------------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rsi/candidate-recorded`   | 候选保存后                                   | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`candidateRef: string`：已保存的候选引用。<br>`parentRef: string \| null`：父候选引用；初始候选为 `null`。 |
+| `rsi/measurement-recorded` | 测量校验并保存后                             | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`measurementRef: string`：已保存的测量引用。                                                               |
+| `rsi/revision-activated`   | 发布版本并完成业务绑定和实例切换后           | `emit`   | `activationId` 和 `policyRevisionRef` 标识生效的 Strategy 版本，`bindingIds` 列出受影响的业务绑定。                                                                                                |
+| `rsi/memory-consolidated`  | Runtime 保存已完成的 Memory 整理结果后触发。 | `emit`   | `experimentId`、`evolutionId`、`library`、`sourceSnapshot`、`taskCount`、`findingCount` 和 `globalMemoryVersion`。                                                                                 |
 
 ### 插件诊断与资源清理
 

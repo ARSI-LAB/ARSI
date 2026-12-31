@@ -23,7 +23,8 @@ import { optionalFact } from '../../shared/optional-fact.js';
 import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { callIdentity } from './calls.js';
 import type { RecipeDeclaration } from '../../contracts/recipe.js';
-import { pointerValue, assignPointer } from '../evolution/resources.js';
+import { PersistenceError } from '../storage/persistence-error.js';
+import { pointerValue } from '../evolution/resources.js';
 
 export const officialBinding = '_official';
 type Split = 'validation' | 'test';
@@ -142,20 +143,22 @@ export function verifyOfficialResult(
     attempt,
   };
 }
-type Decision = {
+type Report = {
   candidateRef: string;
-  prior: string | null;
-  incumbentRef: string;
-  score: number;
+  split: Split;
+  status: 'failed' | 'succeeded';
+  score?: number;
   receipts: Receipt[];
+  reason?: string;
 };
 type State = {
   lock: string;
   experimentId: string;
   submitted: string[];
-  decisions: Decision[];
-  frozen: boolean;
-  test: Receipt[];
+  reports: Report[];
+  selected?: string;
+  completed?: boolean;
+  feedback: JsonObject[];
 };
 type OfficialOptions = {
   lock: string;
@@ -164,9 +167,12 @@ type OfficialOptions = {
   artifacts: ArtifactStore;
   invoke: (input: JsonObject, path: string) => Promise<JsonValue>;
 };
+
 function mean(receipts: Receipt[]): number {
   return receipts.reduce((sum, r) => sum + r.score, 0) / receipts.length;
 }
+
+/** A grader records independent evidence and never selects or rewrites a Policy output. */
 export class OfficialEvaluation {
   private state: State;
   private tail = Promise.resolve();
@@ -175,138 +181,224 @@ export class OfficialEvaluation {
       lock: options.lock,
       experimentId: options.records.id,
       submitted: [],
-      decisions: [],
-      frozen: false,
-      test: [],
+      reports: [],
+      feedback: [],
     };
   }
-  private get online(): boolean {
-    return this.options.protocol.feedback.includes('incumbentRef');
-  }
-  private get incumbent(): Decision | undefined {
-    const ref = this.state.decisions.at(-1)?.incumbentRef;
-    return this.state.decisions.find((d) => d.candidateRef === ref);
-  }
+
   get summary(): JsonObject {
-    const { decisions, submitted, frozen, test } = this.state;
+    const { reports, selected, completed } = this.state;
+    const validation = reports.find(
+      (row) => row.candidateRef === selected && row.split === 'validation',
+    );
+    const test = reports.find(
+      (row) => row.candidateRef === selected && row.split === 'test',
+    );
+    const status =
+      !completed || !selected
+        ? 'not-run'
+        : validation?.status === 'succeeded' &&
+            (!this.options.protocol.splits.test.length ||
+              test?.status === 'succeeded')
+          ? 'succeeded'
+          : 'failed';
     return {
-      incumbentRef: this.incumbent?.candidateRef ?? null,
-      score: this.incumbent?.score ?? null,
-      adoptionCount: decisions.filter(
-        (d) => d.prior !== null && d.incumbentRef === d.candidateRef,
-      ).length,
-      pendingValidations: submitted.length - decisions.length,
-      frozen,
-      testScore: test.length ? mean(test) : null,
-      receipts: decisions.flatMap((d) =>
-        d.receipts.map((r) => r.measurementRef),
-      ),
-      testReceipts: test.map((r) => r.measurementRef),
+      status,
+      reports,
+      protocolDigest: digest(this.options.protocol),
+      ...(selected ? { candidateRef: selected } : {}),
+      ...(validation?.score !== undefined ? { score: validation.score } : {}),
+      ...(test?.score !== undefined ? { testScore: test.score } : {}),
     };
   }
+
   private serialize(job: () => Promise<void>): Promise<void> {
     const work = this.tail.then(job);
     this.tail = work.catch(() => {});
     return work;
   }
-  private async save(state: State): Promise<void> {
+
+  private allowed(reports: Report[]): JsonObject[] {
+    const fields = this.options.protocol.feedback ?? [];
+    if (!fields.length) return [];
+    return reports.flatMap((report) =>
+      report.split === 'validation' && report.status === 'succeeded'
+        ? [
+            {
+              ref: 'feedback-' + digest(report),
+              ...(fields.includes('score') ? { score: report.score! } : {}),
+              ...(fields.includes('candidateRef')
+                ? { candidateRef: report.candidateRef }
+                : {}),
+            },
+          ]
+        : [],
+    );
+  }
+
+  private async save(next: State): Promise<void> {
     const { records } = this.options;
+    const state = { ...next, feedback: this.allowed(next.reports) };
     await records.store.write('official', records.id, {
       ...state,
       digest: digest(state),
     });
     this.state = state;
   }
+
   async restore(): Promise<void> {
     const { records, lock } = this.options;
     const stored = await optionalFact(records.store, 'official', records.id);
-    const published = new Set(
-      (await records.store.list('candidates'))
-        .filter((c) => c.experimentId === records.id)
-        .map((c) => string(c.ref)),
-    );
-    const journal = published.size
-      ? (await records.store.index?.())?.objects.get('candidates')
-      : undefined;
-    if (!stored) {
-      if (published.size) {
+    if (stored) {
+      const { digest: ref, ...state } = stored;
+      if (
+        state.experimentId !== records.id ||
+        state.lock !== lock ||
+        digest(state) !== ref ||
+        !Array.isArray(state.reports)
+      )
+        throw new Error('Official protocol state mismatch');
+      const submitted = strings(state.submitted);
+      const reports: Report[] = [];
+      for (const entry of state.reports) {
+        const report = object(entry);
+        const { candidateRef, split } = report;
         if (
-          !journal ||
-          journal.size !== published.size ||
-          [...journal.keys()].some((ref) => !published.has(ref))
+          typeof candidateRef !== 'string' ||
+          (split !== 'validation' && split !== 'test') ||
+          reports.some(
+            (row) => row.candidateRef === candidateRef && row.split === split,
+          )
         )
-          throw new Error('Official submission ledger missing');
-        await this.save({ ...this.state, submitted: [...journal.keys()] });
+          throw new Error('Invalid acceptance report');
+        const verified: Report =
+          report.status === 'failed'
+            ? {
+                candidateRef,
+                split,
+                status: 'failed' as const,
+                reason: string(report.reason),
+                receipts: [],
+              }
+            : await this.completedReport(candidateRef, split, false);
+        if (digest(verified) !== digest(report))
+          throw new Error(
+            'Acceptance report conflicts with committed evidence',
+          );
+        reports.push(verified);
       }
-      return;
-    }
-    const { digest: ref, ...state } = stored;
-    if (
-      state.experimentId !== records.id ||
-      state.lock !== lock ||
-      digest(state) !== ref
-    )
-      throw new Error('Official protocol state mismatch');
-    const submitted = strings(state.submitted, 'Official submissions');
-    if (
-      !Array.isArray(state.decisions) ||
-      !Array.isArray(state.test) ||
-      typeof state.frozen !== 'boolean' ||
-      (submitted.length !== published.size && (state.frozen || !journal)) ||
-      submitted.some((ref) => !published.delete(ref)) ||
-      state.decisions.length > submitted.length ||
-      (!state.frozen && !this.online && state.decisions.length) ||
-      (state.test.length &&
-        (!state.frozen ||
-          !this.options.protocol.splits.test.length ||
-          state.decisions.length !== submitted.length))
-    )
-      throw new Error('Official submission ledger mismatch');
-    // Only a published Candidate whose obligation was not yet written may be
-    // reconciled. Never reconstruct a decision, a score or a frozen pool.
-    const pending = [...(journal?.keys() ?? [])].filter((ref) =>
-      published.has(ref),
-    );
-    if (pending.length !== published.size)
-      throw new Error('Official publication order unavailable');
-    const decisions: Decision[] = [];
-    let current: Decision | undefined;
-    for (const [index, record] of state.decisions.entries()) {
-      const candidateRef = submitted[index]!;
-      const receipts = await this.evaluate(candidateRef, 'validation', false);
-      const expected = this.decide(candidateRef, receipts, current);
-      if (digest(expected) !== digest(record))
-        throw new Error('Official adoption or validation receipt mismatch');
-      decisions.push(expected);
-      if (expected.incumbentRef === candidateRef) current = expected;
-    }
-    const test =
-      state.test.length && current
-        ? await this.evaluate(current.candidateRef, 'test', false)
-        : [];
-    if (digest(state.test) !== digest(test))
-      throw new Error('Official test receipt mismatch');
-    this.state = {
-      lock,
-      experimentId: records.id,
-      submitted,
-      decisions,
-      test,
-      frozen: state.frozen,
-    };
-    if (pending.length)
-      await this.save({ ...this.state, submitted: [...submitted, ...pending] });
-  }
-  submit(candidateRef: string): Promise<void> {
-    return this.serialize(async () => {
-      if (this.state.submitted.includes(candidateRef)) return;
-      if (this.state.frozen) throw new Error('Official pool already frozen');
-      await this.save({
+      if (digest(this.allowed(reports)) !== digest(state.feedback))
+        throw new Error('Acceptance feedback does not match authorization');
+      this.state = {
         ...this.state,
-        submitted: [...this.state.submitted, candidateRef],
-      });
+        submitted,
+        reports,
+        feedback: this.allowed(reports),
+        ...(typeof state.selected === 'string'
+          ? { selected: state.selected }
+          : {}),
+        ...(state.completed === true ? { completed: true } : {}),
+      };
+    }
+    // Reconcile a crash between candidate publication and interval scheduling.
+    if (typeof this.options.protocol.schedule === 'object') {
+      const index = await records.store.index?.();
+      const publications = index?.objects.get('candidates');
+      if (publications)
+        for (const ref of publications.keys()) await this.submit(ref);
+    }
+  }
+
+  async submit(candidateRef: string): Promise<void> {
+    const schedule = this.options.protocol.schedule;
+    if (typeof schedule !== 'object') return;
+    await this.serialize(async () => {
+      if (!this.state.submitted.includes(candidateRef)) {
+        await this.save({
+          ...this.state,
+          submitted: [...this.state.submitted, candidateRef],
+        });
+      }
+      if (
+        (this.state.submitted.indexOf(candidateRef) + 1) % schedule.every ===
+        0
+      )
+        await this.check(candidateRef, 'validation');
     });
   }
+
+  async assess(
+    output: JsonValue,
+    delivery?: RecipeDeclaration['delivery'],
+  ): Promise<void> {
+    await this.serialize(async () => {
+      const value =
+        output && typeof output === 'object' && !Array.isArray(output)
+          ? output
+          : {};
+      const selected = delivery
+        ? pointerValue(value, delivery.candidateRef)
+        : value.candidateRef;
+      if (typeof selected === 'string' && selected) {
+        await this.check(selected, 'validation');
+        if (this.options.protocol.splits.test.length)
+          await this.check(selected, 'test');
+        await this.save({ ...this.state, selected, completed: true });
+      } else {
+        const { selected: _selected, ...rest } = this.state;
+        await this.save({ ...rest, completed: true });
+      }
+    });
+  }
+
+  private async check(candidateRef: string, split: Split): Promise<void> {
+    if (
+      this.state.reports.some(
+        (row) => row.candidateRef === candidateRef && row.split === split,
+      )
+    )
+      return;
+    let report: Report;
+    try {
+      report = await this.completedReport(candidateRef, split, true);
+    } catch (error) {
+      if (
+        error instanceof PersistenceError ||
+        (error instanceof Error &&
+          (error.name === 'AbortError' ||
+            ('status' in error &&
+              ['unknown', 'cancelled'].includes(String(error.status)))))
+      )
+        throw error;
+      report = {
+        candidateRef,
+        split,
+        status: 'failed',
+        receipts: [],
+        reason: this.options.records.describeError(error),
+      };
+    }
+    await this.save({
+      ...this.state,
+      reports: [...this.state.reports, report],
+    });
+  }
+
+  private async completedReport(
+    candidateRef: string,
+    split: Split,
+    dispatch: boolean,
+  ): Promise<Report> {
+    const receipts = await this.evaluate(candidateRef, split, dispatch);
+    return {
+      candidateRef,
+      split,
+      status: 'succeeded',
+      score: mean(receipts),
+      receipts,
+    };
+  }
+
   private async evaluate(
     candidateRef: string,
     split: Split,
@@ -352,151 +444,5 @@ export class OfficialEvaluation {
       );
     }
     return receipts;
-  }
-  private decide(
-    candidateRef: string,
-    receipts: Receipt[],
-    current?: Decision,
-  ): Decision {
-    const score = mean(receipts);
-    const accept =
-      !current ||
-      (this.options.protocol.acceptance.direction === 'maximize'
-        ? score > current.score
-        : score < current.score);
-    return {
-      candidateRef,
-      prior: current?.candidateRef ?? null,
-      score,
-      receipts,
-      incumbentRef: accept ? candidateRef : current.candidateRef,
-    };
-  }
-  settle(): Promise<void> {
-    return this.serialize(async () => {
-      if (!this.online && !this.state.frozen) return;
-      for (const candidateRef of this.state.submitted.slice(
-        this.state.decisions.length,
-      )) {
-        const receipts = await this.evaluate(candidateRef, 'validation');
-        const decision = this.decide(candidateRef, receipts, this.incumbent);
-        await this.save({
-          ...this.state,
-          decisions: [...this.state.decisions, decision],
-        });
-      }
-    });
-  }
-  private token(ref: string): string {
-    return 'projection-' + digest({ ref, lock: this.state.lock });
-  }
-  /** Only training jobs reach mutable evaluators. Projection handles cannot resolve through evidence APIs. */
-  project(contract: string, input: JsonValue): JsonObject | undefined {
-    const p = this.options.protocol;
-    if (contract === 'contract.agentbench') {
-      const data = object(input),
-        ids = strings(data.taskIds),
-        ref = string(data.candidateRef);
-      if (ids.length && ids.every((id) => p.splits.train.includes(id))) return;
-      if (!this.state.submitted.includes(ref))
-        throw new Error('Unknown official submission');
-      if (digest(ids) === digest(p.splits.validation))
-        return { measurementRef: this.token(ref) };
-      if (ids.length && digest(ids) === digest(p.splits.test))
-        return { measurementRef: 'pending-official-test' };
-      throw new Error('Unauthorized evaluation assignment');
-    }
-    if (contract === 'contract.selector-metrics') {
-      const { candidateMeasurementRef, incumbentMeasurementRef } =
-        object(input);
-      const match = (v: JsonValue) =>
-        this.state.submitted.find((r) => this.token(r) === v);
-      const proposed = match(candidateMeasurementRef),
-        previous = match(incumbentMeasurementRef);
-      if (!proposed && !previous) return;
-      if (!previous || !proposed)
-        throw new Error('Cannot mix official and internal results');
-      const selected = this.online ? this.incumbent!.candidateRef : previous;
-      return {
-        selectedCandidateRef: selected,
-        selectedValue: null,
-        accepted: proposed === selected && previous !== selected,
-        measurementRef: this.token(selected),
-      };
-    }
-  }
-  checkProjection(
-    output: JsonValue,
-    delivery: NonNullable<RecipeDeclaration['delivery']>,
-  ): void {
-    const value = object(output, 'Official delivery');
-    const ref = string(pointerValue(value, delivery.candidateRef));
-    if (
-      !this.state.submitted.includes(ref) ||
-      (this.online && ref !== this.incumbent?.candidateRef)
-    )
-      throw new Error('Official delivery candidate mismatch');
-    if (pointerValue(value, delivery.measurementRef) !== this.token(ref))
-      throw new Error('Official delivery measurement mismatch');
-  }
-  async finish(
-    output: JsonValue,
-    delivery?: RecipeDeclaration['delivery'],
-  ): Promise<JsonValue> {
-    await this.serialize(async () => {
-      if (!this.state.frozen) await this.save({ ...this.state, frozen: true });
-    });
-    await this.settle();
-    const current = this.incumbent;
-    if (!current || this.state.decisions.length !== this.state.submitted.length)
-      throw new Error('Official validation incomplete');
-    if (delivery) this.checkProjection(output, delivery);
-    const data =
-      output && typeof output === 'object' && !Array.isArray(output)
-        ? structuredClone(output)
-        : undefined;
-    if (
-      data?.candidateRef !== undefined &&
-      this.online &&
-      data.candidateRef !== current.candidateRef
-    )
-      throw new Error('Official delivery candidate mismatch');
-    if (
-      data?.measurementRef !== undefined &&
-      data.measurementRef !==
-        this.token(
-          string(
-            data.candidateRef ??
-              (delivery
-                ? pointerValue(data, delivery.candidateRef)
-                : undefined),
-          ),
-        )
-    )
-      throw new Error('Official delivery measurement mismatch');
-    if (
-      data?.testMeasurementRef != null &&
-      data.testMeasurementRef !== 'pending-official-test'
-    )
-      throw new Error('Official delivery test mismatch');
-    if (this.options.protocol.splits.test.length && !this.state.test.length) {
-      const test = await this.evaluate(current.candidateRef, 'test');
-      await this.save({ ...this.state, test });
-    }
-    if (!data) return output;
-    if (delivery) {
-      assignPointer(data, delivery.candidateRef, current.candidateRef);
-      assignPointer(
-        data,
-        delivery.measurementRef,
-        current.receipts[0]!.measurementRef,
-      );
-    }
-    if ('candidateRef' in data) data.candidateRef = current.candidateRef;
-    if ('measurementRef' in data)
-      data.measurementRef = current.receipts[0]!.measurementRef;
-    if ('testMeasurementRef' in data)
-      data.testMeasurementRef = this.state.test[0]?.measurementRef ?? null;
-    return data;
   }
 }

@@ -13,10 +13,10 @@
 // limitations under the License.
 
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
-import { parse } from 'yaml';
+
 import { doctorRecipe } from '../../src/runtime/doctor/index.js';
 import { mockAgentEnvironment } from '../fixtures/agent-execution.js';
 import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
@@ -30,22 +30,20 @@ test('Preflight reads a Recipe-relative prompt and checks the effective Policy A
     },
   });
   mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
-  const policy = parse(
-    await readFile(runtime.registry.policy(recipe.policy.id), 'utf8'),
+  const directory = join(root, 'default-agent');
+  await mkdir(directory);
+  const source = await readFile(
+    join(runtime.registry.policy(recipe.policy.id), 'policy.ts'),
+    'utf8',
   );
-  policy.id = 'policy.watchdog-default-agent';
-  policy.defaults = {
-    bindings: {
-      agent: {
-        plugin: 'agent.codex',
-        config: { executable: process.execPath },
-      },
-    },
-  };
-  const policyPath = join(root, 'policy.json');
-  await writeFile(policyPath, JSON.stringify(policy));
-  runtime.registry.registerPolicy(policy.id, policyPath);
-  recipe.policy.id = policy.id;
+  await writeFile(join(directory, 'policy.ts'), source);
+  await writeFile(
+    join(directory, 'bindings.ts'),
+    `export default () => ({
+    agent:{plugin:'agent.codex',config:{executable:${JSON.stringify(process.execPath)}}},
+  });`,
+  );
+  recipe.policy = { path: './default-agent' };
   delete recipe.bindings.agent;
   const validate = async () => {
     await writeFile(path, JSON.stringify(recipe));
@@ -79,7 +77,11 @@ test('Preflight reads a Recipe-relative prompt and checks the effective Policy A
 
 for (const [id, reason, stages] of [
   ['schema', /required property 'application'/, ['initial']],
-  ['shape', /same Policy shape/, ['initial', 'repaired']],
+  [
+    'strategy',
+    /registered policy\.watchdog-live selects Policy policy\.watchdog-test/,
+    ['initial', 'repaired'],
+  ],
 ]) {
   test(`A rejected ${id} repair preserves the last validated settings for same-source resume`, async (t) => {
     const { root, manager, run, path, recipe } = await watchdogFixture(t, {
@@ -93,7 +95,7 @@ for (const [id, reason, stages] of [
     const history = await manager.facts.read('watchdog', id);
     assert.equal(history.incidents.length, stages.length);
     const rejected = history.incidents.at(-1);
-    if (id === 'shape')
+    if (id === 'strategy')
       assert.equal(typeof history.incidents[0].settings, 'string');
     assert.equal(rejected.outcome, 'blocked');
     assert.match(rejected.error, reason);
@@ -103,7 +105,7 @@ for (const [id, reason, stages] of [
     const executedStages = async () =>
       (await readFile(attempts, 'utf8')).trim().split('\n');
     assert.deepEqual(await executedStages(), stages);
-    if (id === 'shape') {
+    if (id === 'strategy') {
       // An old worker published its candidate before checking retry compatibility.
       assert.equal(typeof rejected.candidateSettings, 'string');
       rejected.settings = rejected.candidateSettings;

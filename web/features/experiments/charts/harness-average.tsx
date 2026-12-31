@@ -28,7 +28,7 @@ import type { HarnessStage } from '../../../../src/contracts/dashboard.js';
 import {
   primaryMetric,
   primaryScore,
-  roundAverage,
+  sessionAverage,
 } from '../../../../src/shared/observation/measurement-score.js';
 import { scoreLabel } from '../../../../src/shared/observation/record-identifiers.js';
 
@@ -39,23 +39,23 @@ export function HarnessAverage({
   evaluations: MeasurementSummary[];
   stageFor: (ref: string) => HarnessStage | null;
 }): React.JSX.Element {
-  const rounds = [
+  const sessions = [
     ...new Set(
       evaluations.flatMap((item) => {
         const stage = stageFor(item.ref);
-        return stage ? [stage.round] : [];
+        return stage ? [stage.session] : [];
       }),
     ),
   ];
   const metric = primaryMetric(evaluations.flatMap((item) => item.metrics));
   const points = ['Base', 'Invariant', 'Domain', 'Composed'].map((variant) => {
-    const groups = rounds.map((round) =>
+    const groups = sessions.map((session) =>
       evaluations.filter((item) => {
         const stage = stageFor(item.ref);
-        return stage?.round === round && stage.variant === variant;
+        return stage?.session === session && stage.variant === variant;
       }),
     );
-    const value = roundAverage(groups, metric);
+    const value = sessionAverage(groups, metric);
     const count = groups.filter((items) =>
       items.some((item) => primaryScore(item, metric) !== null),
     ).length;
@@ -63,7 +63,7 @@ export function HarnessAverage({
       variant,
       value,
       displayValue: value === null ? '—' : scoreLabel(value),
-      coverage: `${count} / ${rounds.length} rounds`,
+      coverage: `${count} / ${sessions.length} sessions`,
     };
   });
   return (
@@ -72,7 +72,7 @@ export function HarnessAverage({
         config={{ value: { label: 'Average score', color: 'var(--brand)' } }}
         className="observation-chart"
         style={{ minWidth: 420 }}
-        aria-label="Average scores across all recorded rounds"
+        aria-label="Average scores across all recorded sessions"
       >
         <BarChart
           accessibilityLayer

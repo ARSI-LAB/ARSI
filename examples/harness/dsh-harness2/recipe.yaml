@@ -8,8 +8,6 @@ application:
     baseline: { directory: ./baseline }
 policy:
   id: policy.harness2
-  input:
-    candidateRef: ${{ application.initialCandidate }}
   config:
     k: 1
     concurrency: 1

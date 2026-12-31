@@ -7,6 +7,7 @@ arsi --help
 arsi doctor agents --json
 arsi doctor agent codex --model --json
 arsi list plugins
+arsi list policies
 arsi list recipes
 arsi recipe schema
 mkdir -p .rsi
@@ -26,18 +27,17 @@ arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 
 Use `doctor agents` for registered Agents and local executable discovery before creating a Recipe. Codex supports `doctor agent codex --model [id]` for visible catalog IDs or an exact ID check. Neither check proves login, quota or inference access.
 
-Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
+Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, inspect evidence and export the active Strategy into a new directory. Review its source before loading it.
 
 ```sh
 arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
 arsi memory export <file> [--library <name>]
 arsi memory import <file> [--library <name>] [--replace]
-arsi reflection list [experiment-id]
-arsi reflection show <revisionID> [--to <directory>]
-arsi reflection apply <revisionID> [--to <directory>]
+arsi reflection evidence <experiment-id>
+arsi reflection export <experiment-id> --to <new-directory>
 ```
 
-`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy.ts --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
+`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and built-in Policy binding slots matching the contract. [`arsi list policies`](policies.md) reports static metadata for built-in Policies and registered IDs for extension Policies. Use the contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
 
 Filter catalog JSON with local tools. For example, this prints the Agent plugins and their default commands, if declared. Check the execution host yourself using the [conversation guide](conversation.md#choose-how-to-run).
 
@@ -49,7 +49,7 @@ arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 
-Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
+Use `arsi policy check policy --recipe recipe.yaml` to verify selection, bindings and configuration. Use `arsi policy check policy` to check the directory alone. Both commands load Strategy code with the host process's permissions. Review the source and dependencies first. See [TypeScript Policy authoring](typescript-policy.md).
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
@@ -76,13 +76,13 @@ If the summary omits tokens, check [reported Agent usage](web.md#check-reported-
 
 ## Inspect a checkpoint result
 
-After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run directory. A Policy may return `partialOutput` with the original failure status. For operator search, use its `bestCandidateRef` and `bestMeasurementRef` together. A null final measurement or decision means that step has no committed result. Pass the candidate through the caller's acceptance checks before reporting deployment or speedup. If the process stopped before publishing its terminal record, `arsi show <experiment-id> --checkpoint` projects the committed journal read-only for Policies that declared a checkpoint output.
+After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run directory. A Policy may return `partialOutput` with the original failure status. For operator search, use its `bestCandidateRef` and `bestMeasurementRef` together. A null final measurement or decision means that step has no committed result. Pass the candidate through the caller's acceptance checks before reporting deployment or speedup. If the process stopped before publishing its terminal record, `arsi show <experiment-id> --checkpoint` reads the latest committed Strategy checkpoint. A Policy can publish a partial result by saving `ctx.state.partialOutput` before a checkpoint.
 
 ## Resume an existing experiment
 
-Use `--resume --id <experiment-id>` with the current Recipe from the original working directory. TS resumes the locked source and replays recorded deliveries. Preserve the original bindings and execution trust. For YAML, Runtime compares the ordered Policy step IDs, types, nesting, and required contract IDs. A compatible Recipe can replace plugin implementations, model endpoints, configuration, and code. Runtime reuses completed-step outputs and committed calls, then executes unfinished steps with the supplied configuration.
+Use `--resume --id <experiment-id>` from the original working directory. Keep the same Recipe. The Runtime resumes the active Strategy and committed state. Calls after the last checkpoint can repeat and existing charges remain.
 
-Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. TS Policy replay stops if the outcome of a recorded operation is unknown. Investigate the operation before retrying. Other resume paths can retry calls with unknown outcomes and archive unresolved cleanup from the previous attempt.
+Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. Runtime calls `run(ctx)` again with saved state. New samples and branches may differ. If an Agent delivery has an uncertain outcome, reconcile it before retrying. Use `--resume --replace-strategy ./reviewed-strategy` to request a checked replacement for an unfinished experiment. Review the replacement first because the check loads its code.
 
 After abrupt process death, the experiment lock may remain temporarily. The Runtime refreshes it every 10 seconds and considers it stale after 60 seconds. Confirm the previous owner has exited, allow the stale interval to pass with a small margin, then retry. A lock error before execution may leave the persisted experiment status as `running`. Inspect the error and new execution evidence.
 

@@ -21,6 +21,7 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { digest, object, string } from '../../shared/json.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { measurementReference } from '../manager/facts.js';
 import { safeId } from '../storage/index.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
@@ -185,6 +186,10 @@ export async function historyIndex(
   for (const row of await store.list('evolution-runs'))
     if (row.experimentId === origin)
       index.runs.set(string(row.evolutionId), row);
+  if ([...index.runs.values()].some((run) => run.kind === 'reflection')) {
+    const head = await optionalFact(store, 'checkpoints', origin);
+    if (head) index.state.set('checkpoints', head);
+  }
   return index;
 }
 

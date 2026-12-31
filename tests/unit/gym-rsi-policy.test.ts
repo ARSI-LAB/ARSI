@@ -17,46 +17,25 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  RuntimeContext,
-  agentContract,
-  gymContract,
-  proposerContract,
-  metricSelectorContract,
-  type JsonObject,
-} from '../../src/contracts/index.js';
+import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { readYaml } from '../../src/shared/yaml.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Registry } from '../../src/runtime/registry/index.js';
-import { object, string } from '../../src/shared/json.js';
-
-const policyContracts = {
-  [agentContract.id]: agentContract,
-  [gymContract.id]: gymContract,
-  [proposerContract.id]: proposerContract,
-  [metricSelectorContract.id]: metricSelectorContract,
-};
-
-const policyContractResolver = {
-  contract(id: string) {
-    const contract = Object.hasOwn(policyContracts, id)
-      ? policyContracts[id as keyof typeof policyContracts]
-      : undefined;
-    if (contract === undefined) throw new Error(`Unknown contract ${id}`);
-    return contract;
-  },
-};
+import { object } from '../../src/shared/json.js';
 
 async function loadGymPolicy(): Promise<Policy> {
-  return Policy.load(
-    'src/policies/gym-rsi/policy.yaml',
-    policyContractResolver,
-  );
+  const registry = new Registry();
+  try {
+    await registerBuiltins(registry);
+    return await Policy.load(registry.policy('policy.gym-rsi'), registry);
+  } finally {
+    await registry.dispose();
+  }
 }
 
-test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and limit Reflection access', async (t) => {
+test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and schedule Reflection between Sessions', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -85,7 +64,7 @@ test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and li
       },
     };
     const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
-    assert.deepEqual(recipe.reflection?.targets, {});
+    assert.equal(recipe.reflection?.trigger.on, 'session-completed');
     assert.deepEqual(recipe.memory?.trigger, {
       on: 'policy-completed',
       every: 1,
@@ -104,56 +83,6 @@ test('WikiSkill and Gym inherit final Dreaming, exclude held-out evidence and li
       assert.ok(!excluded.has('train'));
     }
   }
-});
-
-test('policy.gym-rsi keeps promotion as a top-level post-search step', async () => {
-  const policy = await loadGymPolicy();
-  const definition = policy.toJSON();
-  const rawSteps = definition.steps;
-  if (!Array.isArray(rawSteps)) throw new Error('Policy steps are missing');
-  const promotionPaths: string[] = [];
-  const visit = (steps: unknown[], path: string): void => {
-    for (const step of steps) {
-      if (step === null || typeof step !== 'object' || Array.isArray(step))
-        continue;
-      const record = object(step);
-      const id = string(record.id, `${path}.id`);
-      const stepPath = `${path}/${id}`;
-      if (record.type === 'invoke' && record.use === 'promotion')
-        promotionPaths.push(stepPath);
-      for (const key of ['steps', 'then', 'else']) {
-        const child = record[key];
-        if (Array.isArray(child)) visit(child, stepPath);
-        else if (
-          child !== null &&
-          typeof child === 'object' &&
-          !Array.isArray(child)
-        ) {
-          const nested = object(child).steps;
-          if (Array.isArray(nested)) visit(nested, stepPath);
-        }
-      }
-    }
-  };
-  visit(rawSteps, 'steps');
-  assert.deepEqual(promotionPaths, ['steps/promotion']);
-
-  const searchIndex = rawSteps.findIndex(
-    (step) =>
-      step !== null &&
-      typeof step === 'object' &&
-      !Array.isArray(step) &&
-      object(step).id === 'search',
-  );
-  const promotionIndex = rawSteps.findIndex(
-    (step) =>
-      step !== null &&
-      typeof step === 'object' &&
-      !Array.isArray(step) &&
-      object(step).id === 'promotion',
-  );
-  assert.ok(searchIndex >= 0);
-  assert.ok(promotionIndex > searchIndex);
 });
 
 function policyConfig(): JsonObject {
@@ -566,6 +495,6 @@ test('policy.gym-rsi rejects overlapping dataset task ids', async () => {
         throw new Error('overlapping splits must fail before invocation');
       },
     }),
-    /duplicate foreach key/,
+    /duplicate task IDs/,
   );
 });

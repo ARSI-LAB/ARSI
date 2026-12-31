@@ -27,11 +27,14 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { defineContract } from '../../src/contracts/index.js';
+import { createStrategyView } from '../../src/runtime/manager/strategy-facts.js';
 import { createCallExecutor } from '../../src/runtime/manager/calls.js';
 import { readRetryCalls } from '../../src/runtime/manager/retry.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { Instances } from '../../src/runtime/manager/instances.js';
-import { digest } from '../../src/shared/json.js';
+import type { PluginContext } from '../../src/contracts/operation.js';
+import { registerStrategyPlugin } from '../../src/runtime/registry/strategy-plugin.js';
+import { digest, object } from '../../src/shared/json.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ManagedEvents } from '../../src/runtime/services/events.js';
 import {
@@ -86,7 +89,6 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
     createCallExecutor({
       records: new ExperimentRecords(root.experimentId, f.facts),
       registry: f.registry,
-      revisionRefs: {},
       retryCalls,
       retryRef: retryCalls ? 'retry-test' : undefined,
       context: f.context,
@@ -161,7 +163,6 @@ test('prepared Agent active deduplication validates project ownership', async (t
   const calls = createCallExecutor({
     records: new ExperimentRecords(root.experimentId, f.facts),
     registry: f.registry,
-    revisionRefs: {},
     context: f.context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (id, binding) => f.instances.acquire(id, binding),
@@ -282,7 +283,6 @@ test('a new resume attempt retries incomplete calls and preserves receipts and c
         createCallExecutor({
           records: new ExperimentRecords('exp-instance', facts),
           registry,
-          revisionRefs: {},
           retryRef,
           context,
           binding: () => binding,
@@ -534,7 +534,7 @@ test('a call uses the revision and instance pinned before admission even if the 
       const version = Number(config.version);
       ctx.event.on('rsi/before-call', async (event, next) => {
         if (event.path === 'first') {
-          assert.equal(event.revisionRef, 'revision-old');
+          assert.equal(event.policyRevisionRef, 'revision-old');
           entered();
           await admissionGate;
         }
@@ -557,11 +557,11 @@ test('a call uses the revision and instance pinned before admission even if the 
     config: { version: 2 },
   });
   instances.activate('worker', original);
-  const revisionRefs = { worker: 'revision-old' };
+  let revision = 'revision-old';
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs,
+    policyRevision: () => revision,
     context,
     binding: () => binding,
     operation: (bindingId, activeBinding) =>
@@ -573,7 +573,7 @@ test('a call uses the revision and instance pinned before admission even if the 
   const first = calls.invoke('worker', {}, context('_root', 'root'), 'first');
   await admissionEntered;
   binding = { plugin: definition.id, config: { version: 2 } };
-  revisionRefs.worker = 'revision-new';
+  revision = 'revision-new';
   instances.activate('worker', replacement);
   const retirement = instances.dispose(original);
   assert.deepEqual(disposed, []);
@@ -590,9 +590,9 @@ test('a call uses the revision and instance pinned before admission even if the 
   const receipts = await facts.list('calls');
   const firstReceipt = receipts.find((receipt) => receipt.path === 'first')!;
   const nextReceipt = receipts.find((receipt) => receipt.path === 'second')!;
-  assert.equal(firstReceipt.revisionRef, 'revision-old');
+  assert.equal(firstReceipt.policyRevisionRef, 'revision-old');
   assert.deepEqual(firstReceipt.output, { version: 1 });
-  assert.equal(nextReceipt.revisionRef, 'revision-new');
+  assert.equal(nextReceipt.policyRevisionRef, 'revision-new');
   assert.deepEqual(nextReceipt.output, { version: 2 });
 });
 
@@ -619,7 +619,7 @@ test('a call selects its binding and revision after receipt recovery and before 
   };
   const { instances, registry, facts, context } = await fixture(t, definition);
   let binding: Binding = { plugin: definition.id, config: { version: 1 } };
-  const revisionRefs = { worker: 'revision-old' };
+  let revision = 'revision-old';
   const read = facts.read.bind(facts);
   let firstRead = true;
   facts.read = async (kind, id) => {
@@ -634,7 +634,7 @@ test('a call selects its binding and revision after receipt recovery and before 
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs,
+    policyRevision: () => revision,
     context,
     binding: () => binding,
     operation: (bindingId, selected) => {
@@ -650,11 +650,14 @@ test('a call selects its binding and revision after receipt recovery and before 
   binding = { plugin: definition.id, config: { version: 2 } };
   const replacement = await instances.prepare('worker', binding);
   instances.activate('worker', replacement);
-  revisionRefs.worker = 'revision-new';
+  revision = 'revision-new';
   resume();
   assert.deepEqual(await result, { version: 2 });
   assert.equal(leasedVersion, 2);
-  assert.equal((await facts.list('calls'))[0]?.revisionRef, 'revision-new');
+  assert.equal(
+    (await facts.list('calls'))[0]?.policyRevisionRef,
+    'revision-new',
+  );
 });
 
 test('failed disposal does not block other instances and reconciliation never repeats dispose', async (t) => {
@@ -725,7 +728,6 @@ test('CallExecutor normalizes defaults on a clone before identity and reuses the
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -779,7 +781,6 @@ test('CallExecutor validates cached outputs on an owned copy without repeating p
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -854,7 +855,6 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
   const calls = createCallExecutor({
     records: new ExperimentRecords('exp-instance', facts),
     registry,
-    revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
@@ -890,3 +890,323 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
   assert.equal(executions, 1);
   assert.equal((await facts.list('calls')).length, 1);
 });
+
+test('Strategy calls sample independently, including equal nested inputs, while initialization is stable', async (t) => {
+  let executions = 0;
+  const definition: OperationDefinition = {
+    id: 'instance.samples',
+    contract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute() {
+          return { sample: ++executions };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const { instances, registry, facts, context } = await fixture(t, definition);
+  const executor = createCallExecutor({
+    strategy: {
+      state: () => ({}),
+      sessionAttempt: () => 'try-3',
+      stepPath: () => ['search', 'sample'],
+    },
+    sessionId: () => 'session-1',
+    policyRevision: () => 'revision-current',
+    records: new ExperimentRecords('exp-instance', facts),
+    registry,
+    context,
+    binding: () => ({ plugin: definition.id, config: {} }),
+    operation: (name, binding) => instances.acquire(name, binding),
+    admit: (_ctx, publish) => publish(),
+    diagnose: () => {},
+    onFailure: () => {},
+  });
+  const root = context('_root', 'root');
+  const run = () => executor.invoke('worker', {}, root, 'steps/repeated');
+  const first = await run();
+  assert.notDeepEqual(await run(), first);
+  const nested = context('parent', 'parent-call');
+  const [a, b] = await Promise.all([
+    executor.invoke('worker', {}, nested),
+    executor.invoke('worker', {}, nested),
+  ]);
+  assert.notDeepEqual(a, b);
+  const samples = await facts.list('calls');
+  assert.equal(samples.length, 4);
+  for (const sample of samples) {
+    assert.equal(sample.policyRevisionRef, 'revision-current');
+    assert.equal(sample.revisionDelivered, true);
+    assert.equal('revisionRef' in sample, false);
+    assert.equal(sample.sessionId, 'session-1');
+    assert.equal(sample.sessionAttemptId, 'try-3');
+    assert.deepEqual(sample.stepPath, ['search', 'sample']);
+  }
+  const init = () => executor.invoke('worker', {}, root, 'initialize');
+  assert.deepEqual(await init(), await init());
+  const retry = await readRetryCalls(facts, root.experimentId);
+  assert.deepEqual([...retry.keys()], ['initialize']);
+  const child = samples.find((item) => item.parentCallId === 'parent-call')!;
+  for (const status of ['running', 'unknown']) {
+    await facts.write('calls', String(child.callId), { ...child, status });
+    await assert.rejects(
+      readRetryCalls(facts, root.experimentId),
+      /unconfirmed outcome/,
+    );
+  }
+  await facts.write('calls', String(child.callId), child);
+  assert.deepEqual(
+    [...(await readRetryCalls(facts, root.experimentId)).keys()],
+    ['initialize'],
+  );
+});
+
+test('directory plugins retain native values and isolate mutable state per binding', async (t) => {
+  const { executor, context, facts, states, failures } = await strategyFixture(
+    t,
+    {
+      execute(input: Map<string, string>, ctx: PluginContext) {
+        ctx.state.visits = Number(ctx.state.visits ?? 0) + 1;
+        return {
+          input,
+          workspace: ctx.workspace,
+          shared: ctx.sharedWorkspace,
+          visits: ctx.state.visits,
+        };
+      },
+      observe({ output }: { output: { visits: number } }) {
+        return { visits: output.visits, apiKey: 'hidden' };
+      },
+    },
+  );
+  const payload = new Map([['test', 'ok']]);
+  const run = (binding: string) =>
+    executor.invokeNative(binding, payload, context);
+  const first = await run('first');
+  const second = await run('second');
+  assert(
+    first &&
+      typeof first === 'object' &&
+      'input' in first &&
+      'workspace' in first &&
+      'shared' in first,
+  );
+  assert(
+    second &&
+      typeof second === 'object' &&
+      'workspace' in second &&
+      'shared' in second,
+  );
+  assert.equal(first.input, payload);
+  assert.notEqual(first.workspace, second.workspace);
+  assert.equal(first.shared, second.shared);
+  await run('first');
+  assert.deepEqual(states, { first: { visits: 2 }, second: { visits: 1 } });
+  const rows = await facts.list('calls');
+  assert.equal(rows.length, 3);
+  assert(
+    rows.every(
+      (call) =>
+        call.status === 'succeeded' && object(call.input).omitted === true,
+    ),
+  );
+  assert(rows.some((call) => object(call.output).visits === 2));
+  assert(!JSON.stringify(rows).includes('hidden'));
+  assert.equal(failures.length, 0);
+});
+
+test('a failed observation never reexecutes the plugin or leaks native output', async (t) => {
+  let attempts = 0;
+  const { executor, context, facts, failures } = await strategyFixture(t, {
+    execute() {
+      attempts++;
+      return new Map([['key', 'private']]);
+    },
+    observe() {
+      throw new Error('bad view');
+    },
+  });
+  assert.deepEqual(
+    await executor.invokeNative('first', {}, context),
+    new Map([['key', 'private']]),
+  );
+  const [receipt] = await facts.list('calls');
+  assert.equal(receipt.status, 'succeeded');
+  assert.equal(object(receipt.output).omitted, true);
+  assert.equal(attempts, 1);
+  assert.equal(failures.length, 0);
+});
+
+test('managed plugin calls detect circular waits and allow cancellation of a queued invocation', async (t) => {
+  let release!: () => void, notify!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const entered = new Promise<void>((resolve) => {
+    notify = resolve;
+  });
+  const { executor, context, failures } = await strategyFixture(t, {
+    concurrency: 1,
+    inject: ['first'],
+    async execute(input: JsonObject, ctx: PluginContext) {
+      if (input.wait) {
+        notify();
+        await gate;
+      }
+      if (input.loop) return ctx.services.first.invoke({});
+      return { done: true };
+    },
+  });
+  t.after(() => release());
+  await assert.rejects(
+    executor.invokeNative('first', { loop: true }, context),
+    /Circular wait/,
+  );
+  const running = executor.invokeNative('first', { wait: true }, context);
+  await entered;
+  const controller = new AbortController();
+  const queued = executor.invokeNative('first', {}, context, undefined, {
+    signal: controller.signal,
+  });
+  controller.abort(new Error('sample cancelled'));
+  await assert.rejects(queued, /sample cancelled/);
+  release();
+  assert.deepEqual(await running, { done: true });
+  assert.equal(failures.length, 0);
+});
+
+test(
+  'reentrant calls sharing a full binding reject only the call closing the cycle',
+  { timeout: 5000 },
+  async (t) => {
+    let entered = 0;
+    let unblock!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      unblock = resolve;
+    });
+    const { executor, context, failures } = await strategyFixture(t, {
+      concurrency: 2,
+      async execute(input: JsonObject, ctx: PluginContext) {
+        if (!input.outer) return { done: true };
+        if (++entered === 2) unblock();
+        await ready;
+        return ctx.invoke('first', {});
+      },
+    });
+    const run = () =>
+      executor.invokeNative('first', { outer: true }, context, undefined, {
+        signal: t.signal,
+      });
+    const results = await Promise.allSettled([run(), run()]);
+    assert.deepEqual(
+      results.filter((r) => r.status === 'fulfilled'),
+      [{ status: 'fulfilled', value: { done: true } }],
+    );
+    assert.match(
+      String(results.find((r) => r.status === 'rejected')?.reason),
+      /Circular wait for binding first \(concurrency 2\)/,
+    );
+    assert.deepEqual(await executor.invokeNative('first', {}, context), {
+      done: true,
+    });
+    assert.equal(failures.length, 0);
+  },
+);
+
+test('omitting a native input never exposes a held-out result through observe', async (t) => {
+  const dataset = { trainTaskIds: ['train'], testTaskIds: ['hidden'] };
+  const { executor, context, facts } = await strategyFixture(
+    t,
+    {
+      execute() {
+        return 12;
+      },
+      observe() {
+        return { score: 12 };
+      },
+    },
+    dataset,
+  );
+  const paths = ['first', 'second', 'opaque'];
+  await executor.invokeNative(
+    'first',
+    { taskIds: ['train'], map: new Map() },
+    context,
+    paths[0],
+  );
+  await executor.invokeNative(
+    'second',
+    { taskIds: ['hidden'], map: new Map() },
+    context,
+    paths[1],
+  );
+  const opaque = {
+    get taskIds() {
+      throw new Error('no introspection');
+    },
+  };
+  assert.equal(
+    await executor.invokeNative('opaque', opaque, context, paths[2]),
+    12,
+  );
+  const view = createStrategyView(
+    context,
+    () => paths,
+    dataset,
+    new ExperimentRecords('exp-instance', facts),
+  );
+  assert.deepEqual(
+    (await view.facts.list('calls')).map((row) => row.bindingId),
+    ['first'],
+  );
+});
+
+async function strategyFixture(
+  t: TestContext,
+  definition: unknown,
+  dataset?: JsonObject,
+) {
+  const helper: OperationDefinition = {
+    id: 'fixture.dummy',
+    contract,
+    configSchema: true,
+    async create() {
+      throw new Error('not used');
+    },
+  };
+  const f = await fixture(t, helper);
+  const staging = f.registry.experimentView();
+  const release = registerStrategyPlugin(
+    staging,
+    'sample',
+    definition,
+    digest('v1'),
+  );
+  const publish = f.registry.stageStrategy(staging);
+  release();
+  await staging.dispose();
+  publish();
+  const context = f.context('_root', 'root');
+  const states: Record<string, JsonObject> = {};
+  const failures: unknown[] = [];
+  const executor = createCallExecutor({
+    strategy: {
+      dataset,
+      state(name) {
+        return (states[name] ??= {});
+      },
+    },
+    records: new ExperimentRecords('exp-instance', f.facts),
+    registry: f.registry,
+    context: (binding, id, caller) =>
+      f.context(binding, id).extend({ signal: caller.signal }),
+    binding: () => ({ plugin: 'sample', config: {} }),
+    operation: (name, binding) => f.instances.acquire(name, binding),
+    admit: (_ctx, publish) => publish(),
+    diagnose: () => {},
+    onFailure: (error) => failures.push(error),
+  });
+  return { ...f, context, executor, states, failures };
+}

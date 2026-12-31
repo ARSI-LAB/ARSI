@@ -48,7 +48,6 @@ export interface OperationDefinition<
   id: string;
   description?: string;
   implementationDigest?: string;
-  capabilities?: import('./plugin-evolution.js').PluginCapabilities;
   concurrency?: { maxInFlight: number };
   contract: PluginContract;
   configSchema: JsonSchema;
@@ -59,4 +58,111 @@ export interface OperationDefinition<
     kind: 'file' | 'directory';
   }[];
   create(config: C, context: RuntimeContext<C>): Promise<Operation<I, O>>;
+}
+
+export type StrategyFactKind =
+  | 'calls'
+  | 'candidates'
+  | 'measurements'
+  | 'acceptance';
+export interface StrategyFactFilters {
+  binding?: string;
+  status?: string;
+  sessionId?: string;
+  step?: string;
+  offset?: number;
+  limit?: number;
+}
+
+/** Queries apply the current delivery and task boundaries before any filters. */
+export interface StrategyFacts {
+  get(kind: StrategyFactKind, id: string): Promise<JsonObject | undefined>;
+  list(
+    kind: StrategyFactKind,
+    filters?: StrategyFactFilters,
+  ): Promise<JsonObject[]>;
+  iterate(
+    kind: StrategyFactKind,
+    filters?: StrategyFactFilters,
+  ): AsyncIterable<JsonObject>;
+}
+
+export interface StrategyArtifacts {
+  put(value: JsonValue): Promise<string>;
+  read(ref: string): Promise<JsonValue>;
+}
+
+export interface PluginHandle {
+  invoke<T = JsonObject>(
+    input: unknown,
+    options?: { signal?: AbortSignal },
+  ): Promise<T>;
+}
+
+/** Per-call access to a Strategy binding. Only state is checkpointed. */
+export interface PluginContext<C extends JsonObject = JsonObject> {
+  readonly config: Readonly<C>;
+  readonly state: JsonObject;
+  readonly workspace: string;
+  readonly sharedWorkspace: string;
+  readonly signal: AbortSignal;
+  readonly experimentId: string;
+  readonly callId: string;
+  readonly bindingId: string;
+  readonly idempotencyKey: string;
+  readonly facts: StrategyFacts;
+  readonly artifacts: StrategyArtifacts;
+  readonly services: Readonly<Record<string, PluginHandle>>;
+  invoke<T = JsonObject>(
+    binding: string,
+    input: unknown,
+    options?: { signal?: AbortSignal },
+  ): Promise<T>;
+  application(input: JsonObject): Promise<JsonObject>;
+  applicationMetadata(): Promise<JsonObject>;
+  recordMeasurement(value: JsonObject): Promise<string>;
+  charge(metric: string, amount: number): Promise<void>;
+  withInstance<T>(
+    candidateRef: string,
+    capability: string,
+    use: (execution: JsonObject) => Promise<T>,
+  ): Promise<T>;
+}
+
+interface PluginInstance<I, O, C extends JsonObject> {
+  execute(input: I, context: PluginContext<C>): O | Promise<O>;
+  dispose?(): void | Promise<void>;
+}
+
+/** A factory can register subscriptions during preparation. Production handles are supplied only to execute. */
+export type PluginDefinition<
+  I = JsonObject,
+  O = unknown,
+  C extends JsonObject = JsonObject,
+> = {
+  id?: string;
+  description?: string;
+  contract?: PluginContract;
+  configSchema?: JsonSchema;
+  concurrency?: number;
+  inject?: readonly string[];
+  observe?(call: { input: I; output: O }): JsonValue;
+  migrateState?(previous: JsonObject): JsonObject;
+} & (
+  | PluginInstance<I, O, C>
+  | {
+      create(
+        config: C,
+        context: Pick<RuntimeContext, 'bindingId' | 'event' | 'signal'>,
+      ): PluginInstance<I, O, C> | Promise<PluginInstance<I, O, C>>;
+    }
+);
+
+/** Keep definitions inert until the Runtime prepares a binding. */
+export function definePlugin<
+  I = JsonObject,
+  O = unknown,
+  C extends JsonObject = JsonObject,
+>(definition: PluginDefinition<I, O, C>): PluginDefinition<I, O, C> {
+  return definition;
 }

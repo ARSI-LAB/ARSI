@@ -50,7 +50,7 @@ function render(records, references) {
       deliveries: finalResults(references, records),
       labels: {
         harness: (ref) => ({
-          round: 'Round 1',
+          session: 'Session 1',
           variant: ref === 'base' ? 'Base' : 'Composed',
         }),
         task: () => 'terminal-bench/example',
@@ -102,5 +102,5 @@ test('failed delivered measurements retain their evidence and status without con
   assert.match(html, /aria-label="Delivered · Composed · Score unavailable"/);
   assert.match(html, /failed/);
   assert.match(html, /partial/);
-  assert.match(html, /Average score · 0\/1 rounds/);
+  assert.match(html, /Average score · 0\/1 sessions/);
 });

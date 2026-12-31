@@ -35,8 +35,10 @@ import type { ManagedEvents } from '../services/events.js';
 
 export interface WatchdogAttempt {
   dispatch: WatchdogDispatch;
+  instructions: string;
   prepare(signal: AbortSignal): Promise<JsonObject>;
   business(): void;
+  handoff?(active: boolean, cleanupMs?: number): Promise<void>;
   terminal(status: ExperimentFinishedEvent['status']): void;
 }
 

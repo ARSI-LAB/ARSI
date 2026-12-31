@@ -28,7 +28,11 @@ import {
   defineContract,
   type PluginContract,
 } from '../../contracts/contract.js';
-import { parseConfig, validate } from '../../shared/schema.js';
+import {
+  parseConfig,
+  validate,
+  validateResolved,
+} from '../../shared/schema.js';
 import { json, digest, object } from '../../shared/json.js';
 import {
   agentExecutionTimeoutMs,
@@ -40,16 +44,17 @@ interface Registration {
   createManaged(
     config: JsonObject,
     context: RuntimeContext,
+    resolved: boolean,
   ): Promise<Operation>;
   implementationId: string;
 }
 
 export class Registry {
   readonly context = new Context();
-  private readonly registrations = new Map<string, Registration>();
+  private registrations = new Map<string, Registration>();
   private readonly policyFiles = new Map<string, string>();
   private readonly references = new Map<string, number>();
-  private readonly contracts = new Map<string, PluginContract>();
+  private contracts = new Map<string, PluginContract>();
   registerContract(value: PluginContract): PluginContract {
     const contract = defineContract(value);
     const previous = this.contracts.get(contract.id);
@@ -66,6 +71,15 @@ export class Registry {
     for (const [k, v] of this.contracts) view.contracts.set(k, v);
     for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
     return view;
+  }
+  /** Snapshot the staged graph before its Cordis container is released. Publication is synchronous. */
+  stageStrategy(staging: Registry): () => void {
+    const registrations = new Map(staging.registrations);
+    const contracts = new Map(staging.contracts);
+    return () => {
+      this.registrations = registrations;
+      this.contracts = contracts;
+    };
   }
   findContract(id: string): PluginContract | undefined {
     return this.contracts.get(id);
@@ -112,7 +126,6 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
-          'capabilities',
           'evaluationResources',
           'concurrency',
           'create',
@@ -130,12 +143,14 @@ export class Registry {
     const create = async (
       config: JsonObject,
       services: RuntimeContext,
+      resolved = false,
     ): Promise<Operation> => {
       json(config);
       const configuration = parseConfig<C>(
         definition.configSchema,
         config,
         'plugin config',
+        resolved ? validateResolved : validate,
       );
       const timeoutMs =
         contract.id === agentContract.id
@@ -229,8 +244,9 @@ export class Registry {
     id: string,
     config: JsonObject,
     context: RuntimeContext,
+    resolved = false,
   ): Promise<Operation> {
-    return this.registration(id).createManaged(config, context);
+    return this.registration(id).createManaged(config, context, resolved);
   }
   private registration(id: string): Registration {
     const registration = this.registrations.get(id);

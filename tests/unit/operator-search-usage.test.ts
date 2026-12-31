@@ -238,6 +238,57 @@ test('operator usage identifies checkpointed rounds and untimed calls in an inte
   ]);
 });
 
+test('operator usage groups TS calls by reported metrics round across reordered Sessions and retries', async (t) => {
+  const { facts, report } = await workspace(t);
+  const experimentId = 'reordered';
+  await facts.write('experiments', experimentId, {
+    id: experimentId,
+    status: 'cancelled',
+  });
+  await facts.write('checkpoints', experimentId, {
+    schemaVersion: 'rsi.strategy-head/v1',
+    active: { state: { metricsRounds: [{ round: 3 }] } },
+  });
+  for (const id of ['a', 'b', 'z']) {
+    await facts.write('strategy-attempts', 'attempt-' + id, {
+      experimentId,
+      id,
+      name: 'metrics',
+    });
+  }
+  const write = (callId: string, sessionId: string, input: JsonObject) =>
+    facts.write('calls', callId, {
+      experimentId,
+      callId,
+      sessionId,
+      parentCallId: 'root',
+      input,
+      startedAt: '2026-12-01T01:00:00.000Z',
+      finishedAt: '2026-12-01T01:00:00.100Z',
+    });
+  await write('evaluation', 'z', { action: 'evaluate' });
+  await write('summary', 'b', {
+    action: 'summarize',
+    phase: 'metrics',
+    round: 3,
+  });
+  await write('proposal', 'z', {
+    action: 'propose',
+    phase: 'metrics',
+    round: 3,
+  });
+  await write('pending', 'a', {
+    action: 'propose',
+    phase: 'metrics',
+    round: 4,
+  });
+  await write('unrelated', 'default', { action: 'evaluate' });
+  assert.deepEqual(report(experimentId).operatorSearchUsage.metricsRounds, [
+    { round: 3, committed: true, calls: 3, timedCalls: 3, callElapsedMs: 300 },
+    { round: 4, committed: false, calls: 1, timedCalls: 1, callElapsedMs: 100 },
+  ]);
+});
+
 test('operator usage distinguishes a startup without calls from a missing experiment', async (t) => {
   const { facts, report, run } = await workspace(t);
   await facts.write('watchdog-startups', 'startup', { id: 'startup' });

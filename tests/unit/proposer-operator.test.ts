@@ -17,7 +17,7 @@ import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile, rm, cp, mkdtemp } from 'node:fs/promises';
+import { readFile, writeFile, rm, cp, mkdtemp, mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -312,31 +312,22 @@ async function setup(
       };
     },
   });
-  const policyPath = join(fixture.root, 'policy.yaml');
+  const policyPath = join(fixture.root, 'operator-driver');
+  await mkdir(policyPath);
   await writeFile(
-    policyPath,
-    stringify({
-      schemaVersion: 'rsi.policy/v1',
+    join(policyPath, 'policy.ts'),
+    `export default {
       id: 'test.operator-driver',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
       require: {
-        driver: { contract: 'contract.operator-driver' },
-        evaluator: { contract: 'contract.operatorbench' },
-        selector: { contract: 'contract.selector-metrics' },
-        proposer: {
-          contract: options.fileEditor
-            ? 'contract.proposer'
-            : 'contract.proposer-operator',
-        },
-        summarizer: { contract: 'contract.summarizer-operator' },
-        agent: { contract: 'contract.agent' },
+        driver: 'contract.operator-driver',
+        evaluator: 'contract.operatorbench',
+        selector: 'contract.selector-metrics',
+        proposer: '${options.fileEditor ? 'contract.proposer' : 'contract.proposer-operator'}',
+        summarizer: 'contract.summarizer-operator',
+        agent: 'contract.agent',
       },
-      state_schema: { type: 'object', additionalProperties: false },
-      state: {},
-      steps: [{ id: 'run', type: 'invoke', use: 'driver', with: {} }],
-      output: '${{ steps.run.output }}',
-    }),
+      async run(ctx) { return ctx.invoke('driver', {}); }
+    };`,
   );
   runtime.registry.registerPolicy('test.operator-driver', policyPath);
   const recipe = object(parse(await readFile(fixture.recipePath, 'utf8')));
@@ -1242,7 +1233,7 @@ test('valid empty static diagnosis skips retrieval and candidate generation', as
   assert.equal(object(result.usage).evaluationRuns, 1);
 });
 
-test('operator summary model failure preserves completed effects and retries the unfinished summary', async (t) => {
+test('an uncheckpointed operator attempt samples again on retry while preserving earlier measurements', async (t) => {
   const fixture = await setup(
     async (context) => {
       const { entry, baselineRef } = await baseline(context);
@@ -1310,11 +1301,15 @@ test('operator summary model failure preserves completed effects and retries the
     }),
     /summary model failed/,
   );
-  assert.equal(fixture.requests.length, before.requests + 1);
-  assert.deepEqual(
-    await fixture.runtime.manager.facts.list('measurements'),
-    before.measurements,
-  );
+  assert.equal(fixture.requests.length, before.requests * 2);
+  const measurements = await fixture.runtime.manager.facts.list('measurements');
+  assert.equal(measurements.length, before.measurements.length * 2);
+  for (const previous of before.measurements) {
+    assert.deepEqual(
+      measurements.find(({ ref }) => ref === previous.ref),
+      previous,
+    );
+  }
   for (const call of before.calls.filter((call) => call.status === 'succeeded'))
     assert.deepEqual(
       await fixture.runtime.manager.facts.read('calls', string(call.callId)),

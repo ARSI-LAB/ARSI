@@ -14,7 +14,7 @@
 
 import { constants } from 'node:fs';
 import { access, lstat, stat } from 'node:fs/promises';
-import { parse, sep } from 'node:path';
+import { parse, resolve, sep } from 'node:path';
 import type {
   DoctorBinding,
   DoctorContext,
@@ -131,7 +131,10 @@ export async function runDoctorRules(
 
 const directorySuffix = sep === '\\' ? /(?:[\\/]\.?)+$/ : /(?:\/\.?)+$/;
 
-export function declaredPathRules(binding: DoctorBinding): DoctorRule[] {
+export function declaredPathRules(
+  binding: DoctorBinding,
+  overlappingResources: ReadonlySet<string>,
+): DoctorRule[] {
   const rules: DoctorRule[] = [];
   for (const { pointer, kind, reference, localOnly } of configPathFields(
     binding.definition.configSchema,
@@ -149,6 +152,11 @@ export function declaredPathRules(binding: DoctorBinding): DoctorRule[] {
           throw new Error(
             `Set ${field} to a local ${kind} path. Current value is ${reference}.`,
           );
+        if (
+          binding.name === 'application' &&
+          overlappingResources.has(resolve(reference))
+        )
+          throw new Error('Move the Strategy directory outside ' + field + '.');
         let path = reference;
         if (localOnly && kind === 'directory') {
           // A trailing slash or dot can make lstat follow the final symlink.

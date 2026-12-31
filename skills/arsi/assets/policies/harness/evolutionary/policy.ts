@@ -31,7 +31,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', goal: '', rounds: 3 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const tasks = ctx.config.tasks.split(',').map((id) => id.trim());
     if (
       !ctx.config.goal.trim() ||
@@ -79,44 +80,49 @@ export default definePolicy({
         throw new Error('Expected a single proposal');
       return edit.candidateRef;
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const baseline = await measure(ctx.application.initialCandidate);
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         baseline,
         best: baseline,
         round: 0,
         population: [baseline],
+      };
+      await ctx.checkpoint('measured-base');
+    }
+    const state = ctx.state.progress;
+    while (state.round < ctx.config.rounds) {
+      const stop = await ctx.session.run('search', async () => {
+        // Preserve elites, vary the parent and inject a fresh lineage each generation.
+        const pool = state.population.slice();
+        for (const parent of state.population) {
+          const donor = state.population.find(
+            (point) => point.candidateRef !== parent.candidateRef,
+          );
+          const ref = await propose(
+            parent,
+            donor
+              ? 'Transfer a complementary behavior supported by the other trace while preserving parent strengths.'
+              : 'Mutate the decision rule that caused the largest measured loss.',
+            donor ? [donor] : [],
+          );
+          if (ref && !pool.some((point) => point.candidateRef === ref))
+            pool.push(await measure(ref));
+        }
+        const fresh = await propose(
+          state.baseline,
+          'Explore a different tool or planning strategy from these attempts.',
+          pool,
+        );
+        if (fresh && !pool.some((point) => point.candidateRef === fresh))
+          pool.push(await measure(fresh));
+        state.population = pool.sort((a, b) => b.score - a.score).slice(0, 3);
+        state.best = state.population[0];
+        state.round++;
+        return false;
       });
+      if (stop) break;
     }
-    if (state.round >= ctx.config.rounds)
-      return { baseline: state.baseline, ...state.best };
-
-    // Preserve elites, vary the parent and inject a fresh lineage each generation.
-    const pool = state.population.slice();
-    for (const parent of state.population) {
-      const donor = state.population.find(
-        (point) => point.candidateRef !== parent.candidateRef,
-      );
-      const ref = await propose(
-        parent,
-        donor
-          ? 'Transfer a complementary behavior supported by the other trace while preserving parent strengths.'
-          : 'Mutate the decision rule that caused the largest measured loss.',
-        donor ? [donor] : [],
-      );
-      if (ref && !pool.some((point) => point.candidateRef === ref))
-        pool.push(await measure(ref));
-    }
-    const fresh = await propose(
-      state.baseline,
-      'Explore a different tool or planning strategy from these attempts.',
-      pool,
-    );
-    if (fresh && !pool.some((point) => point.candidateRef === fresh))
-      pool.push(await measure(fresh));
-    state.population = pool.sort((a, b) => b.score - a.score).slice(0, 3);
-    state.best = state.population[0];
-    state.round++;
-    return ctx.checkpoint('round-end', state);
+    return { baseline: state.baseline, ...state.best };
   },
 });

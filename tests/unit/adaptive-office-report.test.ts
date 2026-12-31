@@ -36,20 +36,19 @@ const directed: RunReceipt = {
   training: [
     { ids: ['t'], rewards: [0.5], measurement: 'mt', candidate: 'base' },
   ],
-  decisions: [
+  selected: 'base',
+  validations: [
     {
       ids: ['v1', 'v2'],
       rewards: [0, 0.5],
       measurement: 'mv',
       candidate: 'base',
-      incumbent: 'base',
     },
     {
       ids: ['v1', 'v2'],
       rewards: [0, 0],
       measurement: 'mv2',
       candidate: 'new',
-      incumbent: 'base',
     },
   ],
   test: { ids: ['h'], rewards: [1], measurement: 'mh', candidate: 'base' },
@@ -117,10 +116,19 @@ test('reports only G3 and separates activation from observed use', () => {
   assert.equal(used!.test?.meanReward, 1);
   assert.equal(used!.validation?.meanReward, 0.25);
   assert.equal(used!.validation?.denominator, 2);
+  const [lower] = summarizeG3(protocol, [
+    {
+      ...directed,
+      selected: 'new',
+      test: { ...directed.test!, candidate: 'new' },
+    },
+  ]).runs;
+  assert.equal(lower?.validation?.meanReward, 0);
+  assert.equal(lower?.protocolMatched, true);
   assert.equal(unchanged!.pluginChanges, 0);
   assert.equal(unchanged!.observedUse, 'unknown');
   for (const patch of [
-    { decisions: directed.decisions.slice(0, 1) },
+    { validations: directed.validations.slice(0, 1) },
     { protocol: 'substitute' },
     { test: { ...directed.test!, ids: ['v1'] } },
     { test: { ...directed.test!, candidate: 'new' } },
@@ -148,12 +156,12 @@ test('G3 manifest must be complete before any external requests', async () => {
       splits,
       dataset: { id: 'workbuddy-office', version: 'wb-bench-office-v1.0' },
       scoring: { rule: 'mean', metric: 'meanReward', range: [0, 1] },
-      acceptance: { rule: 'allow-ties' },
+      schedule: 'final',
     },
   };
   await assert.rejects(
     validateManifest(declaration, process.cwd()),
-    /selection/,
+    /schedule/,
   );
   splits.test = [...splits.train];
   await assert.rejects(validateManifest(declaration, process.cwd()), /split/);

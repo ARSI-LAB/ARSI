@@ -14,7 +14,7 @@
 
 import { useRevealSelection } from '../../../hooks/use-reveal-selection';
 import { HarnessAverage } from './harness-average';
-import { useRoundLabels } from '../experiment-view';
+import { useSessionLabels } from '../experiment-view';
 import React, { useMemo } from 'react';
 import {
   Bar,
@@ -70,7 +70,7 @@ export function ScorePlot({
   candidate?: string;
   id: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   const selection = useRoute();
   const selectedPanel = useRevealSelection(selection.point, {
     scroll: 'nearest',
@@ -155,7 +155,7 @@ export function ScorePlot({
   };
   const conditionLabel = (item: (typeof conditions)[number]): string => {
     const stage = conditionName(item);
-    const name = stage.startsWith('Round ')
+    const name = stage.startsWith('Session ')
       ? stage.split(' · ')[0]
       : stage === 'Validation'
         ? 'Validation set'
@@ -203,8 +203,8 @@ export function ScorePlot({
     rows.length > 0 && rows.every((row) => labels.harness(row.measurementRef));
   const barComparison = comparison || harnessComparison;
   const multipleHarnessRounds =
-    new Set(rows.map((row) => labels.harness(row.measurementRef)?.round)).size >
-    1;
+    new Set(rows.map((row) => labels.harness(row.measurementRef)?.session))
+      .size > 1;
   const finite = rows.filter((row) => row.value !== null);
   const domain: [number | 'auto', number | 'auto'] =
     group.unit === 'ratio' &&
@@ -434,7 +434,7 @@ export function ScorePlot({
           <div
             className="actions"
             role="group"
-            aria-label={labels.isHarness ? 'Round' : 'Evaluation stage'}
+            aria-label={labels.isHarness ? 'Session' : 'Evaluation stage'}
           >
             {labels.isHarness ? (
               <button

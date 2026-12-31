@@ -22,7 +22,7 @@ In `evaluator.yaml`, `evaluation.solver.config.runtime` selects **the program to
 
 ## Retry and replay with the same program
 
-A Recipe can embed the evaluation or reference a separate YAML file. Both forms use the [Solver's runtime rules](solver-matrix.md). Evaluator checks the runtime selection when ARSI loads the Recipe and resolves `latest` when ARSI first locks the experiment. ARSI saves the lock and passes it back to Evaluator on retry. Keep the original selection. If a required program or interpreter has changed, restore it or start a new experiment.
+A Recipe can embed the evaluation or reference a separate YAML file. Both forms use the [Solver's runtime rules](solver-matrix.md). Evaluator checks the runtime selection when ARSI loads the Recipe and resolves `latest` when ARSI first locks the experiment. On resume, ARSI sends the saved selection and lock to Evaluator for verification. You can resume by experiment ID without the original Recipe or evaluation file. The installation target stays fixed. If a required program or interpreter has changed, restore it or start a new experiment.
 
 To replay any candidate, move the complete export directory. Keep the generated release metadata in `evaluator.yaml` and include `runtime/` or `source/` when present. Provide the referenced credentials separately and follow any prerequisites in `runtime-requirements.json`. An ARSI retry can start a fresh evaluation with the same program. Evaluator's own `--resume` also checks whether the original run's dependencies can be reproduced and can reject a runtime marked `limited`.
 

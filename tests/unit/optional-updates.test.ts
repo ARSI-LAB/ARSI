@@ -20,12 +20,14 @@ import { stringify } from 'yaml';
 import { join } from 'node:path';
 import {
   memoryContract,
+  reflectionContract,
   type JsonObject,
   type OperationDefinition,
   type RuntimeContext,
 } from '../../src/contracts/index.js';
-import { object } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import { managerFixture as baseFixture } from '../helpers/manager-fixture.js';
+import { registerMemory, scriptedAgent } from '../helpers/memory-agent.js';
 
 function generator(
   execute: (input: JsonObject, ctx: RuntimeContext) => Promise<JsonObject>,
@@ -43,22 +45,18 @@ function generator(
   };
 }
 const memory: JsonObject = {
-  trigger: { on: 'loop', every: 1 },
+  trigger: { on: 'session-completed', every: 1 },
   implementation: { ref: 'test.memory' },
   evidence: { includeSteps: ['deliver'] },
 };
 function policy(settings: JsonObject): JsonObject {
   return {
     defaults: { memory: settings, reflection: false },
-    steps: [
-      {
-        id: 'rounds',
-        type: 'loop',
-        maxIterations: 3,
-        steps: [{ id: 'deliver', type: 'invoke', use: 'driver' }],
-      },
-    ],
-    output: {},
+    body: `
+      for (let i = 0; i < 3; i++) {
+        await ctx.session.run('search', () => ctx.step('deliver', () => ctx.invoke('driver', {})));
+      }
+      return {};`,
   };
 }
 async function managerFixture(
@@ -163,15 +161,13 @@ test('an evolution deadline permits the next step while the generator lease drai
         defaults: {
           memory: {
             ...memory,
-            trigger: { on: 'after-step', step: 'deliver' },
             budget: { timeoutSeconds: 1 },
           },
         },
-        steps: [
-          { id: 'deliver', type: 'invoke', use: 'driver' },
-          { id: 'next', type: 'invoke', use: 'driver' },
-        ],
-        output: {},
+        body: `
+          await ctx.session.run('search', () => ctx.step('deliver', () => ctx.invoke('driver', {})));
+          await ctx.step('next', () => ctx.invoke('driver', {}));
+          return {};`,
       },
     },
   );
@@ -184,7 +180,7 @@ test('an evolution deadline permits the next step while the generator lease drai
   assert.equal(object(result.evolution).memoryLibrary, 'default');
   // Policy completion can invoke Memory again, and the store does not order calls by time.
   const run = (await fixture.manager.facts.list('evolution-runs')).find(
-    (entry) => entry.triggerPath === 'steps/deliver',
+    (entry) => String(entry.stepPath).includes('@session-completed'),
   );
   assert.ok(typeof run?.callId === 'string');
   assert.equal(run.status, 'rejected');
@@ -210,9 +206,93 @@ test('Memory refuses a publication without a verified draft and leaves the exper
   const result = await fixture.run();
   assert.equal(result.status, 'succeeded');
   const attempts = await fixture.manager.facts.list('evolution-runs');
-  assert.equal(attempts.length, 3);
+  assert.equal(
+    attempts.filter((attempt) =>
+      String(attempt.stepPath).includes('@session-completed'),
+    ).length,
+    3,
+  );
+  assert.equal(
+    attempts.filter((attempt) =>
+      String(attempt.stepPath).includes('@policy-completed'),
+    ).length,
+    1,
+  );
   for (const attempt of attempts) {
     assert.equal(attempt.status, 'rejected');
     assert.match(String(attempt.reason), /Missing verified/);
   }
 });
+
+test('A review with an Agent requires room for the owner and its Agent before starting', async (t) => {
+  const f = await baseFixture(async () => ({ selected: true }), {
+    budget: { operations: 3 },
+    register: registerMemory,
+    bindings: { backend: { plugin: 'test.backend', config: {} } },
+    plugins: [
+      scriptedAgent(async () => {
+        throw new Error('Agent should not run');
+      }),
+    ],
+    policy: { defaults: { memory: true } },
+  });
+  t.after(f.dispose);
+  const result = await f.run();
+  assert.deepEqual(result.output, { selected: true });
+  assert.equal(object(result.usage).operations, 2);
+  const records = f.manager.records('test');
+  assert.equal(
+    (await records.list('calls')).some((c) => c.bindingId === '_memory'),
+    false,
+  );
+  const [run] = await records.list('evolution-runs');
+  assert.equal(run?.kind, 'memory');
+  assert.equal(run.status, 'skipped');
+  assert.match(string(run.reason), /budget/i);
+});
+
+for (const operations of [2, 3]) {
+  test(
+    'Reflection cannot consume unavailable operations or fail the delivered result at limit ' +
+      operations,
+    async (t) => {
+      let generated = 0;
+      const f = await baseFixture(async () => ({ selected: true }), {
+        budget: { operations },
+        reflection: { configFile: './reflection.yaml' },
+        policy: {
+          body: `return ctx.session.run('work',()=>ctx.invoke('driver',{}));`,
+        },
+        plugins: [
+          {
+            id: 'test.reflect',
+            contract: reflectionContract,
+            configSchema: { type: 'object' },
+            async create() {
+              return {
+                async execute(_input, ctx) {
+                  generated++;
+                  await ctx.charge('operations', 1);
+                  throw new Error('Unexpected charge');
+                },
+                async dispose() {},
+              };
+            },
+          },
+        ],
+      });
+      t.after(f.dispose);
+      await writeFile(
+        join(f.manager.rootDirectory, 'reflection.yaml'),
+        'trigger: {on: session-completed, every: 1}\nimplementation: {ref: test.reflect}\n',
+      );
+      const result = await f.run();
+      assert.deepEqual(result.output, { selected: true });
+      assert.equal(object(result.usage).operations, operations);
+      assert.equal(generated, operations - 2);
+      const [run] = await f.manager.records('test').list('evolution-runs');
+      assert.equal(run?.status, 'skipped');
+      assert.match(string(run.reason), /budget/i);
+    },
+  );
+}

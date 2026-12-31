@@ -41,7 +41,7 @@ test('parallel admission waits for the parent fallback, sibling checkpoint and o
     experimentId: 'test',
     path: 'steps/grade',
     bindingRef: 'binding',
-    revisionRef: null,
+    policyRevisionRef: null,
   };
   const sibling = dispatch.run(async () => {
     await once(finishSibling.signal, 'abort');

@@ -44,6 +44,7 @@ test('agent calls retain business ownership through nested agents without confus
       'root',
       'loop/0/remember',
     );
+    parent.sessionId = 'session-1';
     const agent = call('agent', 'agent.pi', 'parent', 'call-parent');
     const nested = call('nested', 'agent.pi', 'agent', 'call-agent');
     const labels = callLabels(nested, [parent, agent, nested]);
@@ -51,7 +52,7 @@ test('agent calls retain business ownership through nested agents without confus
       labels.title,
       `${component[0]!.toUpperCase()}${component.slice(1)}`,
     );
-    assert.equal(labels.round, 'Round 1');
+    assert.equal(labels.session, 'Session 1');
     assert.equal(labels.plugins, `${component}.agent → agent.pi`);
     assert.equal(labels.path, 'loop/0/remember');
     assert.equal(ownerCallId(nested, [parent, agent, nested]), 'parent');
@@ -65,7 +66,7 @@ test('agent calls retain business ownership through nested agents without confus
   assert.equal(ownerCallId(cycle, [cycle]), 'cycle');
 });
 
-test('call labels use bindings and verified evaluation stages, preserving Reflection trigger rounds', () => {
+test('call labels use bindings and verified evaluation stages, without inventing Sessions from a historical Reflection trigger', () => {
   const proposer = {
     ...call('p', 'proposer.agent', 'root', 'loop/1/renamed'),
     bindingId: 'invariantProposer',
@@ -89,7 +90,7 @@ test('call labels use bindings and verified evaluation stages, preserving Reflec
     callLabels(
       evaluator,
       [],
-      new Map([['e', { round: 'Round 2', variant: 'Invariant' }]]),
+      new Map([['e', { session: 'Session 2', variant: 'Invariant' }]]),
     ).title,
     'Evaluator · Inv',
   );
@@ -98,9 +99,9 @@ test('call labels use bindings and verified evaluation stages, preserving Reflec
     ...call('r', 'reflection.agent', 'root', 'reflection/id'),
     triggerPath: 'loop/3/renamed',
   };
-  assert.equal(callLabels(reflection, []).round, 'Round 4');
+  assert.equal(callLabels(reflection, []).session, null);
   assert.equal(
-    callLabels({ ...reflection, triggerPath: null }, []).round,
+    callLabels({ ...reflection, triggerPath: null }, []).session,
     null,
   );
 });
@@ -124,13 +125,14 @@ test('infra business bindings retain their role for agent-prefixed plugin IDs', 
   assert.equal(callLabels(proposer, [proposer]).title, 'Proposer');
 });
 
-test('a benchmark inherits its sampling round and candidate without losing its own role', () => {
+test('a benchmark inherits its sampling Session without losing its own role', () => {
   const sample = call(
     'call-sample',
     'measurement.infra-sampling',
     'root',
     'steps/exploration/iteration-1/evaluate_batch/iteration-0/evaluate',
   );
+  sample.sessionId = 'session-2';
   const benchmark = call(
     'call-bench',
     'evaluator.inferencebench',
@@ -138,6 +140,6 @@ test('a benchmark inherits its sampling round and candidate without losing its o
     sample.callId,
   );
   const labels = callLabels(benchmark, [sample, benchmark]);
-  assert.equal(labels.round, 'Round 2 · Candidate 1');
+  assert.equal(labels.session, 'Session 2');
   assert.equal(labels.title, 'Evaluator');
 });

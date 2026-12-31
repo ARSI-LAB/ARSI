@@ -174,7 +174,7 @@ test('Manager creates only invoked bindings, activates before admission, and iso
   }
 });
 
-test('retry loads the supplied Recipe path and preserves the experiment identity', async () => {
+test('retry preserves the original experiment identity even when supplied a renamed Recipe', async () => {
   for (const outcome of ['succeeded', 'failed', 'startup-failed']) {
     const lifecycle: {
       phase: string;
@@ -233,14 +233,8 @@ test('retry loads the supplied Recipe path and preserves the experiment identity
       });
       assert.equal(retried.status, 'succeeded');
       assert.equal(retried.id, id);
-      assert.equal(
-        retried.recipeId,
-        outcome === 'succeeded' ? 'test' : 'different-recipe',
-      );
-      assert.equal(
-        retried.recipePath,
-        outcome === 'succeeded' ? path : differentPath,
-      );
+      assert.equal(retried.recipeId, 'test');
+      assert.equal(retried.recipePath, path);
     } finally {
       await fixture.dispose();
     }
@@ -686,7 +680,7 @@ test('terminal persistence failure closes business admission and never publishes
   }
 });
 
-test('resume reuses committed calls without recreating their instances or replaying notifications', async () => {
+test('resume preserves initialization and resamples an uncheckpointed Strategy call', async () => {
   let service: RuntimeContext | undefined;
   let stop = true;
   const resumed: boolean[] = [];
@@ -740,7 +734,10 @@ test('resume reuses committed calls without recreating their instances or replay
     );
     assert.equal(result.status, 'succeeded');
     assert.deepEqual(resumed, [false]);
-    assert.deepEqual({ candidates, successes, executions }, before);
+    assert.deepEqual(
+      { candidates, successes, executions },
+      { ...before, executions: before.executions + 1 },
+    );
   } finally {
     await fixture.dispose();
   }

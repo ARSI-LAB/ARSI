@@ -1035,19 +1035,18 @@ test('separate process active and cleaning-up experiments block apply from any o
   const f = await fixture();
   const source = (path: string): string =>
     pathToFileURL(fileURLToPath(new URL(path, import.meta.url))).href;
-  const policy = join(f.project, 'policy.yaml'),
+  const policy = join(f.project, 'policy.ts'),
     recipe = join(f.project, 'recipe.yaml');
   await writeFile(
     policy,
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'controlled',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { worker: { contract: 'contract.controlled-worker' } },
-      output: {},
-      steps: [{ id: 'work', type: 'invoke', use: 'worker', with: {} }],
-    }),
+    'export default {...' +
+      JSON.stringify({
+        id: 'controlled',
+        input_schema: { type: 'object' },
+        output_schema: { type: 'object' },
+        require: { worker: { contract: 'contract.controlled-worker' } },
+      }) +
+      ',async run(ctx){return ctx.invoke("worker",{})}}',
   );
   await writeFile(
     recipe,
@@ -1074,7 +1073,7 @@ const registry = new Registry();
 const wait = (name) => { process.send(name); return new Promise(resolve => process.once('message', resolve)); };
 registry.registerOperation({ id: 'controlled.application', configSchema: {type:'object'}, contract: applicationContract, create: createEmptyApplication });
 registry.registerOperation({ id: 'controlled.worker', contract: defineContract({ id:'contract.controlled-worker',input_schema:{type:'object'},output_schema:{type:'object'} }),configSchema:{type:'object'},async create(){return {async execute(){await wait('running');return {}},async dispose(){await wait('cleanup')}}}});
-registry.registerPolicy('controlled',${JSON.stringify(policy)});
+registry.registerPolicy('controlled',${JSON.stringify(f.project)});
 const manager = new Manager({registry,rootDirectory:${JSON.stringify(f.project)},directory:${JSON.stringify(f.directory)}});
 await wait('ready');
 await manager.run(${JSON.stringify(recipe)},{id:'active-owner'}); await manager.dispose();await registry.dispose();`,
@@ -1260,19 +1259,18 @@ test('a fresh experiment loads and delivers resources explicitly applied from an
       };
     },
   });
-  const policy = join(f.project, 'policy.yaml'),
+  const policy = join(f.project, 'policy.ts'),
     recipe = join(f.project, 'recipe.yaml');
   await writeFile(
     policy,
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'fresh',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: { reader: { contract: contract.id } },
-      output: '${{ steps.read.output }}',
-      steps: [{ id: 'read', type: 'invoke', use: 'reader', with: {} }],
-    }),
+    'export default {...' +
+      JSON.stringify({
+        id: 'fresh',
+        input_schema: { type: 'object' },
+        output_schema: { type: 'object' },
+        require: { reader: { contract: contract.id } },
+      }) +
+      ',async run(ctx){return ctx.invoke("reader",{})}}',
   );
   await writeFile(
     recipe,
@@ -1293,7 +1291,7 @@ test('a fresh experiment loads and delivers resources explicitly applied from an
       budget: { operations: 10, elapsedWallMs: 10000 },
     }),
   );
-  registry.registerPolicy('fresh', policy);
+  registry.registerPolicy('fresh', f.project);
   await f.save('revision-delivered', [
     file(f.prefix + '/original.md', 'applied earlier instructions'),
   ]);

@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 Prepare separate Embedding-Concat and ReLU Recipes from a standalone Ascend C experiment. The kit keeps the recorded inputs, model, retrieval configuration, precision checks, evaluation timeouts and both full-call measurements. Each generated Recipe omits the top-level `budget` and the OpenCode Agent's `timeoutMs`. The Runtime still counts operations and evaluations.
 
-Each kernel gets three static attempts and ten metrics rounds in the reference export. The experiment Policy continues after no change, no new hypothesis or a plateau. A failed required profile can still end metrics search. The policy can profile one correct but rejected static candidate that is more than 5% slower than the incumbent. It also profiles each distinct, correct candidate rejected in the first nine metrics rounds so the next proposal can use the results.
+The kit uses the built-in TypeScript `policy.operator-search` with `fixedMetricsRounds: true`. Each kernel gets three static attempts and ten metrics rounds in the reference export. The experiment Policy continues after no change, no new hypothesis or a plateau. A failed required profile can still end metrics search. The policy can profile one correct but rejected static candidate that is more than 5% slower than the incumbent. It also profiles each distinct, correct candidate rejected in the first nine metrics rounds so the next proposal can use the results.
 
 ## Build the kit
 

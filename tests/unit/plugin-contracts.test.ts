@@ -147,10 +147,11 @@ test('Policy requirements resolve registered contract IDs and report unknown IDs
     input_schema: { type: 'object' },
     output_schema: { type: 'object' },
     require: { editor: { contract: proposerContract.id } },
-    steps: [],
-    output: {},
+    async run() {
+      return {};
+    },
   };
-  const policy = new Policy(definition, { contracts: registry });
+  const policy = Policy.fromStrategy(definition, 'policy.ts', registry);
   assert.deepEqual(policy.requirements.editor, proposerContract);
   const custom = { ...proposerContract, id: 'contract.custom-proposer' };
   registry.registerContract(custom);
@@ -158,9 +159,11 @@ test('Policy requirements resolve registered contract IDs and report unknown IDs
     ...definition,
     require: { editor: { contract: custom.id } },
   };
-  const customPolicy = new Policy(customDefinition, {
-    contracts: registry,
-  });
+  const customPolicy = Policy.fromStrategy(
+    customDefinition,
+    'policy.ts',
+    registry,
+  );
   assert.deepEqual(customPolicy.requirements.editor, custom);
   const otherRegistry = new Registry();
   t.after(() => otherRegistry.dispose());
@@ -170,25 +173,27 @@ test('Policy requirements resolve registered contract IDs and report unknown IDs
   });
   assert.notEqual(
     customPolicy.digest,
-    new Policy(customDefinition, { contracts: otherRegistry }).digest,
+    Policy.fromStrategy(customDefinition, 'policy.ts', otherRegistry).digest,
     'compiled identity includes the resolved contract contents',
   );
   assert.throws(
     () =>
-      new Policy(
+      Policy.fromStrategy(
         {
           ...definition,
           require: { editor: { contract: 'contract.unknown' } },
         },
-        { contracts: registry },
+        'policy.ts',
+        registry,
       ),
     /require.editor.*Unknown contract.*contract.unknown/,
   );
   assert.throws(
     () =>
-      new Policy(
+      Policy.fromStrategy(
         { ...definition, require: { editor: { contract: proposerContract } } },
-        { contracts: registry },
+        'policy.ts',
+        registry,
       ),
     /require.editor.contract.*string/,
   );

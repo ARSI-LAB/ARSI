@@ -1,12 +1,12 @@
 # Recipes, Target and baseline
 
-For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../assets/minimal/recipe-ts.yaml), [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
+For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../assets/minimal/recipe.yaml), [Policy](../assets/minimal/policy/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
 
 | Recipe field       | Shape                                                                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | schemaVersion, id  | `rsi.recipe/v1`, nonempty identity                                                                                                                                                   |
 | application        | `{ plugin, config }`                                                                                                                                                                 |
-| policy             | `{ id, config, input }` or `{ file: ./policy.ts }` with [explicit execution trust](typescript-policy.md)                                                                             |
+| policy             | `{ id, config, input }` or `{ path: ./policy }` for a [local Strategy](typescript-policy.md)                                                                                         |
 | bindings           | Binding name → `{ plugin?, config? }`                                                                                                                                                |
 | budget             | Numeric usage limits and durations                                                                                                                                                   |
 | watchdog           | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
@@ -14,14 +14,14 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 
 ## Memory and Reflection
 
-Omit each unrequested key in a new Recipe. YAML, TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+Omit each unrequested key in a new Recipe. TypeScript and Greedy shorthand inherit the Policy's Memory settings. When neither declares `memory`, a tool-capable Agent enables it by default. Agent-free Policies and text-only Pi workers do not enable it automatically. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
 memory: true
 reflection: true
 ```
 
-Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's inline settings or file without merging nested fields. Paths resolve relative to the declaring file. Enabling Reflection lets it evolve the Policy and its business plugins. Generated revisions can run with the experiment worker's permissions.
 
 Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
 
@@ -69,6 +69,6 @@ The baseline contains a plugin package with a JavaScript entry, a Cordis patch a
 
 Fields annotated `x-rsi-path: file|directory` resolve relative to their declaring Recipe or Policy file; names alone do not confer path behavior. Overrides retain origin per concrete schema path field, including fields inherited through recursive merges. Copy resources together and stay inside the host's resource bases.
 
-`agent.pi` config uses `model`, `base_url`, `api_key`; the key must be an environment reference such as `${MODEL_API_KEY}`, never a literal secret. `${MODEL_NAME}` differs from Policy `${{ config.name }}` expressions. Not every string supports environment substitution. See the complete [runtime evolution recipe](../assets/evolution/evolution-recipe.yaml).
+`agent.pi` config uses `model`, `base_url`, `api_key`; the key must be an environment reference such as `${MODEL_API_KEY}`, never a literal secret. Not every string supports environment substitution. See the complete [runtime evolution recipe](../assets/evolution/evolution-recipe.yaml).
 
 Set explicit `evaluationRuns`, `operations`, `elapsedWallMs`, `cleanupReserveMs`. Counts may be zero; durations are milliseconds and positive. Omitted limits are not zero. Include baseline calls, nested calls and calls from Memory and Reflection; rounds are not operation counts. `doctor` checks schemas, wiring and the prerequisites covered by each binding's `rsi/doctor` handler, including the DSH plugin lifecycle in temporary storage. Review each check's scope and any `unchecked` entries; a passing report does not establish experiment or benchmark success.

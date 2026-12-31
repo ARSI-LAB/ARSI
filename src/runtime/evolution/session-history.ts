@@ -20,6 +20,7 @@ import type {
 } from '../../contracts/index.js';
 import { object, string, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { strategySubmission } from '../policy/strategy-head.js';
 import { ExperimentFiles } from '../storage/experiments.js';
 import {
   candidateLinks,
@@ -97,6 +98,29 @@ function decisionSession(index: HistoryIndex, ids: string[]): JsonObject[] {
     : [];
 }
 
+function decisionSources(
+  index: HistoryIndex,
+  ids: string[],
+): string[] | undefined {
+  const paths = new Set<string>();
+  for (const id of ids) {
+    let call = index.calls.get(id);
+    const seen = new Set<string>();
+    while (
+      call &&
+      typeof call.parentCallId === 'string' &&
+      call.parentCallId !== 'root'
+    ) {
+      if (seen.has(call.parentCallId)) return;
+      seen.add(call.parentCallId);
+      call = index.calls.get(call.parentCallId);
+    }
+    if (typeof call?.path !== 'string') return;
+    paths.add(call.path);
+  }
+  return [...paths];
+}
+
 /** Build from compact receipts, even when an interrupted worker cannot run its own hooks. */
 export async function projectSessions(
   directory: string,
@@ -156,45 +180,63 @@ export async function projectSessions(
       links: [...input, ...output].map(factReference),
     });
   }
+  const head = history.state.get('checkpoints') ?? null;
   for (const run of history.runs.values()) {
-    if (
-      run.kind !== 'reflection' ||
-      run.status !== 'activated' ||
-      typeof run.reflectionRevisionRef !== 'string'
-    )
-      continue;
-    const revision = await facts.read('revisions', run.reflectionRevisionRef);
-    if (
-      revision.kind !== 'generated' ||
-      revision.experimentId !== experimentId ||
-      revision.evolutionId !== run.evolutionId
-    )
-      continue;
-    const linked = decisionSession(history, strings(run.callIds ?? []));
-    const target =
-      strings(revision.changedBindings ?? []).join(', ') || 'Policy';
+    if (run.kind !== 'reflection') continue;
+    const decision = strategySubmission(head, string(run.evolutionId));
+    let revisionRef: string;
+    let details: JsonObject;
+    if (decision?.status === 'activated') {
+      revisionRef = string(decision.revision);
+      details = {
+        target: 'Strategy',
+        reason: run.reason ?? null,
+        parentRef: decision.parent ?? null,
+        changes: decision.changes ?? [],
+      };
+    } else {
+      if (
+        run.status !== 'activated' ||
+        typeof run.reflectionRevisionRef !== 'string'
+      )
+        continue;
+      revisionRef = run.reflectionRevisionRef;
+      const revision = await facts.read('revisions', revisionRef);
+      if (
+        revision.kind !== 'generated' ||
+        revision.experimentId !== experimentId ||
+        revision.evolutionId !== run.evolutionId
+      )
+        continue;
+      details = {
+        target: strings(revision.changedBindings ?? []).join(', ') || 'Policy',
+        reason: revision.reason ?? null,
+        parentRef: revision.parentRef ?? null,
+        resourceRef: revision.resourceRef ?? null,
+        changes: revision.configChanges ?? {},
+      };
+    }
+    const primary = strings(run.callIds ?? []);
+    const sources = strings(run.includedCallIds ?? primary);
+    const linked = decisionSession(history, primary.length ? primary : sources);
+    // Session links are local. A decision can also describe results from earlier Sessions.
+    const paths = decisionSources(history, sources);
+    if (!paths) continue;
+    const data = object(
+      memoryProjection(
+        {
+          source: 'ReflectionMemory',
+          ...details,
+          text: preview([details.target!, details.reason!, revisionRef]),
+        },
+        'training',
+      ),
+    );
     add(
       sessionOf(linked.at(-1) ?? history.calls.get(String(run.callId)) ?? {}),
       {
-        ref: { type: 'revision', revisionRef: run.reflectionRevisionRef },
-        data: object(
-          memoryProjection(
-            {
-              source: 'ReflectionMemory',
-              target,
-              reason: revision.reason ?? null,
-              parentRef: revision.parentRef ?? null,
-              resourceRef: revision.resourceRef ?? null,
-              changes: revision.configChanges ?? {},
-              text: preview([
-                target,
-                revision.reason ?? null,
-                revision.ref ?? null,
-              ]),
-            },
-            'training',
-          ),
-        ),
+        ref: { type: 'revision', revisionRef },
+        data: { ...data, policySources: paths },
         links: linked.map(callReference),
       },
     );

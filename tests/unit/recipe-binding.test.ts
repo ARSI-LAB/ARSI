@@ -27,6 +27,7 @@ import { validate } from '../../src/shared/schema.js';
 import {
   applicationContract,
   iterativeProposerContract,
+  type JsonObject,
   type JsonSchema,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
@@ -134,7 +135,7 @@ test('Binding merges nested declarations before applying defaults and keeps leaf
   assert.notDeepEqual(saved.config, binding.config);
 });
 
-test('only inherited policy resource paths evaluate against the application, even with a shared source directory', async (t) => {
+test('Recipe data stays literal without evaluating expressions', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   register(registry, 'worker', {
@@ -151,7 +152,6 @@ test('only inherited policy resource paths evaluate against the application, eve
     name: 'worker',
     required: contract,
     registry,
-    application: { plugin: 'app', config: { path: './selected' } },
     defaults: {
       declaration: {
         plugin: 'worker',
@@ -169,7 +169,7 @@ test('only inherited policy resource paths evaluate against the application, eve
     },
   });
   assert.deepEqual(binding.config, {
-    inherited: resolve('selected'),
+    inherited: pathExpression,
     replaced: pathExpression,
     message: literal,
   });
@@ -238,7 +238,10 @@ test('Binding rejects incomplete, legacy, invalid and contract-mismatched declar
   );
 });
 
-async function recipeFixture(t: test.TestContext): Promise<{
+async function recipeFixture(
+  t: test.TestContext,
+  defaultOverrides: JsonObject = {},
+): Promise<{
   registry: Registry;
   directory: string;
   recipe: Record<string, unknown>;
@@ -273,15 +276,11 @@ async function recipeFixture(t: test.TestContext): Promise<{
     },
     additionalProperties: false,
   });
-  const policyPath = join(directory, 'policy.yaml');
   await writeFile(
-    policyPath,
-    stringify({
-      schemaVersion: 'rsi.policy/v1',
+    join(directory, 'policy.ts'),
+    `export default {
       id: 'policy.test',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      config_schema: {
+      configSchema: {
         type: 'object',
         properties: {
           rounds: { type: 'integer', default: 2 },
@@ -289,8 +288,8 @@ async function recipeFixture(t: test.TestContext): Promise<{
         },
         additionalProperties: false,
       },
-      require: { worker: { contract: contract.id } },
-      defaults: {
+      require: { worker: ${JSON.stringify(contract.id)} },
+      defaults: ${JSON.stringify({
         memory: false,
         reflection: false,
         bindings: {
@@ -301,12 +300,12 @@ async function recipeFixture(t: test.TestContext): Promise<{
             },
           },
         },
-      },
-      steps: [],
-      output: {},
-    }),
+        ...defaultOverrides,
+      })},
+      async run() { return {} },
+    };`,
   );
-  registry.registerPolicy('policy.test', policyPath);
+  registry.registerPolicy('policy.test', directory);
   return {
     registry,
     directory,
@@ -345,7 +344,7 @@ test('Recipe assembles registered definitions, prepares paths/defaults and prese
   assert.equal(recipe.application.pluginId, 'application.test');
   assert.deepEqual(recipe.bindings.worker.config, {
     nested: {
-      inherited: join(directory, 'inherited'),
+      inherited: join(recipe.policy.directory, 'inherited'),
       overridden: join(directory, 'new'),
     },
   });
@@ -419,7 +418,6 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   const directory = resolve('examples/harness/dsh-gepa');
   const recipe = await Recipe.load(join(directory, 'recipe.yaml'), registry);
   assert.equal(recipe.policy.id, 'policy.gepa');
-  assert.deepEqual(recipe.policy.toJSON().state, { evolution: {} });
   assert.equal(
     recipe.bindings.evolutionProposer!.pluginId,
     'proposer.pareto-evolution',
@@ -444,16 +442,18 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   assert.equal(recipe.memory?.categories, undefined);
   assert.deepEqual(
     recipe.memory?.observe.steps?.map((path) => path.split('/').at(-1)),
-    ['proposal', 'proposal_evaluation'],
+    [
+      'evaluate_parent',
+      'evaluate_merge_parent',
+      'propose',
+      'proposal_evaluation',
+    ],
   );
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.ok(recipe.memory?.consumers.includes('proposer'));
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.reflection?.config.agentRef, 'agent');
-  assert.deepEqual(recipe.reflection?.targets, {
-    proposer: { resources: ['/prompt'] },
-  });
   assert.equal(recipe.bindings.proposer!.config.maxModelCalls, undefined);
   assert.equal(recipe.bindings.agent!.config.maxTokens, undefined);
   for (const service of Object.values(
@@ -487,8 +487,9 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   };
   const sourcePath = join(directory, 'recipe.yaml');
   const custom = await Recipe.fromJSON(customRecipe, registry, { sourcePath });
-  assert.deepEqual(custom.reflection?.targets, {
-    proposer: { resources: ['/template'] },
+  assert.equal(custom.bindings.proposer.pluginId, 'proposer.custom-gepa');
+  assert.deepEqual(custom.bindings.proposer.config, {
+    template: recipe.bindings.proposer.config.prompt,
   });
   for (const field of [
     'evaluatorBinding',
@@ -575,7 +576,7 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   await readYaml(join(directory, 'baseline/plugins/office-base/package.json'));
 });
 
-test('Harness虏 uses the generic Reflection goal and limits evolution to its intended consumers and Proposer resources', async (t) => {
+test('Harness² uses the generic Reflection goal and separates Memory consumers', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -593,10 +594,6 @@ test('Harness虏 uses the generic Reflection goal and limits evolution to its in
     recipe.reflection?.goalFile,
     resolve('src/plugins/reflection-agent/goals/generic/prompt.md'),
   );
-  assert.deepEqual(recipe.reflection?.targets, {
-    invariantProposer: { resources: ['/prompt', '/skills/0'] },
-    domainProposer: { resources: ['/prompt', '/skills/0'] },
-  });
 });
 
 test('bundled Recipes preserve time budgets and optional token limits', async (t) => {
@@ -682,10 +679,7 @@ test('Gym GAIA Recipe separates train_full search from holdout promotion', async
   registry.registerOperation(reflectionDefinition);
   registry.registerOperation(metricSelectorDefinition);
   registry.registerOperation(gymDefinition);
-  registry.registerPolicy(
-    'policy.gym-rsi',
-    resolve('src/policies/gym-rsi/policy.yaml'),
-  );
+  registry.registerPolicy('policy.gym-rsi', resolve('src/policies/gym-rsi'));
   const recipe = await Recipe.load(
     resolve('examples/harness/dsh-gym-gaia/recipe.yaml'),
     registry,
@@ -725,6 +719,11 @@ test('Recipe rejects unknown bindings, invalid budgets, legacy fields and mismat
     { ...recipe, budget: { operations: 0.5 } },
     { ...recipe, budget: { cleanupReserveMs: 0 } },
     { ...recipe, policy: { ref: 'policy.test' } },
+    { ...recipe, policy: { file: './policy.yaml' } },
+    { ...recipe, policy: { file: './policy.ts' } },
+    { ...recipe, policy: { id: 'policy.test', path: '.' } },
+    { ...recipe, policy: { package: './package' } },
+    { ...recipe, permissions: { filesystem: true } },
     { ...recipe, application: { ref: 'application.test' } },
     { ...recipe, reflection: { enabled: true } },
   ]) {
@@ -744,7 +743,13 @@ test('Recipe rejects unknown bindings, invalid budgets, legacy fields and mismat
 });
 
 test('Recipe merges Reflection overrides and restores locked definitions after source files change', async (t) => {
-  const { registry, directory, recipe: raw } = await recipeFixture(t);
+  const {
+    registry,
+    directory,
+    recipe: raw,
+  } = await recipeFixture(t, {
+    reflection: { configFile: './unused-default.yaml' },
+  });
   registry.registerOperation({
     id: 'reflection.test',
     contract: reflectionContract,
@@ -757,21 +762,16 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
       throw new Error('Loading created Reflection generator');
     },
   });
-  const policyPath = registry.policy('policy.test');
-  const policy = await readYaml(policyPath);
-  object(policy.defaults).reflection = { configFile: './unused-default.yaml' };
   await writeFile(
     join(directory, 'reflection.yaml'),
     stringify({
-      trigger: { on: 'loop' },
+      trigger: { on: 'session-completed', every: 3 },
       evidence: { includeBindings: ['worker'] },
-      targets: { include: { worker: ['nested'] } },
       implementation: { ref: 'reflection.test' },
       goal: './goal.md',
       budget: { timeoutSeconds: 5 },
     }),
   );
-  await writeFile(policyPath, stringify(policy));
   await writeFile(join(directory, 'inherited'), 'Inherited resource');
   await writeFile(join(directory, 'new'), 'Overridden resource');
   await writeFile(
@@ -788,7 +788,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   );
   const recipe = await Recipe.load(recipePath, registry);
   assert.deepEqual(recipe.reflection?.trigger, {
-    on: 'loop',
+    on: 'session-completed',
     every: 3,
   });
   assert.equal(recipe.reflection?.goal, 'Improve the selected resources.');
@@ -798,7 +798,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
     object(recipe.toJSON().reflection).configFile,
     './reflection.yaml',
   );
-  await writeFile(policyPath, 'invalid changed Policy');
+  await writeFile(join(directory, 'policy.ts'), 'invalid changed Policy');
   await rm(join(directory, 'goal.md'));
   const restored = await Recipe.fromJSON(recipe.toJSON(), registry, {
     sourcePath: recipePath,
@@ -833,12 +833,14 @@ test('Recipe rejects model call limits in Memory and Reflection config files', a
   }
 });
 
-test('Recipe rejects missing bindings and unavailable input roots during assembly', async (t) => {
-  const { registry, directory, recipe: raw } = await recipeFixture(t);
-  const policyPath = registry.policy('policy.test');
-  const policy = await readYaml(policyPath);
-  delete object(object(policy.defaults).bindings).worker;
-  await writeFile(policyPath, stringify(policy));
+test('Recipe rejects missing bindings and keeps user-supplied string input literal', async (t) => {
+  const {
+    registry,
+    directory,
+    recipe: raw,
+  } = await recipeFixture(t, {
+    bindings: {},
+  });
   const path = join(directory, 'recipe.yaml');
   await writeFile(path, stringify({ ...raw, bindings: {} }));
   await assert.rejects(Recipe.load(path, registry), /Binding worker.*plugin/);
@@ -850,7 +852,8 @@ test('Recipe rejects missing bindings and unavailable input roots during assembl
       policy: { id: 'policy.test', input: { early: '${{ state.missing }}' } },
     }),
   );
-  await assert.rejects(Recipe.load(path, registry), /state/);
+  const literal = await Recipe.load(path, registry);
+  assert.equal(literal.policyInput.early, '${{ state.missing }}');
 });
 
 for (const keyword of ['oneOf', 'anyOf']) {
@@ -893,20 +896,18 @@ for (const keyword of ['oneOf', 'anyOf']) {
         },
       },
     });
-    const expression = '${{ application.config.path }}';
     const load = (path: string, override: Record<string, string> = {}) =>
       Binding.resolve({
         name: 'worker',
         registry,
         required: contract,
-        application: { plugin: 'app', config: { path } },
         defaults: {
           directory: resolve('policy'),
           declaration: {
             plugin: 'worker',
             config: {
-              source: { value: expression, kind: 'file' },
-              resources: [expression, false],
+              source: { value: path, kind: 'file' },
+              resources: [path, false],
             },
           },
         },
@@ -921,7 +922,7 @@ for (const keyword of ['oneOf', 'anyOf']) {
     });
     assert.deepEqual(load('./manifest.json', { kind: 'text' }).source, {
       kind: 'text',
-      value: expression,
+      value: './manifest.json',
     });
     assert.deepEqual(
       load('./manifest.json', { value: './override.json' }).source,

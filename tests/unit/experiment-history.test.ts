@@ -53,7 +53,7 @@ import { createRuntime } from '../../src/runtime/context.js';
 import { createServer } from '../../src/entries/web/server.js';
 import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
-import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
+import { StrategyHead } from '../../src/runtime/policy/strategy-head.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { loadRecords } from '../../src/entries/web/analysis/records.js';
@@ -889,79 +889,30 @@ test('detached call inputs protect SDK errors and missing artifacts cannot trigg
   assert.equal(attempts[0].error, 'Rejected [REDACTED]');
 });
 
-test('policy checkpoints keep the exact producing attempt across retries and cold recovery', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
-  const checkpoints = new PolicyCheckpoints(files, 'one');
-  const path = 'steps/propose';
-  const receipt = { ...call, path, parentCallId: 'root' };
-  const output = { text: 'initial-output-' + 'x'.repeat(5000) };
-  const value = { result: { kind: 'completed', output }, patch: { count: 1 } };
-  const step = { identity: 'policy', kind: 'step' as const, path, value };
-  await files.commitAttempt(receipt, { type: 'attempt.started' });
-  await files.commitAttempt(receipt, {
-    type: 'attempt.finished',
-    patch: { status: 'succeeded', output },
-  });
-  await checkpoints.append(step);
-  const dir = join(files.directory, 'runtime/checkpoints/entries');
-  const persisted = await readFile(join(dir, 'one.0.json'), 'utf8');
-  assert.ok(!persisted.includes('initial-output-'));
-  assert.ok(persisted.includes(receipt.callId));
-  const retry = { ...receipt, attemptId: 'retry' };
-  await files.commitAttempt(retry, { type: 'attempt.started' });
-  await files.commitAttempt(retry, {
-    type: 'attempt.finished',
-    patch: { status: 'succeeded', output: { text: 'new' } },
-  });
-  const cold = new ExperimentStore(root).forExperiment('one');
-  const restored = await new PolicyCheckpoints(cold, 'one').restore();
-  assert.deepEqual(restored?.journal, { [path]: value });
-  assert.deepEqual((await cold.list('checkpoint-entries'))[0].value, value);
-  const artifact = await artifacts.putJson(output);
-  await rm(
-    join(artifacts.directory, artifact.slice('artifact:'.length) + '.json'),
-  );
-  await assert.rejects(
-    new PolicyCheckpoints(cold, 'one').restore(),
-    /Missing committed output artifact/,
-  );
-});
-
-test('policy recovery keeps inline step state separate from call output references', async (t) => {
+test('a cold Strategy head keeps committed JSON independent of later calls and drafts', async (t) => {
   const { files, root } = await workspace(t);
-  const path = 'steps/propose';
-  const receipt = { ...call, path, parentCallId: 'root', attemptId: 'second' };
-  const output = { candidateRef: 'chosen' };
-  await files.commitAttempt(receipt, { type: 'attempt.started' });
-  await files.commitAttempt(receipt, {
-    type: 'attempt.finished',
-    patch: { status: 'succeeded', output },
+  const head = await StrategyHead.open(files, 'one');
+  const state = { record: 'payload'.repeat(4000) };
+  const active = {
+    revision: 'r0',
+    state,
+    bindings: {},
+    delivered: ['initialize', 'call-1'],
+    completed: 1,
+  };
+  await head.save(active);
+  await head.submit({
+    parent: 'r0',
+    id: 'check',
+    revision: 'r1',
+    sourceRef: 'r1.json',
   });
-  const checkpoints = new PolicyCheckpoints(files, 'one');
-  const value = { result: { kind: 'completed', output }, patch: {} };
-  await checkpoints.append({ identity: 'policy', kind: 'step', path, value });
-  await checkpoints.append({
-    identity: 'policy',
-    kind: 'step',
-    path: 'steps/save',
-    value,
-  });
-  const dir = join(files.directory, 'runtime/checkpoints/entries');
-  const entry = join(dir, 'one.0.json');
-  const persisted = await readFile(entry, 'utf8');
-  assert.ok(persisted.includes('propose-second'));
-  assert.ok(!persisted.includes('chosen'));
-  const cold = new ExperimentStore(root).forExperiment('one');
-  const restored = await new PolicyCheckpoints(cold, 'one').restore();
-  assert.deepEqual(restored?.journal, { [path]: value, 'steps/save': value });
-  await writeFile(
-    entry,
-    persisted.replace('propose-second', 'unknown-attempt'),
+  const cold = await StrategyHead.open(
+    new ExperimentStore(root).forExperiment('one'),
+    'one',
   );
-  await assert.rejects(
-    new PolicyCheckpoints(cold, 'one').restore(),
-    /checkpoint.*attempt/i,
-  );
+  assert.deepEqual(cold.active, active);
+  assert.equal(cold.pending?.revision, 'r1');
 });
 
 test('a broken head is isolated in the Dashboard and still blocks strict reads and writes', async (t) => {
@@ -1078,7 +1029,10 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
     manager.directory,
   );
   assert.deepEqual(await manager.snapshots('memory').list('test'), []);
-  assert.deepEqual(await manager.snapshots('reflection').list('test'), []);
+  const revisions = await manager.snapshots('reflection').list('test');
+  assert.equal(revisions.length, 1);
+  assert.equal(revisions[0]?.initial, true);
+  assert.equal(revisions[0]?.active, true);
   assert.equal(
     (await queries.experiments()).items.find((item) => item.id === 'sibling')
       ?.status,

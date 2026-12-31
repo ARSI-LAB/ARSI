@@ -79,22 +79,17 @@ export function register(registry) {
   registry.registerOperation(customDefinition);
   registry.registerOperation({...customDefinition,id:'proposer.no-doctor', async create(){return inactive;}});
   registry.registerOperation({id:'application.custom',contract:applicationContract,configSchema:{type:'object'},async create(){return inactive;}});
-  registry.registerPolicy('policy.custom-doctor', ${JSON.stringify(join(root, 'policy.json'))});
+  registry.registerPolicy('policy.custom-doctor', ${JSON.stringify(root)});
 }
 `,
   );
-  const input = join(root, 'input.txt');
-  await writeFile(input, 'ready');
   await writeFile(
-    join(root, 'policy.json'),
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
+    join(root, 'policy.ts'),
+    `export default {
       id: 'policy.custom-doctor',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
       require: {
-        custom: { contract: 'contract.proposer' },
-        independent: { contract: 'contract.selector-metrics' },
+        custom: 'contract.proposer',
+        independent: 'contract.selector-metrics',
       },
       defaults: {
         bindings: {
@@ -108,10 +103,11 @@ export function register(registry) {
           },
         },
       },
-      steps: [],
-      output: {},
-    }),
+      async run() { return {} },
+    };`,
   );
+  const input = join(root, 'input.txt');
+  await writeFile(input, 'ready');
   const data = {
     schemaVersion: 'rsi.recipe/v1',
     id: 'custom-doctor',

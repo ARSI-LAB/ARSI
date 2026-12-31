@@ -69,7 +69,43 @@ test('doctor probes return data only after successful completion and keep report
   assert.match(failed.check.reason ?? '', /missing input/);
 });
 
-async function fixture(): Promise<{
+async function writePolicy(
+  root: string,
+  requirements: Record<string, string>,
+): Promise<void> {
+  await writeFile(
+    join(root, 'strategy/policy.ts'),
+    `export default {
+      id: 'test.doctor',
+      configSchema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: { limit: { type: 'integer', minimum: 1 } },
+      },
+      require: {
+        left: 'contract.selector-metrics',
+        right: 'contract.selector-metrics',
+        ...${JSON.stringify(requirements)},
+      },
+      defaults: {
+        memory: false,
+        bindings: {
+          left: {
+            plugin: 'selector.metric',
+            config: { metric: 'score', direction: 'maximize' },
+          },
+          right: {
+            plugin: 'selector.metric',
+            config: { metric: 'cost', direction: 'minimize' },
+          },
+        },
+      },
+      async run() { throw new Error('Unexpected execution') },
+    };`,
+  );
+}
+
+async function fixture(requirements: Record<string, string> = {}): Promise<{
   runtime: Runtime;
   root: string;
   path: string;
@@ -122,36 +158,9 @@ async function fixture(): Promise<{
       };
     },
   });
-  const policy = join(root, 'policy.yaml');
-  await writeFile(
-    policy,
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'test.doctor',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: {
-        left: { contract: 'contract.selector-metrics' },
-        right: { contract: 'contract.selector-metrics' },
-      },
-      defaults: {
-        memory: false,
-        bindings: {
-          left: {
-            plugin: 'selector.metric',
-            config: { metric: 'score', direction: 'maximize' },
-          },
-          right: {
-            plugin: 'selector.metric',
-            config: { metric: 'cost', direction: 'minimize' },
-          },
-        },
-      },
-      steps: [],
-      output: {},
-    }),
-  );
-  runtime.registry.registerPolicy('test.doctor', policy);
+  await mkdir(join(root, 'strategy'));
+  await writePolicy(root, requirements);
+  runtime.registry.registerPolicy('test.doctor', join(root, 'strategy'));
   const path = join(root, 'recipe.yaml');
   await writeFile(
     path,
@@ -276,7 +285,7 @@ test('an initialization failure belongs to its binding and doctor disposes live 
 test('a rejected Target path skips the Application factory and still probes other bindings', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
-  const target = join(f.root, 'invalid-target');
+  const target = join(f.root, 'strategy', 'invalid-target');
   if (process.platform === 'win32') await mkdir(target);
   else await promisify(execFile)('mkfifo', [target]);
 
@@ -317,6 +326,36 @@ test('a rejected Target path skips the Application factory and still probes othe
   verifyReport(report);
 });
 
+test('Doctor isolates an overlapping baseline from Strategy includes and normal execution rejects it', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  object(recipe.application).config = { baseline: f.root };
+  recipe.policy = { path: './strategy', include: ['../config.json'] };
+  // This baseline file would fail parsing if it entered the temporary Strategy.
+  await writeFile(join(f.root, 'config.json'), '{');
+  await writeFile(f.path, JSON.stringify(recipe));
+  const { checks } = await doctorRecipe(f.runtime, f.path);
+  const failed = checks.filter(({ status }) => status === 'failed');
+  assert.deepEqual(
+    failed.map(({ id }) => id),
+    ['application.resource.baseline'],
+  );
+  assert.match(failed[0]?.reason ?? '', /Strategy directory/);
+  assert.equal(
+    checks.find(({ id }) => id === 'application.plugin')?.status,
+    'unchecked',
+  );
+  assert.equal(
+    checks.find(({ id }) => id === 'left.configuration')?.status,
+    'passed',
+  );
+  await assert.rejects(
+    f.runtime.manager.run(f.path, { id: 'overlap' }),
+    /Application resources cannot contain the Strategy directory/,
+  );
+});
+
 test('doctor checks effective per-binding overrides and reports uncovered implementations without experiments', async () => {
   const f = await fixture();
   try {
@@ -344,7 +383,7 @@ test('doctor checks effective per-binding overrides and reports uncovered implem
       /test.application/,
     );
     assert.deepEqual(await f.runtime.manager.list(), []);
-    assert.deepEqual(await readdir(f.root), ['policy.yaml', 'recipe.yaml']);
+    assert.deepEqual(await readdir(f.root), ['recipe.yaml', 'strategy']);
     verifyReport(report);
   } finally {
     await f.dispose();
@@ -433,17 +472,13 @@ test('read-only Memory checks the library without probing an unused fallback mod
 });
 
 test('doctor accepts native tools for read-only Memory and a separate Dreaming binding', async (t) => {
-  const f = await fixture();
+  const f = await fixture({ agent: 'contract.agent' });
   t.after(f.dispose);
   f.doctors({
     'agent.dsh': () => [],
     'agent.opencode': () => [],
     'agent.pi': () => [],
   });
-  const policyPath = join(f.root, 'policy.yaml');
-  const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
-  object(policy.require).agent = { contract: 'contract.agent' };
-  await writeFile(policyPath, JSON.stringify(policy));
   const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
   const bindings = object(recipe.bindings);
   const failures = async () => {
@@ -461,8 +496,10 @@ test('doctor accepts native tools for read-only Memory and a separate Dreaming b
     bindings.agent = { plugin };
     assert.deepEqual(await failures(), []);
   }
-  object(policy.require).reviewer = { contract: 'contract.agent' };
-  await writeFile(policyPath, JSON.stringify(policy));
+  await writePolicy(f.root, {
+    agent: 'contract.agent',
+    reviewer: 'contract.agent',
+  });
   bindings.reviewer = { plugin: 'agent.pi' };
   const implementation = { config: { agentRef: 'reviewer' } };
   await writeFile(
@@ -482,14 +519,9 @@ test('doctor accepts native tools for read-only Memory and a separate Dreaming b
 });
 
 test('doctor stops a binding at its first invalid reference and continues other bindings', async (t) => {
-  const f = await fixture();
+  const f = await fixture({ agent: 'contract.agent' });
   t.after(f.dispose);
   f.doctors({ 'agent.pi': () => [] });
-  const policyPath = join(f.root, 'policy.yaml');
-  const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
-  object(policy.require).agent = { contract: 'contract.agent' };
-  await writeFile(policyPath, JSON.stringify(policy));
-
   const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
   object(recipe.bindings).agent = { plugin: 'agent.pi' };
   const application = object(recipe.application);
@@ -743,16 +775,14 @@ test('doctor and run reject invalid inference URL paths when loading the Recipe'
 });
 
 test('agent editor doctor uses declared path failures and still checks skill contents', async (t) => {
-  const f = await fixture();
+  const f = await fixture({
+    agent: 'contract.agent',
+    editor: 'contract.proposer',
+  });
   t.after(f.dispose);
   f.doctors({ 'agent.pi': () => [] });
   await writeFile(join(f.root, 'prompt.md'), 'Instructions.');
   await mkdir(join(f.root, 'skill'));
-  const policyPath = join(f.root, 'policy.yaml');
-  const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
-  object(policy.require).agent = { contract: 'contract.agent' };
-  object(policy.require).editor = { contract: 'contract.proposer' };
-  await writeFile(policyPath, JSON.stringify(policy));
   const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
   const bindings = object(recipe.bindings);
   bindings.agent = { plugin: 'agent.pi' };
@@ -807,14 +837,6 @@ test('doctor retains Recipe schema, Policy, binding, budget and Reflection valid
   const f = await fixture();
   try {
     const original = object(JSON.parse(await readFile(f.path, 'utf8')));
-    const policyPath = join(f.root, 'policy.yaml');
-    const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
-    policy.config_schema = {
-      type: 'object',
-      additionalProperties: false,
-      properties: { limit: { type: 'integer', minimum: 1 } },
-    };
-    await writeFile(policyPath, JSON.stringify(policy));
     const invalid: {
       name: string;
       change(recipe: JsonObject): void;

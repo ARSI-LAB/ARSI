@@ -12,17 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { type PluginTargets, pluginTargetsSchema } from './plugin-evolution.js';
 import type { JsonObject } from './json.js';
 
 export const runtimeEvolutionKinds = ['memory', 'reflection'] as const;
 export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
-const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'policy-completed' | 'loop' | (typeof stepTriggers)[number];
+  on: 'policy-completed' | 'coordination' | 'session-completed';
   every: number;
-  step?: string;
 };
 export type RuntimeEvolutionBudget = {
   timeoutSeconds?: number;
@@ -77,9 +74,8 @@ export type MemoryConfiguration = Omit<
   categories?: string[];
   dreaming?: boolean;
   trigger?: {
-    on?: 'policy-completed' | 'loop' | 'after-step';
+    on?: 'policy-completed' | 'session-completed';
     every?: number;
-    step?: string;
   };
   budget?: { timeoutSeconds?: number; evidenceBytes?: number; tokens?: number };
   evidence?: EvidenceDeclaration & {
@@ -88,68 +84,10 @@ export type MemoryConfiguration = Omit<
   };
   targets?: { include?: string[]; exclude?: string[] };
 };
-export type ResourceSelection = Record<string, string[] | '*'>;
-export type ReflectionParameterRules = Record<string, JsonObject>;
-
-/** Scalar assertions only. Defaults and resource annotations belong to the plugin. */
-export const reflectionParameterKeywords = [
-  'type',
-  'enum',
-  'const',
-  'minimum',
-  'maximum',
-  'exclusiveMinimum',
-  'exclusiveMaximum',
-  'multipleOf',
-  'minLength',
-  'maxLength',
-  'pattern',
-];
-export const reflectionParameterRulesSchema = {
-  type: 'object',
-  minProperties: 1,
-  propertyNames: { pattern: '^/' },
-  additionalProperties: {
-    type: 'object',
-    propertyNames: { enum: reflectionParameterKeywords },
-    allOf: [{ $ref: 'http://json-schema.org/draft-07/schema#' }],
-  },
-};
-type ParameterSelection = Record<string, ReflectionParameterRules>;
-export type StrategyPermissions = {
-  policy?: true;
-  state?: true;
-  triggers?: RuntimeEvolutionKind[];
-};
-export const strategyPermissionFields = {
-  policy: { const: true },
-  state: { const: true },
-  triggers: {
-    type: 'array',
-    minItems: 1,
-    uniqueItems: true,
-    items: { enum: ['memory', 'reflection'] },
-  },
-};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
   goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
-  targets?: StrategyPermissions & {
-    plugins?: PluginTargets;
-    config?: '*' | Record<string, string[]>;
-    include?: ResourceSelection;
-    exclude?: ResourceSelection;
-    parameters?: ParameterSelection;
-  };
 };
-
-export const reflectionConfigPathsSchema = {
-  type: 'array',
-  minItems: 1,
-  uniqueItems: true,
-  items: { type: 'string', pattern: '^/' },
-};
-
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
 export const runtimeEvolutionNames = {
   type: 'array',
@@ -174,14 +112,10 @@ export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop', 'policy-completed', ...stepTriggers],
+      enum: ['coordination', 'session-completed', 'policy-completed'],
     },
     every: positive,
-    step: name,
   },
-  if: { required: ['on'], properties: { on: { enum: [...stepTriggers] } } },
-  then: { required: ['step'] },
-  else: { not: { required: ['step'] } },
   additionalProperties: false,
 };
 export const runtimeEvolutionDeclarationSchema: JsonObject = {
@@ -209,20 +143,6 @@ const common = {
 export function runtimeEvolutionFileSchema(
   kind: RuntimeEvolutionKind,
 ): JsonObject {
-  const resources: JsonObject = {
-    type: 'object',
-    additionalProperties: {
-      oneOf: [
-        { const: '*' },
-        { const: ['*'] },
-        {
-          ...runtimeEvolutionNames,
-          minItems: 1,
-          items: { ...name, not: { const: '*' } },
-        },
-      ],
-    },
-  };
   return {
     type: 'object',
     additionalProperties: false,
@@ -233,6 +153,14 @@ export function runtimeEvolutionFileSchema(
       ...common,
       ...(kind === 'memory'
         ? {
+            targets: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                include: runtimeEvolutionNames,
+                exclude: runtimeEvolutionNames,
+              },
+            },
             library: name,
             shared: name,
             sharedBranch: name,
@@ -240,7 +168,9 @@ export function runtimeEvolutionFileSchema(
               ...runtimeEvolutionTriggerSchema,
               properties: {
                 ...runtimeEvolutionTriggerSchema.properties,
-                on: { enum: ['policy-completed', 'loop', 'after-step'] },
+                on: {
+                  enum: ['policy-completed', 'session-completed'],
+                },
               },
             },
             budget: {
@@ -282,49 +212,6 @@ export function runtimeEvolutionFileSchema(
           config: { type: 'object' },
         },
         additionalProperties: false,
-      },
-      targets: {
-        type: 'object',
-        additionalProperties: false,
-        ...(kind === 'memory'
-          ? {
-              properties: {
-                include: runtimeEvolutionNames,
-                exclude: runtimeEvolutionNames,
-              },
-            }
-          : {
-              anyOf: [
-                { required: ['include'] },
-                { required: ['plugins'] },
-                { required: ['parameters'] },
-                { required: ['config'] },
-                ...Object.keys(strategyPermissionFields).map((key) => ({
-                  required: [key],
-                })),
-              ],
-              properties: {
-                ...strategyPermissionFields,
-                plugins: pluginTargetsSchema,
-                config: {
-                  oneOf: [
-                    { const: '*' },
-                    {
-                      type: 'object',
-                      minProperties: 1,
-                      additionalProperties: reflectionConfigPathsSchema,
-                    },
-                  ],
-                },
-                include: { ...resources, minProperties: 1 },
-                exclude: resources,
-                parameters: {
-                  type: 'object',
-                  minProperties: 1,
-                  additionalProperties: reflectionParameterRulesSchema,
-                },
-              },
-            }),
       },
     },
   };

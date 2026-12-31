@@ -15,6 +15,7 @@
 import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { bundledMetadata } from './catalog.js';
 import starters from '../../../skills/arsi/assets/recipes.json' with { type: 'json' };
 import type { JsonObject } from '../../contracts/json.js';
 import { object, string } from '../../shared/json.js';
@@ -25,10 +26,11 @@ const assets = fileURLToPath(
 );
 
 async function templates() {
+  const metadata = await bundledMetadata('templates');
   return Promise.all(
-    starters.map(async ({ pack, file, policyFile }) => {
+    starters.map(async ({ pack, file }) => {
       const recipe = await readYaml(join(assets, pack, file));
-      const policy = await readYaml(join(assets, pack, policyFile));
+      const policy = object(metadata[string(recipe.id)]);
       if (object(recipe.policy).id !== policy.id)
         throw new Error('Mismatched bundled Policy for ' + file);
       const pluginDirs = ['extension'];

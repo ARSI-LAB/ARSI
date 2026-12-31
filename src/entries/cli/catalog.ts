@@ -12,21 +12,60 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { readFile } from 'node:fs/promises';
+import { findPackageJSON } from 'node:module';
+import { dirname, join } from 'node:path';
+import { builtinPolicies } from '../../runtime/builtin-policies.js';
 import type { JsonObject } from '../../contracts/index.js';
 import type { Registry } from '../../runtime/registry/index.js';
-import { Policy } from '../../runtime/policy/index.js';
+import { object, string } from '../../shared/json.js';
+
+/** Discovery must not import or inspect registered Strategy sources. */
+export async function bundledMetadata(
+  kind: 'policies' | 'templates',
+): Promise<JsonObject> {
+  const manifest = findPackageJSON(import.meta.url);
+  if (!manifest) throw new Error('Missing RSI package manifest');
+  const file = join(dirname(manifest), 'dist/policy-catalog.json');
+  return object(object(JSON.parse(await readFile(file, 'utf8')))[kind]);
+}
 
 /** Compatibility denotes declared contract slots, not measured task suitability. */
 export async function describeCatalog(
   registry: Registry,
 ): Promise<{ plugins: JsonObject[]; policies: JsonObject[] }> {
   const catalog = registry.catalog();
-  const policies = await Promise.all(
-    catalog.policies.map(async (id) => ({
+  const metadata = await bundledMetadata('policies');
+  const policies = catalog.policies.map((id): JsonObject => {
+    if (builtinPolicies.get(registry.policy(id))?.id !== id) return { id };
+    const policy = object(metadata[id]);
+    const requirements = object(policy.require);
+    return {
       id,
-      policy: await Policy.load(registry.policy(id), registry),
-    })),
-  );
+      description: policy.description ?? null,
+      input_schema: policy.input_schema,
+      defaultedInputs: Object.keys(object(policy.input)),
+      output_schema: policy.output_schema,
+      config_schema: policy.config_schema,
+      require: Object.fromEntries(
+        Object.entries(requirements).map(([binding, raw]) => {
+          const declaration = object(raw);
+          const contract = string(declaration.contract);
+          return [
+            binding,
+            {
+              ...declaration,
+              contract,
+              plugins: catalog.plugins.filter(
+                (id) => registry.get(id).contract.id === contract,
+              ),
+            },
+          ];
+        }),
+      ),
+      defaults: policy.defaults,
+    };
+  });
   return {
     plugins: catalog.plugins.map((id) => {
       const plugin = registry.get(id);
@@ -37,38 +76,13 @@ export async function describeCatalog(
         input_schema: plugin.contract.input_schema,
         output_schema: plugin.contract.output_schema,
         config_schema: plugin.configSchema,
-        compatiblePolicies: policies.flatMap(({ id, policy }) =>
-          Object.entries(policy.requirements)
-            .filter(([, contract]) => contract.id === plugin.contract.id)
-            .map(([binding]) => ({ policy: id, binding })),
+        compatiblePolicies: policies.flatMap((policy) =>
+          Object.entries(object(policy.require ?? {}))
+            .filter(([, slot]) => object(slot).contract === plugin.contract.id)
+            .map(([binding]) => ({ policy: policy.id, binding })),
         ),
       };
     }),
-    policies: policies.map(({ id, policy }) => ({
-      id,
-      description: policy.description ?? null,
-      input_schema: policy.inputSchema,
-      defaultedInputs: Object.keys(policy.inputDefaults),
-      output_schema: policy.outputSchema,
-      config_schema: policy.configSchema ?? {
-        type: 'object',
-        additionalProperties: false,
-      },
-      require: Object.fromEntries(
-        Object.entries(policy.requirements).map(([binding, contract]) => [
-          binding,
-          {
-            contract: contract.id,
-            ...(Object.hasOwn(policy.bindingSchemas, binding) && {
-              binding_schema: policy.bindingSchemas[binding],
-            }),
-            plugins: catalog.plugins.filter(
-              (id) => registry.get(id).contract.id === contract.id,
-            ),
-          },
-        ]),
-      ),
-      defaults: policy.defaults,
-    })),
+    policies,
   };
 }

@@ -94,6 +94,7 @@ export async function selectEvidenceWindow(
         ref: options.priorRef,
         callCount: Number(saved.callCount),
         callIds: strings(saved.callIds),
+        includedCallIds: strings(saved.includedCallIds ?? saved.callIds),
       },
     };
   }
@@ -142,6 +143,9 @@ export async function selectEvidenceWindow(
         ref: [...refs][0]!,
         callCount: Number(prepared[0]!.callCount),
         callIds: strings(prepared[0]!.callIds),
+        includedCallIds: strings(
+          prepared[0]!.includedCallIds ?? prepared[0]!.callIds,
+        ),
       },
     };
   }
@@ -465,6 +469,12 @@ export function matchesObservedStep(
   record: JsonObject,
   steps: readonly string[] | undefined,
 ): boolean {
+  if (record.strategyCall === true)
+    return (
+      record.bindingId !== '_memory' &&
+      Array.isArray(record.stepPath) &&
+      !!steps?.includes(record.stepPath.join('/'))
+    );
   return (
     record.bindingId !== '_memory' &&
     typeof record.path === 'string' &&

@@ -16,7 +16,11 @@ import { join } from 'node:path';
 import { readdir, stat } from 'node:fs/promises';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
-import { sessionId, type SessionCommand } from '../policy/session.js';
+import {
+  sessionId,
+  SessionWriteUncertain,
+  type SessionCommand,
+} from '../policy/session.js';
 import { absent } from './history.js';
 import { atomic, atomicText, safeId } from './index.js';
 import { memoryLock, readRecord } from './memory-files.js';
@@ -31,6 +35,7 @@ export type SessionNote = {
   text: string;
   refs: JsonObject[];
   owner?: string;
+  policySources?: string[];
 };
 export type Entry = {
   id: string;
@@ -195,6 +200,7 @@ export class SessionStore {
         noteId: command.id,
         text: command.text,
         refs: command.refs.map(factReference),
+        policySources: command.policySources ?? [],
       });
       return;
     }
@@ -213,22 +219,44 @@ export class SessionStore {
     });
   }
   async note(id: string, note: SessionNote): Promise<void> {
-    await memoryLock(this.directory, async (check) => {
-      const file = join(
-        this.directory,
-        sessionId(id),
-        'notes',
-        digest([note.source, note.noteId]) + '.json',
-      );
-      const previous = await readRecord(file);
-      if (previous) {
-        if (digest(previous) !== digest(note))
-          throw new Error('Conflicting Session note: ' + note.noteId);
-        return;
+    const file = join(
+      this.directory,
+      sessionId(id),
+      'notes',
+      digest([note.source, note.noteId]) + '.json',
+    );
+    let publishing = false;
+    try {
+      await memoryLock(this.directory, async (check) => {
+        const previous = await readRecord(file);
+        if (previous) {
+          // A repeat after more calls must preserve the original visibility boundary.
+          const { policySources: _old, ...saved } = previous;
+          const { policySources: _current, ...requested } = note;
+          if (digest(saved) !== digest(requested))
+            throw new Error(
+              'Conflicting ' + note.source + ' note: ' + note.noteId,
+            );
+          return;
+        }
+        check();
+        publishing = true;
+        await atomic(file, note);
+      });
+    } catch (cause) {
+      if (!publishing) throw cause;
+      // The immutable note is its own receipt. A different body or a different
+      // source boundary cannot confirm this write after a lost acknowledgement.
+      const message = 'Unconfirmed Session note: ' + note.noteId;
+      let receipt;
+      try {
+        receipt = await readRecord(file);
+      } catch (error) {
+        throw new SessionWriteUncertain(message, { cause: error });
       }
-      check();
-      await atomic(file, note);
-    });
+      if (!receipt || digest(receipt) !== digest(note))
+        throw new SessionWriteUncertain(message, { cause });
+    }
   }
 
   async refresh(

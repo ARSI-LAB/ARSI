@@ -31,7 +31,7 @@ export async function memoryFixture(
   handler: AgentHandler,
   config: JsonObject = {},
   rounds = 2,
-  steps?: JsonObject[],
+  body?: string,
   agentBindings: Record<string, { plugin: string; config: JsonObject }> = {},
 ): Promise<
   Awaited<ReturnType<typeof managerFixture>> & { lib: ExperienceLibrary }
@@ -46,15 +46,9 @@ export async function memoryFixture(
     budget: { operations: 100 },
     policy: {
       defaults: { memory: { configFile: './memory.yaml' } },
-      steps: steps ?? [
-        {
-          id: 'looping',
-          type: 'loop',
-          maxIterations: rounds,
-          steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
-        },
-      ],
-      output: {},
+      body:
+        body ??
+        `for(let i=0;i<${rounds};i++)await ctx.once('work'+i,()=>ctx.step('work',()=>ctx.invoke('driver',{})));return {}`,
     },
   });
   t.after(() => fixture.dispose());

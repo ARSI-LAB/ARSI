@@ -12,9 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fileURLToPath } from 'node:url';
+import { builtinPolicies } from './builtin-policies.js';
 import { Registry } from './registry/index.js';
-import { Policy } from './policy/index.js';
 import { harnessDefinition } from '../plugins/application-harness/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
@@ -69,22 +68,8 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     registry.registerOperation(definition);
   registry.registerOperation(reflectionDefinition);
   registry.registerContract(memoryStageContract);
-  for (const path of [
-    'memory/dreaming.yaml',
-    'harness2/policy.yaml',
-    'greedy/policy.yaml',
-    'wikiskill/policy.yaml',
-    'gym-rsi/policy.yaml',
-    'operator-search/policy.yaml',
-    'parameter/grid/policy.yaml',
-    'parameter/optuna/policy.yaml',
-    'parameter/agent/policy.yaml',
-    'gepa/policy.yaml',
-  ]) {
-    const file = fileURLToPath(new URL(`../policies/${path}`, import.meta.url));
-    const policy = await Policy.load(file, registry);
-    registry.registerPolicy(String(policy.id), file);
-  }
+  for (const [directory, { id }] of builtinPolicies)
+    registry.registerPolicy(id, directory);
 }
 
 export function builtinSourceDefinitions(): [string, OperationDefinition][] {

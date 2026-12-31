@@ -15,7 +15,7 @@
 import { initializeEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -112,34 +112,22 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
                 ),
               ),
             );
-            const grants = object(
-              object(metadata.editConstraints).evolutionPermissions,
-            );
-            assert.equal(grants.plugins, null);
-            assert.equal(grants.policy, false);
-            assert.equal(grants.state, false);
-            assert.ok(Array.isArray(grants.resources));
-            assert.deepEqual(
-              grants.resources.map((r) => object(r).path),
-              ['resources/proposer/prompt'],
-            );
-            assert.ok(!JSON.stringify(grants).includes(directory));
-            assert.equal(request.maxModelCalls, undefined);
-            assert.equal(context.scope?.limits.elapsedWallMs, undefined);
-            assert.ok(
-              (
-                await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
-              ).trim(),
-            );
-            assert.ok(Array.isArray(request.tools));
-            assert.deepEqual(
-              request.tools.map((tool) => object(tool).name).sort(),
-              ['policy_diff', 'policy_inspect', 'policy_validate'],
+            assert.equal(
+              'permissions' in object(metadata.editConstraints),
+              false,
             );
             await writeFile(
-              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
+              join(string(request.cwd), 'candidate/propose.md'),
               'Verify applicability first.',
             );
+            for (const name of [
+              'diffStrategy',
+              'checkStrategy',
+              'submitStrategy',
+            ]) {
+              const status = object(await context.callAgentTool(name, {}));
+              assert.equal(status.ok, true, JSON.stringify(status));
+            }
             return { text: 'Clarify the verification step' };
           }
           prompts.push(
@@ -152,14 +140,13 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     },
   });
   const policy = {
-    schemaVersion: 'rsi.policy/v1',
     id: 'usage.policy',
     input_schema: { type: 'object' },
     output_schema: { type: 'object' },
     require: {
-      observer: { contract: observationContract.id },
-      proposer: { contract: 'contract.proposer' },
-      agent: { contract: agentContract.id },
+      observer: observationContract.id,
+      proposer: 'contract.proposer',
+      agent: agentContract.id,
     },
     defaults: {
       memory: false,
@@ -175,34 +162,26 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
         agent: { plugin: 'usage.agent', config: {} },
       },
     },
-    output: {},
-    steps: [
-      ...[1, 2, 3].map((i) => ({
-        id: `observe_${i}`,
-        type: 'invoke',
-        use: 'observer',
-        with: { candidateRef: '${{ application.initialCandidate }}' },
-      })),
-      {
-        id: 'propose',
-        type: 'invoke',
-        use: 'proposer',
-        with: {
-          parent: '${{ application.initialCandidate }}',
-          goal: 'Propose a candidate',
-          evidenceRefs: [],
-        },
-      },
-    ],
   };
-  await writeFile(join(directory, 'policy.yaml'), JSON.stringify(policy));
-  registry.registerPolicy('usage.policy', join(directory, 'policy.yaml'));
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `import {definePolicy} from 'arsi/policy';
+  export default definePolicy({...${JSON.stringify(policy)},state:{ready:false},async run(ctx){
+   if(!ctx.state.ready)await ctx.session.run('observe',async()=>{
+     for(let i=0;i<3;i++)await ctx.invoke('observer',{candidateRef:String(ctx.application.initialCandidate)});
+     ctx.state.ready=true;
+   });
+   await ctx.invoke('proposer',{parent:String(ctx.application.initialCandidate),goal:'Propose a candidate',evidenceRefs:[]});
+   return {};
+  }})`,
+  );
+  registry.registerPolicy('usage.policy', directory);
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'observe_3', every: 1 },
+      trigger: { on: 'session-completed', every: 1 },
       evidence: { includeBindings: ['observer'] },
-      targets: { include: { proposer: ['prompt'] } },
+
       goal: './goal.md',
       implementation: {
         ref: 'reflection.agent',
@@ -229,7 +208,8 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
   assert.equal(result.status, 'succeeded');
   assert.equal(
     (await manager.facts.list('evolution-runs'))[0]?.status,
-    'activated',
+    'submitted',
+    JSON.stringify(await manager.facts.list('evolution-runs')),
   );
   assert.equal(generated, 1);
   assert.equal(prompts.length, 1);
@@ -241,231 +221,12 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
   const calls = await manager.facts.list('calls');
   const proposerCall = calls.find((call) => call.bindingId === 'proposer');
   assert.ok(proposerCall);
-  const revisions = object(object(result.evolution).revisionRefs);
-  assert.equal(proposerCall.revisionRef, revisions.proposer);
-});
-test('real Proposer calls without Measurements expose linked versions, actual Agent requests, traces and candidate patches', async (t) => {
-  const directory = await mkdtemp(
-    join(tmpdir(), 'rsi-reflection-proposer-evidence-'),
-  );
-  const runtime = await createRuntime({ rootDirectory: directory });
-  t.after(async () => {
-    await runtime.dispose();
-    await rm(directory, { recursive: true, force: true });
-  });
-  const { registry, manager } = runtime;
-  await writeFile(
-    join(directory, 'proposer.md'),
-    'Use the current evidence to propose a concrete edit.',
-  );
-  await writeFile(join(directory, 'goal.md'), 'Inspect proposer changes');
-  registry.registerOperation({
-    id: 'comparison.application',
-    configSchema: { type: 'object' },
-    contract: applicationContract,
-    async create(): Promise<Operation<ApplicationInput, ApplicationOutput>> {
-      return {
-        async execute(input, context) {
-          if (input.action === 'initialize') {
-            const ref = await context.artifacts.putJson({
-              kind: 'file-tree',
-              files: [
-                {
-                  path: 'asset.md',
-                  mode: 0o644,
-                  base64: Buffer.from('baseline').toString('base64'),
-                },
-              ],
-            });
-            return {
-              action: 'initialize',
-              target: {},
-              capabilities: [],
-              initialCandidateRef: await context.recordCandidate(ref, null),
-            };
-          }
-          if (input.action === 'validate') {
-            return { action: 'validate' };
-          }
-          if (input.action === 'commit') {
-            const workspace = await context.workspaces.read(input.editRef);
-            const ref = await context.artifacts.capture(workspace.directory);
-            return {
-              action: 'commit',
-              status: 'created',
-              candidateRef: await context.recordCandidate(
-                ref,
-                input.parentCandidateRef,
-              ),
-              diffRef: await context.artifacts.putJson({
-                text: `actual candidate patch: ${await readFile(join(workspace.directory, 'asset.md'), 'utf8')}`,
-              }),
-            };
-          }
-          throw Error('Unexpected Application action');
-        },
-        async dispose() {},
-      };
-    },
-  });
-  let proposals = 0,
-    reflections = 0;
-  const reflectionCalls: string[] = [];
-  registry.registerOperation({
-    id: 'comparison.agent',
-    contract: agentContract,
-    configSchema: { type: 'object' },
-    create: async () => ({
-      execute: async (raw, context): Promise<JsonObject> => {
-        const request = object(raw);
-        if (string(request.message).includes('Inspect proposer changes')) {
-          reflections++;
-          reflectionCalls.push(context.callId);
-          assert.ok(Array.isArray(request.tools));
-          assert.deepEqual(
-            request.tools.map((tool) => object(tool).name).sort(),
-            ['policy_diff', 'policy_inspect', 'policy_validate'],
-          );
-          if (reflections === 1)
-            await writeFile(
-              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
-              'Inspect source asset before editing.',
-            );
-          return { text: 'Controlled resource comparison' };
-        }
-        proposals++;
-        if (proposals === 2)
-          assert.match(
-            await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8'),
-            /Inspect source asset before editing/,
-          );
-        context.event.emit('rsi/agent-observation', {
-          runId: 'main',
-          event: {
-            type: 'tool.completed',
-            toolCallId: 'source-read',
-            name: 'read_file',
-            status: 'succeeded',
-            output: {
-              path: 'asset.md',
-              result: await readFile(
-                join(string(request.cwd), 'candidate', 'asset.md'),
-                'utf8',
-              ),
-              observation: 'actual captured source read',
-            },
-          },
-        });
-        await writeFile(
-          join(string(request.cwd), 'candidate/asset.md'),
-          `candidate revision ${proposals}`,
-        );
-        return { text: `proposed revision ${proposals}` };
-      },
-      dispose: async () => {},
-    }),
-  });
-  await writeFile(
-    join(directory, 'reflection.yaml'),
-    JSON.stringify({
-      trigger: { on: 'loop', every: 1 },
-      evidence: { includeBindings: ['proposer'] },
-      targets: { include: { proposer: ['prompt'] } },
-      goal: './goal.md',
-      implementation: {
-        ref: 'reflection.agent',
-        config: { agentRef: 'agent' },
-      },
-    }),
-  );
-  const call = (id: string, parent: string) => ({
-    type: 'invoke',
-    id,
-    use: 'proposer',
-    with: { parent, goal: 'Create the next candidate', evidenceRefs: [] },
-  });
-  await writeFile(
-    join(directory, 'policy.yaml'),
-    JSON.stringify({
-      schemaVersion: 'rsi.policy/v1',
-      id: 'comparison.policy',
-      input_schema: { type: 'object' },
-      output_schema: { type: 'object' },
-      require: {
-        proposer: { contract: 'contract.proposer' },
-        agent: { contract: agentContract.id },
-      },
-      defaults: {
-        memory: false,
-        bindings: {
-          proposer: {
-            plugin: 'proposer.agent',
-            config: {
-              prompt: './proposer.md',
-              agentRef: 'agent',
-            },
-          },
-          agent: { plugin: 'comparison.agent', config: {} },
-        },
-      },
-      output: {},
-      steps: [
-        {
-          id: 'round',
-          type: 'loop',
-          maxIterations: 2,
-          steps: [call('propose', '${{ application.initialCandidate }}')],
-        },
-      ],
-    }),
-  );
-  registry.registerPolicy('comparison.policy', join(directory, 'policy.yaml'));
-  await writeFile(
-    join(directory, 'recipe.yaml'),
-    JSON.stringify({
-      schemaVersion: 'rsi.recipe/v1',
-      reflection: { configFile: './reflection.yaml' },
-      id: 'comparison',
-      watchdog: false,
-      application: { plugin: 'comparison.application', config: {} },
-      policy: { id: 'comparison.policy', config: {}, input: {} },
-      budget: { operations: 100, elapsedWallMs: 30000 },
-    }),
-  );
-  const result = await manager.run(join(directory, 'recipe.yaml'), {
-    id: 'comparison',
-  });
-  assert.equal(result.status, 'succeeded');
-  assert.ok(
-    (await manager.facts.list('evolution-runs')).some(
-      (run) => run.status === 'no-change',
-    ),
-  );
-  assert.equal(reflections, 2);
-  assert.deepEqual(await manager.facts.list('measurements'), []);
-  const receipt = await manager.facts.read('calls', reflectionCalls[1]!);
-  const cwd = string(object(receipt.input).cwd);
-  const entries = await readdir(cwd, { recursive: true, withFileTypes: true });
-  const files = entries.filter(
-    (entry) => entry.isFile() && entry.parentPath !== cwd,
-  );
-  const body = (
-    await Promise.all(
-      files.map((file) => readFile(join(file.parentPath, file.name), 'utf8')),
-    )
-  ).join('\n');
-  assert.match(body, /actual candidate patch: candidate revision 2/);
-  assert.match(body, /actual captured source read/);
-  assert.match(body, /Use the current evidence to propose a concrete edit/);
-  assert.match(body, /retrospective-comparison/);
-  assert.match(body, /Inspect source asset before editing/);
-  assert.ok(files.some((file) => file.name.endsWith('-difference.patch')));
-  const calls = (await manager.facts.list('calls')).filter(
-    (record) => record.bindingId === 'proposer',
-  );
-  assert.equal(calls.length, 2);
   assert.equal(
-    calls.filter((record) => typeof record.revisionRef === 'string').length,
-    1,
+    proposerCall.policyRevisionRef,
+    object(result.strategy).revision,
+  );
+  assert.notEqual(
+    proposerCall.policyRevisionRef,
+    calls.find((c) => c.bindingId === 'observer')?.policyRevisionRef,
   );
 });

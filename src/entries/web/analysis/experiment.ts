@@ -18,7 +18,7 @@ import type {
   MeasurementSummary,
 } from '../../../contracts/observation.js';
 import type { ObservationQueries } from '../../../runtime/services/observation.js';
-import { buildRoundLabels, taskLabels } from './labels.js';
+import { buildSessionLabels, taskLabels } from './labels.js';
 import { comparisonFromRecipe } from './policy-presentation.js';
 import { loadRecords, type ExperimentRecords } from './records.js';
 import { finalResults } from './final-results.js';
@@ -39,7 +39,7 @@ function metricWarning(warning?: string) {
 }
 export interface Analysis {
   records: ExperimentRecords;
-  labels: ReturnType<typeof buildRoundLabels>;
+  labels: ReturnType<typeof buildSessionLabels>;
   policyRef: string | null;
   delivery: Delivery;
   details?: ExperimentDetails;
@@ -200,7 +200,7 @@ export class ExperimentAnalysis {
           }
         }
       }
-      const labels = buildRoundLabels(
+      const labels = buildSessionLabels(
         records.candidates.items,
         records.calls.items,
         records.measurements.items,

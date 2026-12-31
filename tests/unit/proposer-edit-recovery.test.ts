@@ -108,7 +108,10 @@ async function fixture(
     directory: root,
     rootDirectory: root,
     dataDirectory: root,
-    grantedServices: ['readEvidence'],
+    readMeasurement: async (ref) => {
+      assert.equal(ref, 'measurement-train');
+      return { candidateRef: 'base', status: 'succeeded', metrics: {} };
+    },
     signal: controller.signal,
     cleanup: new AbortController().signal,
     artifacts,

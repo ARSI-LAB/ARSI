@@ -40,3 +40,32 @@ test('Revision evidence reserves unchanged flow for changes outside the Policy b
   }
   assert.match(render('reflection trigger'), /Policy flow unchanged/);
 });
+
+test('Strategy proposals show business attempts only for activated revisions', () => {
+  function render(status) {
+    const record = {
+      kind: 'attempt',
+      status,
+      strategyVersion: 'revision-one',
+      strategyChanges: [],
+      configChanges: [],
+      continuation: [],
+      executions: [
+        {
+          bindingId: 'evaluator',
+          callId: 'evaluation',
+          attemptId: 'visit',
+          status: 'succeeded',
+          used: [],
+          delivered: true,
+        },
+      ],
+      changedBindings: [],
+    };
+    return renderToStaticMarkup(
+      createElement(RevisionEvidence, { id: 'test', record, records: [] }),
+    );
+  }
+  assert.match(render('activated'), /Delivered · Use unconfirmed/);
+  assert.doesNotMatch(render('rejected'), /evaluator/);
+});

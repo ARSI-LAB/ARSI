@@ -13,8 +13,6 @@ application:
       directory: ./baseline
 policy:
   id: policy.gepa
-  input:
-    candidateRef: ${{ application.initialCandidate }}
   config:
     dataset:
       trainTaskIds:

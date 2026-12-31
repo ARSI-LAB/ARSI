@@ -103,8 +103,8 @@ export function metricValue(
     : null;
 }
 
-/** Average each recorded round first so repeated evaluations do not overweight a task. */
-export function roundAverage(
+/** Average each recorded session first so repeated evaluations do not overweight a task. */
+export function sessionAverage(
   groups: readonly (readonly MeasurementSummary[])[],
   metric = primaryMetric(groups.flat().flatMap((item) => item.metrics)),
 ): number | null {

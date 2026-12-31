@@ -22,10 +22,9 @@ import type {
 import { digest, object, string, strings } from '../../shared/json.js';
 import {
   checkAnalysisSize,
-  fromReflection,
   trainingView,
 } from '../evolution/training-analysis.js';
-import { assertTraining, requireService } from './capabilities.js';
+import { assertTraining } from './capabilities.js';
 
 export type TrainingScope = {
   protocol?: EvaluationProtocol;
@@ -154,11 +153,9 @@ export async function verifyTrainingAnalysis(
   revisionRef: string | null | undefined,
   sources: readonly string[],
 ): Promise<void> {
-  const grant = requireService(ctx, 'readEvidence');
   if (
-    (grant && !trainingView(grant.evidence)) ||
-    (binding.plugin === 'proposer.agent' &&
-      !trainingView(binding.config.evidenceView))
+    binding.plugin === 'proposer.agent' &&
+    !trainingView(binding.config.evidenceView)
   )
     throw new Error('Denied trainingAnalysis evidence view');
   const sourceId = analysis.sourceCallId;
@@ -194,6 +191,6 @@ export async function verifyTrainingAnalysis(
         sources,
         scope.protocol,
       )
-    : revisionRef && (await fromReflection(ctx, revisionRef, analysis));
+    : false;
   if (!proven) throw new Error('Denied unverified trainingAnalysis source');
 }

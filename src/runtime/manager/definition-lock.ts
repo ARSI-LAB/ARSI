@@ -32,14 +32,35 @@ import type {
 import { object, string, digest } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
+import { graderPaths } from '../loaders/trust.js';
+import { officialBinding } from './official-evaluation.js';
 import type { Recipe } from '../loaders/recipe.js';
+import { selectAgentRef } from '../loaders/agent-binding.js';
+import { serviceGrants } from '../evolution/strategy-services.js';
+import type { StrategySource } from '../loaders/strategy.js';
 import type { Registry } from '../registry/index.js';
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
 import { evolutionResourceSchemas } from '../evolution/schema.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
 
-export const definitionLockVersion = 'rsi.definition-lock/v3';
+export const definitionLockVersion = 'rsi.definition-lock/v4';
+
+/** Resolve source content by its immutable experiment artifact, without evaluating it. */
+export async function readLockedStrategy(
+  locked: JsonObject,
+  artifacts: ArtifactStore,
+  active?: { revision: string; sourceRef?: string },
+): Promise<StrategySource | undefined> {
+  if (!locked.strategyOrigin) return;
+  const origin = object(locked.strategyOrigin);
+  const manifest = object(
+    await artifacts.readJson(string(active?.sourceRef ?? origin.manifestRef)),
+  );
+  if ((active?.revision ?? origin.revision) !== manifest.revision)
+    throw new Error('Locked Strategy revision mismatch');
+  return { request: string(origin.request), manifest };
+}
 
 export function definitionArchiveId(id: string, locked: JsonObject): string {
   return digest({ id, definition: locked.digest });
@@ -84,10 +105,9 @@ export async function lockDefinition(
   registry: Registry,
   artifacts: ArtifactStore,
   directory: string,
-  retry?: JsonObject,
-  previous?: JsonObject,
   signal?: AbortSignal,
   installation?: JsonObject,
+  watchdogInstructions = '',
 ): Promise<JsonObject> {
   const declaration = recipe.toJSON();
   const evaluator = harnessEvaluator(declaration);
@@ -98,12 +118,9 @@ export async function lockDefinition(
   const plugins: JsonObject = {};
   const bindingVersions: JsonObject = {};
   const resourceOrigins: JsonObject = {};
-  const previousResources = previous && resourceSnapshots(previous);
   // Publish paths only through the definition lock. A dead writer can leave
   // an incomplete copy, which no later initialization may reuse or overwrite.
-  const attemptDirectory = retry
-    ? inside(directory, join(directory, string(retry.ref)))
-    : join(directory, 'initial-' + randomUUID());
+  const attemptDirectory = join(directory, 'initial-' + randomUUID());
   const application = object(declaration.application);
   if (application.plugin === 'application.harness')
     await validateHarnessInputs(
@@ -114,7 +131,7 @@ export async function lockDefinition(
   const runtimeLock = await lockHarnessRuntime(
     declaration,
     attemptDirectory,
-    previous,
+    undefined,
     signal,
     dirname(recipe.sourcePath),
     recipe.requestedRuntime,
@@ -129,15 +146,14 @@ export async function lockDefinition(
     if (id) plugins[id] = registry.identity(id);
     const sourceConfig = structuredClone(config);
     const localResources: JsonObject = {};
-    for (const field of configPathFields(
-      schema ?? registry.get(id).configSchema,
-      config,
-    )) {
+    const paths =
+      owner === officialBinding
+        ? graderPaths(registry.get(id), config)
+        : configPathFields(schema ?? registry.get(id).configSchema, config);
+    for (const field of paths) {
       const pointer = prefix + field.pointer;
       const { parent, key } = pointerParent(config, field.pointer);
-      const source = string(
-        Array.isArray(parent) ? parent[Number(key)] : parent[key],
-      );
+      const source = field.reference;
       const origins = object(resourceOrigins[owner] ?? {});
       origins[pointer] = source;
       resourceOrigins[owner] = origins;
@@ -162,11 +178,7 @@ export async function lockDefinition(
                 },
               ],
             });
-      const saved = previousResources?.get(slot);
-      const target =
-        saved?.artifactRef === artifactRef
-          ? inside(directory, saved.directory)
-          : join(attemptDirectory, slot);
+      const target = join(attemptDirectory, slot);
       await restoreResource(artifacts, target, artifactRef);
       resources.push({ directory: target, artifactRef });
       localResources[pointer] = artifactRef;
@@ -194,6 +206,11 @@ export async function lockDefinition(
     const binding = object(entry);
     await capture(string(binding.plugin), object(binding.config), name);
   }
+  // Keep the protocol immutable. Only the grader receives the materialized paths.
+  const grader = recipe.security.evaluationProtocol?.evaluator;
+  const graderConfig = grader && structuredClone(grader.config);
+  if (grader && graderConfig)
+    await capture(grader.plugin, graderConfig, officialBinding);
   const evolution: JsonObject = {};
   const synthesized = recipe.bindings[evolutionAgentBinding];
   if (synthesized) {
@@ -203,10 +220,6 @@ export async function lockDefinition(
       structuredClone(synthesized.config),
       evolutionAgentBinding,
     );
-    if (previous && object(previous.plugins)[id] !== plugins[id])
-      throw new Error(
-        'Locked runtime evolution Agent implementation changed: ' + id,
-      );
   }
   for (const kind of runtimeEvolutionKinds) {
     const module = recipe[kind];
@@ -216,32 +229,6 @@ export async function lockDefinition(
     }
     const owner = '_' + kind;
     const data = object(structuredClone(module));
-    if (previous && previous[kind]) {
-      const old = object(previous[kind]);
-      const pluginId = string(old.plugin);
-      if (object(previous.plugins)[pluginId] !== registry.identity(pluginId))
-        throw new Error(
-          'Locked runtime evolution implementation changed: ' + pluginId,
-        );
-      plugins[pluginId] = registry.identity(pluginId);
-      bindingVersions[owner] = object(previous.bindingVersions)[owner]!;
-      const origins = object(object(previous.resourceOrigins)[owner] ?? {});
-      resourceOrigins[owner] = origins;
-      for (const pointer of Object.keys(origins)) {
-        const saved = previousResources?.get(
-          digest({ owner, pointer }).slice(0, 32),
-        );
-        if (!saved) continue;
-        await restoreResource(
-          artifacts,
-          inside(directory, saved.directory),
-          saved.artifactRef,
-        );
-        resources.push(saved);
-      }
-      evolution[kind] = old;
-      continue;
-    }
     await capture(
       module.plugin,
       object(data.config),
@@ -249,44 +236,44 @@ export async function lockDefinition(
       undefined,
       '/config',
     );
-    if (
-      kind === 'reflection' &&
-      recipe.policy.isTypescript &&
-      recipe.reflection?.strategy?.policy
-    ) {
-      data.policyGuide = await readFile(
-        new URL(
-          '../../../skills/arsi/references/typescript-policy.md',
-          import.meta.url,
-        ),
-        'utf8',
-      );
-    }
     const schema = evolutionResourceSchemas[kind];
     const fields = schema ? await capture('', data, owner, schema) : {};
     data.digest = digest({
       configuration: module.digest,
-      ...(data.policyGuide ? { policyGuide: data.policyGuide } : {}),
       pluginResources: bindingVersions[owner],
       fields,
     });
     evolution[kind] = data;
   }
-  if (previous && recipe.trust) {
-    for (const name of recipe.trust.grants.immutable) {
-      if (
-        previous.bindingVersions &&
-        object(previous.bindingVersions)[name] !== bindingVersions[name]
-      )
-        throw new Error('Retry cannot change immutable binding ' + name);
-    }
+  // Only system dependencies outlive R0. Each Strategy manifest records its own business graph.
+  const systemPlugins = new Set([recipe.application.pluginId]);
+  if (grader) systemPlugins.add(grader.plugin);
+  const watchdogAgent =
+    recipe.watchdog &&
+    selectAgentRef(
+      recipe.bindings,
+      recipe.watchdog.agentRef,
+      'watchdog.agentRef',
+    );
+  for (const ref of [
+    watchdogAgent,
+    recipe.memory?.config.agentRef,
+    recipe.reflection?.config.agentRef,
+  ]) {
+    if (typeof ref === 'string')
+      systemPlugins.add(recipe.bindings[ref]!.pluginId);
   }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
     ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
-    ...lockCodexHome(plugins, previous),
+    ...lockCodexHome(plugins),
+    request: recipe.request,
+    services: serviceGrants(recipe),
+    systemPlugins: [...systemPlugins].sort(),
+    watchdogInstructions,
     ...(recipe.trust ? { trust: recipe.trust } : {}),
+    ...(graderConfig && { graderConfig }),
     recipe: declaration,
     policy: recipe.policy.toJSON(),
     ...(recipe.strategySource
@@ -312,32 +299,29 @@ export async function lockDefinition(
     bindingVersions,
     resources,
     ...(runtimeLock ? { runtimeLock } : {}),
+    // A pinned release or executable copy is distinct from the SDK selector.
+    ...(recipe.requestedRuntime && {
+      requestedRuntime: recipe.requestedRuntime,
+    }),
     ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,
-    ...(retry === undefined ? {} : { retry }),
   };
   return { ...locked, digest: digest(locked) };
 }
 
-// Auto-discovery is a one-time import. Only the locked copy can supply a retry.
-export async function restoreInstallation(
+export async function restoreResources(
   locked: JsonObject,
   artifacts: ArtifactStore,
   directory: string,
-) {
-  if (!locked.installation || !object(locked.installation).resources) return;
-  const app = object(object(object(locked.recipe).application).config);
-  const path = object(app.baseline ?? {}).directory;
-  if (!path) return;
-  const snapshot = resourceSnapshots(locked).get(basename(string(path)));
-  if (!snapshot || snapshot.directory !== path)
-    throw new Error('Missing locked installation snapshot');
-  await restoreResource(
-    artifacts,
-    inside(directory, snapshot.directory),
-    snapshot.artifactRef,
-  );
+): Promise<void> {
+  for (const item of resourceSnapshots(locked).values()) {
+    await restoreResource(
+      artifacts,
+      inside(directory, item.directory),
+      item.artifactRef,
+    );
+  }
 }
 
 async function restoreResource(

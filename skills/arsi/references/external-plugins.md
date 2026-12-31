@@ -36,7 +36,7 @@ export function register(registry, contracts) {
 }
 ```
 
-Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered contract IDs. Use `registry.registerOperation` for all plugins, including Applications. See [plugin definitions](plugins.md). Defining a file alone does not enable it.
+Recipe refs use registered IDs. Register a Policy directory with `registry.registerPolicy(id, directory)` and declare the required contract IDs in the Strategy. Use `registry.registerOperation` for all plugins, including Applications. See [plugin definitions](plugins.md). Defining a file alone does not enable it.
 
 Directory arguments resolve against the process working directory. Use `import.meta.url` for extension-local resources. Policy-local resource origins retain existing loader semantics. Programmatic hosts may set `homeDirectory` to another home or `false` for isolation, and use `createRuntime({ pluginDirectories: ['./my-extension'] })`.
 

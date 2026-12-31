@@ -20,7 +20,7 @@ import type { RuntimeContext } from '../runtime/context.js';
 export type MemoryInput = {
   origin: string;
   library: string;
-  trigger: 'loop' | 'after-step' | 'policy-completed' | 'backfill';
+  trigger: 'session-completed' | 'policy-completed' | 'backfill';
   constraints: JsonObject;
   sourceSnapshot: string;
   overview: JsonObject[];
@@ -73,7 +73,9 @@ export const memoryContract = defineContract({
     properties: {
       origin: text,
       library: text,
-      trigger: { enum: ['loop', 'after-step', 'policy-completed', 'backfill'] },
+      trigger: {
+        enum: ['session-completed', 'policy-completed', 'backfill'],
+      },
       constraints: { type: 'object' },
       sourceSnapshot: text,
       overview: records,

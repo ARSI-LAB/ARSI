@@ -29,7 +29,6 @@ import { Card } from '../../components/ui/card';
 import { useObservation, useAllObservations } from './use-observation';
 import { CandidateTextDiff } from './candidate-text-diff';
 import { parseArtifactFiles } from './file-browser-model';
-import { roundLabel } from '../../../src/shared/observation/round-label-model.js';
 
 function bindingLabel(record: EvolutionRecord): string {
   if (record.binding) return record.binding;
@@ -43,6 +42,7 @@ function title(record: EvolutionRecord): string {
     if (record.kind === 'initial') return 'Initial memory';
     return record.kind === 'attempt' ? 'Memory attempt' : 'Memory update';
   }
+  if (record.strategyVersion) return 'Strategy proposal';
   if (record.kind === 'attempt') return 'Reflection attempt';
   return record.kind === 'initial'
     ? 'Initial version'
@@ -416,7 +416,6 @@ function Detail({
             bindingLabel(record),
             record.triggerOn,
             duration(record),
-            roundLabel(record.path),
             record.triggerCount && record.triggerEvery
               ? `Match ${record.triggerCount} · Every ${record.triggerEvery}`
               : null,
@@ -557,7 +556,7 @@ function Detail({
               <Snapshot id={id} artifact={record.resourceRef} prefix={prefix} />
             )}
           </>
-        ) : record.hasStrategy ? null : (
+        ) : record.hasStrategy || record.strategyVersion ? null : (
           <p className="empty-state">
             {record.inProgress
               ? memory
@@ -666,6 +665,7 @@ export function Evolution({
             title(item),
             item.kind === 'attempt' ? '' : 'V' + (item.depth + 1),
             item.parentRef ?? '',
+            item.strategyVersion ?? '',
           ].some((value) =>
             value.toLowerCase().includes(filter.trim().toLowerCase()),
           ),
@@ -675,7 +675,13 @@ export function Evolution({
         (item) =>
           item.id === selection.revision ||
           item.evolutionId === selection.revision,
-      ) ?? (filter || status ? items[0] : undefined))
+      ) ??
+      items.find(
+        (item) =>
+          item.strategyVersion === selection.revision &&
+          item.status === 'activated',
+      ) ??
+      (filter || status ? items[0] : undefined))
     : items[0];
   const reset = {
     revision: undefined,
@@ -794,9 +800,6 @@ export function Evolution({
               >
                 <div className="evolution-record-heading">
                   <strong>{title(item)}</strong>
-                  {item.kind !== 'initial' && roundLabel(item.path) ? (
-                    <span className="call-round">{roundLabel(item.path)}</span>
-                  ) : null}
                 </div>
                 <span>{bindingLabel(item)}</span>
                 {item.kind !== 'initial' ? (

@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { object } from '../../shared/json.js';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import type {
   DoctorBinding,
   DoctorContext,
@@ -34,10 +34,6 @@ import {
   type Runtime,
   type RuntimeOptions,
 } from '../context.js';
-import {
-  pathContains,
-  selectedResourceFields,
-} from '../evolution/resources.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { Recipe } from '../loaders/recipe.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
@@ -187,20 +183,20 @@ export async function doctorRecipe(
     native,
     experimentId ? sourceRuntime.manager.artifactsFor(experimentId) : undefined,
   );
+  const staging = await mkdtemp(resolve(tmpdir(), 'arsi-doctor-'));
+  const overlappingResources = new Set<string>();
+  let ownedRegistry: Registry | undefined;
   try {
     let recipe: Recipe;
     try {
       recipe = await Recipe.load(resolve(recipePath), sourceRuntime.registry, {
         rootDirectory: sourceRuntime.context.rootDirectory,
-        runtimeDirectory: sourceRuntime.manager.directory,
+        runtimeDirectory: staging,
+        diagnoseResources: overlappingResources,
         nativeInputs,
+        signal,
       });
-      if (recipe.security.pluginRuntime)
-        await verifyBackend(
-          recipe.security.pluginRuntime.execution,
-          signal,
-          recipe.trust?.isolation,
-        );
+      ownedRegistry = recipe.localRegistry;
       await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
     } catch (error) {
       signal.throwIfAborted();
@@ -271,39 +267,12 @@ export async function doctorRecipe(
       }
     }
     if (recipe.reflection) {
-      const builtins = ['policies', 'plugins'].map((kind) =>
-        fileURLToPath(new URL(`../../${kind}/`, import.meta.url)),
-      );
-      const protectedTarget = Object.entries(recipe.reflection.targets).some(
-        ([name, target]) => {
-          const binding = recipe.bindings[name]!;
-          return selectedResourceFields(
-            binding.definition.configSchema,
-            binding.config,
-            target.resources,
-          ).some(({ reference }) =>
-            builtins.some((root) => pathContains(root, reference)),
-          );
-        },
-      );
-      const editable =
-        Object.keys(recipe.reflection.targets).length > 0 ||
-        !!recipe.reflection.strategy ||
-        !!recipe.reflection.plugins;
       report.checks.push({
-        id: 'reflection.targets',
-        status: editable ? 'passed' : 'unchecked',
-        ...(!editable && {
-          reason:
-            'Reflection will skip generation: no editable configuration. Review the resolved tunable fields and authorized reflection.targets.',
-        }),
-        ...(protectedTarget
-          ? {
-              details: {
-                note: 'Revisions activate in this experiment. Export built-in resources with arsi reflection apply <id> --to <directory>.',
-              },
-            }
-          : {}),
+        id: 'reflection.strategy',
+        status: 'passed',
+        details: {
+          dependencies: recipe.permissions?.dependencies ?? 'locked',
+        },
       });
     }
     await checkBindings(
@@ -312,12 +281,20 @@ export async function doctorRecipe(
       report,
       signal,
       cleanupFailures,
+      overlappingResources,
       experimentId,
     );
     signal.throwIfAborted();
     return redactDoctorReport(report, redact);
   } finally {
-    await nativeInputs.dispose();
+    try {
+      await ownedRegistry?.dispose();
+    } finally {
+      await Promise.all([
+        nativeInputs.dispose(),
+        rm(staging, { recursive: true, force: true }),
+      ]);
+    }
   }
 }
 
@@ -327,9 +304,11 @@ async function checkBindings(
   report: DoctorReport,
   signal: AbortSignal,
   cleanupFailures: Error[],
+  overlappingResources: ReadonlySet<string>,
   experimentId?: string,
 ): Promise<void> {
-  const bindings = getDoctorBindings(recipe, sourceRuntime.registry);
+  const registry = recipe.localRegistry ?? sourceRuntime.registry;
+  const bindings = getDoctorBindings(recipe, registry);
   const probeRuntime = await openProbeRuntime(
     sourceRuntime,
     signal,
@@ -346,13 +325,14 @@ async function checkBindings(
         {
           binding,
           recipe,
-          registry: sourceRuntime.registry,
+          registry,
           runtime: bindingContext,
           directory: bindingContext.directory,
           signal,
         },
         report,
         cleanupFailures,
+        overlappingResources,
       );
     }
   } finally {
@@ -402,10 +382,11 @@ async function checkBinding(
   context: DoctorContext & { registry: Registry; recipe: Recipe },
   report: DoctorReport,
   cleanupFailures: Error[],
+  overlappingResources: ReadonlySet<string>,
 ): Promise<void> {
   const { binding, signal } = context;
   const rules = [
-    ...declaredPathRules(binding),
+    ...declaredPathRules(binding, overlappingResources),
     ...bindingReferenceRules(context),
   ];
   const prerequisites = await runDoctorRules(rules, signal);

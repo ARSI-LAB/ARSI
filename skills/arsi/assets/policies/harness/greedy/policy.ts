@@ -26,7 +26,8 @@ export default definePolicy({
     selector: 'contract.selector-metrics',
   },
   config: { tasks: '', goal: '', rounds: 3 },
-  async run(ctx, state?: Progress) {
+  state: { progress: null as Progress | null },
+  async run(ctx) {
     const tasks = ctx.config.tasks.split(',').map((id) => id.trim());
     if (
       !ctx.config.goal.trim() ||
@@ -74,25 +75,30 @@ export default definePolicy({
         throw new Error('Expected a single proposal');
       return edit.candidateRef;
     };
-    if (!state) {
+    if (!ctx.state.progress) {
       const baseline = await measure(ctx.application.initialCandidate);
-      return ctx.checkpoint('measured-base', {
+      ctx.state.progress = {
         baseline,
         best: baseline,
         round: 0,
-      });
+      };
+      await ctx.checkpoint('measured-base');
     }
-    if (state.round >= ctx.config.rounds)
-      return { baseline: state.baseline, ...state.best };
-
-    const ref = await propose(
-      state.best,
-      'Fix the most consequential observed failure with one focused change.',
-    );
-    if (!ref) return { baseline: state.baseline, ...state.best };
-    const trial = await measure(ref);
-    if (trial.score > state.best.score) state.best = trial;
-    state.round++;
-    return ctx.checkpoint('round-end', state);
+    const state = ctx.state.progress;
+    while (state.round < ctx.config.rounds) {
+      const stop = await ctx.session.run('search', async () => {
+        const ref = await propose(
+          state.best,
+          'Fix the most consequential observed failure with one focused change.',
+        );
+        if (!ref) return true;
+        const trial = await measure(ref);
+        if (trial.score > state.best.score) state.best = trial;
+        state.round++;
+        return false;
+      });
+      if (stop) break;
+    }
+    return { baseline: state.baseline, ...state.best };
   },
 });

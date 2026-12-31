@@ -22,7 +22,7 @@ import {
 } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
-import { partialPolicyOutput } from '../../src/runtime/policy/executor.js';
+
 import { Policy } from '../../src/runtime/policy/index.js';
 import { object, string } from '../../src/shared/json.js';
 
@@ -31,6 +31,7 @@ async function run(
     values?: Array<number | null>;
     candidateRefs?: string[];
     maxRounds?: number;
+    fixedMetricsRounds?: boolean;
     staticCandidateValue?: number;
     repeatStaticCandidateValue?: number;
     selectorMetric?: string;
@@ -51,7 +52,7 @@ async function run(
   const registry = new Registry();
   await registerBuiltins(registry);
   const policy = await Policy.load(
-    resolve('src/policies/operator-search/policy.yaml'),
+    resolve('src/policies/operator-search'),
     registry,
   );
   const calls: Array<{ binding: string; input: JsonObject }> = [];
@@ -60,10 +61,10 @@ async function run(
     profiles = 0,
     modelRound = 0;
   let checkpoint: JsonObject | undefined;
+  const snapshots: JsonObject[] = [];
   const invoke = async (
     binding: string,
     raw: JsonValue,
-    path: string,
   ): Promise<JsonValue> => {
     const input = object(raw);
     calls.push({ binding, input: structuredClone(input) });
@@ -89,7 +90,7 @@ async function run(
         const value =
           candidate === 'baseline'
             ? 10
-            : options.invalidFinal && path === 'steps/evaluate_final'
+            : options.invalidFinal
               ? 0
               : options.replayValue === undefined
                 ? (measured ?? 10)
@@ -104,17 +105,14 @@ async function run(
       }
       const round = Number(candidate.replace(/^c/, ''));
       const value =
-        options.invalidFinal && path === 'steps/evaluate_final'
-          ? 0
-          : candidate === 'baseline'
-            ? (options.baselineValue ?? 10)
-            : candidate === 'static-candidate'
-              ? evaluation > 1 &&
-                options.repeatStaticCandidateValue !== undefined
-                ? options.repeatStaticCandidateValue
-                : (options.staticCandidateValue ?? 10)
-              : (options.values?.[round - 1] ??
-                (candidate.startsWith('bad') ? 0 : 10));
+        candidate === 'baseline'
+          ? (options.baselineValue ?? 10)
+          : candidate === 'static-candidate'
+            ? evaluation > 1 && options.repeatStaticCandidateValue !== undefined
+              ? options.repeatStaticCandidateValue
+              : (options.staticCandidateValue ?? 10)
+            : (options.values?.[round - 1] ??
+              (candidate.startsWith('bad') ? 0 : 10));
       const ref = `m${++evaluation}`;
       measurements.set(ref, { candidate, value });
       return {
@@ -249,6 +247,7 @@ async function run(
     invoke,
     checkpoint: async (value: JsonObject) => {
       checkpoint = structuredClone(value);
+      snapshots.push(object(checkpoint.active));
     },
   };
   const config = {
@@ -258,6 +257,7 @@ async function run(
     repairLimit: 3,
     metricsEnabled: true,
     maxRounds: options.maxRounds ?? 10,
+    ...(options.fixedMetricsRounds ? { fixedMetricsRounds: true } : {}),
     maxNoImprovement: options.maxNoImprovement ?? 5,
     ...(options.maxConsecutiveNoChange === undefined
       ? {}
@@ -276,26 +276,15 @@ async function run(
     });
     assert.deepEqual(resumed, output);
     assert.equal(calls.length, count);
-    function partialAfter(path: string) {
-      assert.ok(checkpoint);
-      const entries = Object.entries(object(checkpoint.journal));
-      const end = entries.findIndex(([key]) => key === path);
-      assert.notEqual(end, -1, path);
-      return partialPolicyOutput(
-        policy,
-        { application: execution.application, config },
-        {
-          ...checkpoint,
-          journal: Object.fromEntries(entries.slice(0, end + 1)),
-        },
-      );
+    function partialAfter(label: string) {
+      const found = snapshots.find((item) => item.label === label);
+      assert.ok(found, label);
+      return object(found.state).partialOutput;
     }
-    return {
-      output,
-      calls,
-      partialAfter,
-      boundaries: object(checkpoint!.boundaries),
-    };
+    const sessions = snapshots
+      .filter((item) => item.lastSession && item.label === null)
+      .map((item) => object(item.lastSession).name);
+    return { output, calls, partialAfter, sessions };
   } finally {
     await registry.dispose();
   }
@@ -309,6 +298,23 @@ test('no new metric hypothesis records its summary, stops search and still asses
   assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 1);
   assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
   assert.equal(output.finalValidity, 'valid');
+});
+
+test('fixed metrics runs keep collecting evidence after empty proposals and a plateau', async () => {
+  const { output, calls } = await run({
+    applicationFormat: 'ascendc',
+    fixedMetricsRounds: true,
+    maxRounds: 6,
+    maxNoImprovement: 1,
+    maxConsecutiveNoChange: 2,
+    noChangeRounds: [1, 2],
+    noHypothesisRound: 3,
+    values: [10, 10, 10, 10, 10, 10],
+  });
+  assert.equal(output.stopReason, 'max-rounds');
+  assert.equal((output.metricsRounds as JsonValue[]).length, 6);
+  assert.equal(calls.filter((c) => c.binding === 'summarizer').length, 6);
+  assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
 });
 
 test('three consecutive empty metric proposals stop without inventing candidate measurements', async () => {
@@ -350,19 +356,11 @@ test('a failed proposal breaks a consecutive empty streak without claiming an ev
 });
 
 test('metrics Greedy continues after promotion, reuses unchanged diagnostics, and supplies current best and history', async () => {
-  const { output, calls, boundaries } = await run({
+  const { output, calls, sessions } = await run({
     values: [8, 9, 9],
     maxRounds: 3,
   });
-  assert.deepEqual(
-    Object.keys(boundaries).filter((path) => /\/iteration-\d+$/.test(path)),
-    [
-      'steps/static_search/iteration-0',
-      'steps/metrics_loop/iteration-0',
-      'steps/metrics_loop/iteration-1',
-      'steps/metrics_loop/iteration-2',
-    ],
-  );
+  assert.deepEqual(sessions, ['static', 'metrics', 'metrics', 'metrics']);
   assert.equal(output.bestCandidateRef, 'c1');
   assert.equal(output.stopReason, 'max-rounds');
   const proposals = calls.filter(
@@ -661,7 +659,7 @@ test('operator checkpoints keep the verified baseline until the delivery decisio
     maxNoImprovement: 10,
     invalidFinal: true,
   });
-  assert.equal(partialAfter('steps/evaluate_baseline'), undefined);
+  assert.equal(object(partialAfter('baseline')).bestMeasurementRef, 'm1');
   const baseline = {
     bestCandidateRef: 'baseline',
     bestMeasurementRef: 'full-call-baseline',
@@ -669,16 +667,13 @@ test('operator checkpoints keep the verified baseline until the delivery decisio
     finalDecisionRef: null,
     finalValidity: null,
   };
-  assert.deepEqual(
-    partialAfter('steps/metrics_loop/iteration-6/begin_round'),
-    baseline,
-  );
+  assert.deepEqual(partialAfter('metrics-ready'), baseline);
   const measured = {
     ...baseline,
     finalMeasurementRef: 'full-call-c5',
   };
-  assert.deepEqual(partialAfter('steps/evaluate_final'), measured);
-  assert.deepEqual(partialAfter('steps/check_final'), {
+  assert.deepEqual(partialAfter('final-measurement'), measured);
+  assert.deepEqual(partialAfter('delivery'), {
     ...measured,
     finalDecisionRef: 'd8',
     finalValidity: 'invalid',
@@ -749,12 +744,9 @@ test('full-call delivery independently replays the initial baseline and ranked w
           .map((c) => c.input.candidateRef),
         ['baseline', 'c1'],
       );
+      assert.equal(object(partialAfter('baseline')).bestMeasurementRef, 'm1');
       assert.equal(
-        object(partialAfter('steps/retain_baseline')).bestMeasurementRef,
-        'm1',
-      );
-      assert.equal(
-        object(partialAfter('steps/full_call_baseline')).bestMeasurementRef,
+        object(partialAfter('full-call-baseline')).bestMeasurementRef,
         'full-call-baseline',
       );
       const selected = accepted ? 'c1' : 'baseline';
@@ -772,13 +764,10 @@ test('full-call delivery independently replays the initial baseline and ranked w
       assert.equal(object(output.delivery).accepted, accepted);
       assert.equal(object(output.delivery).rankedMeasurementRef, 'm2');
       assert.equal(
-        object(partialAfter('steps/evaluate_final')).bestCandidateRef,
+        object(partialAfter('final-measurement')).bestCandidateRef,
         'baseline',
       );
-      assert.equal(
-        object(partialAfter('steps/check_final')).bestCandidateRef,
-        selected,
-      );
+      assert.equal(object(partialAfter('delivery')).bestCandidateRef, selected);
     }
   }
   await assert.rejects(

@@ -37,6 +37,7 @@ import type {
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
 import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
+export { jsonArray, jsonObject } from './json.js';
 
 type Contracts = {
   'contract.verifier': [VerifierInput, VerifierOutput];
@@ -48,14 +49,24 @@ type Contracts = {
   'contract.agentbench': [AgentbenchInput, AgentbenchOutput];
   'contract.agent': [AgentInput, AgentOutput];
 };
-type Operation<C> = C extends keyof Contracts
-  ? Contracts[C]
-  : [JsonValue, JsonValue];
-declare const marker: unique symbol;
-interface Checkpoint<Name extends string = string> {
-  readonly [marker]: Name;
-}
-type Requirements = Record<string, string>;
+type Operation<C> = C extends { contract: infer K }
+  ? Operation<K>
+  : C extends keyof Contracts
+    ? Contracts[C]
+    : [unknown, JsonObject];
+export { definePlugin } from './operation.js';
+import type { StrategyFacts, StrategyArtifacts } from './operation.js';
+export type {
+  StrategyFacts,
+  StrategyArtifacts,
+  PluginDefinition,
+  PluginContext,
+} from './operation.js';
+
+type Requirements = Record<
+  string,
+  string | { contract: string; binding_schema?: JsonObject }
+>;
 type Scalar = string | number | boolean;
 type ConfigDefaults = Record<string, Scalar>;
 type Widen<T> = T extends string ? string : T extends number ? number : boolean;
@@ -83,23 +94,37 @@ type SchemaObject<S> = S extends { properties: infer P }
     }
   : JsonObject;
 
+export interface PolicyInvokeOptions {
+  signal?: AbortSignal;
+  /** Run this call in a named Step nested under the current Step, if any. */
+  step?: string;
+}
+
 export interface PolicyContext<
-  R extends Requirements,
+  R extends Requirements = Requirements,
   State extends object = JsonObject,
-  Name extends string = string,
   Config extends object = JsonObject,
 > {
   readonly input: Readonly<JsonObject>;
   readonly config: Readonly<Config>;
-  readonly application: { readonly initialCandidate: string };
-  readonly signal: AbortSignal;
-  readonly resume?: { readonly name: Name; readonly state: Readonly<State> };
-  /** Group subsequent managed calls. Await all operations before changing groups. */
-  readonly session: {
-    start(id: string): Promise<void>;
-    end(): Promise<void>;
+  readonly application: {
+    readonly initialCandidate: string;
+    readonly config?: JsonObject;
   };
-  /** Journal a deterministic note. Only candidate and measurement references from this experiment are accepted. */
+  readonly signal: AbortSignal;
+  readonly state: State;
+  readonly workspace: string;
+  readonly sharedWorkspace: string;
+  readonly facts: StrategyFacts;
+  readonly artifacts: StrategyArtifacts;
+  readonly session: {
+    readonly current: string;
+    readonly resumable?: { id: string; name: string };
+    start(name: string): Promise<void>;
+    resume(id: string): Promise<void>;
+    end(): Promise<void>;
+    run<T>(name: string, callback: () => Promise<T>): Promise<T>;
+  };
   readonly memory: {
     write(note: {
       id: string;
@@ -107,61 +132,94 @@ export interface PolicyContext<
       refs?: readonly string[];
     }): Promise<void>;
   };
-  /** Calls settle independently. Join all outstanding calls before checkpoint or return. */
   invoke<K extends keyof R & string>(
     binding: K,
     input: Operation<R[K]>[0],
-    options?: { id: string },
+    options?: PolicyInvokeOptions,
   ): Promise<Operation<R[K]>[1]>;
-  /** Return this token immediately. The next invocation receives a JSON copy of state. */
-  checkpoint(
-    state: 'round-end' extends Name ? NoInfer<State> : never,
-  ): Checkpoint<'round-end'>;
-  checkpoint<N extends NoInfer<Name>>(
-    name: N,
-    state: NoInfer<State>,
-  ): Checkpoint<N>;
+  invoke<T = JsonObject>(
+    binding: string,
+    input: unknown,
+    options?: PolicyInvokeOptions,
+  ): Promise<T>;
+  step<T>(name: string, callback: () => T | Promise<T>): Promise<T>;
+  once<T extends JsonValue>(
+    key: string,
+    initialize: () => T | Promise<T>,
+  ): Promise<T>;
+  checkpoint(name?: string): Promise<void>;
+  safePoint(): Promise<void>;
+  yield(): Promise<void>;
+  reportProgress(progress: {
+    name: string;
+    current: number;
+    total?: number;
+  }): void;
 }
 export interface PolicyDefinition<
-  R extends Requirements,
+  R extends Requirements = Requirements,
   State extends object = JsonObject,
-  Name extends string = string,
   Config extends ConfigDefaults = ConfigDefaults,
   Schema extends JsonObject = JsonObject,
 > {
-  id: string;
+  id?: string;
   description?: string;
-  require: R;
+  require?: R;
   inputSchema?: JsonObject;
   input?: JsonObject;
   config?: Config;
   configSchema?: Schema;
   stateSchema?: JsonObject;
-  checkpoints?: Name[];
+  state?: State;
   outputSchema?: JsonSchema;
   defaults?: JsonObject;
-  /** The first call receives undefined. Later calls receive an owned copy of the saved state. */
-  run: (
+  migrateState?(previous: JsonObject): State;
+  run(
     ctx: PolicyContext<
       R,
-      NoInfer<State>,
-      Name,
+      State,
       string extends keyof Config
         ? SchemaObject<Schema>
         : { [K in keyof Config]: Widen<Config[K]> }
     >,
-    state?: State,
-  ) => Promise<JsonValue | object>;
+  ): Promise<JsonValue | object>;
 }
-/** Single-file Policy entrypoint. Metadata must be JSON literals for static loading. */
 export function definePolicy<
-  const R extends Requirements,
+  const R extends Requirements = Requirements,
   State extends object = JsonObject,
-  Name extends string = string,
   const Config extends ConfigDefaults = ConfigDefaults,
   const Schema extends JsonObject = JsonObject,
 >(
-  definition: PolicyDefinition<R, State, Name, Config, Schema>,
-): PolicyDefinition<R, State, Name, Config, Schema> {
+  definition: PolicyDefinition<R, State, Config, Schema>,
+): PolicyDefinition<R, State, Config, Schema> {
   return definition;
+}
+
+export function defineBindings<T>(entries: T): T {
+  return entries;
+}
+
+function record(value: unknown): value is Record<string, unknown> {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+function mergeBinding(base: unknown, over: unknown): unknown {
+  if (!record(base) || !record(over)) return over;
+  if (Object.hasOwn(over, 'plugin') && base.plugin !== over.plugin) return over;
+  const merged = { ...base };
+  for (const [key, value] of Object.entries(over)) {
+    if (['__proto__', 'constructor', 'prototype'].includes(key))
+      throw new Error('Invalid binding key');
+    merged[key] = mergeBinding(base[key], value);
+  }
+  return merged;
+}
+export function overrideBindings<D extends object, O extends object>(
+  defaults: D,
+  overrides: O,
+): Omit<D, keyof O> & O {
+  return mergeBinding(defaults, overrides) as Omit<D, keyof O> & O;
 }

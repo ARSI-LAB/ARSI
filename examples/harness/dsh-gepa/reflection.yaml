@@ -1,4 +1,9 @@
+trigger: { on: session-completed, every: 3 }
 evidence:
-  includeSteps: [proposal, proposal_evaluation]
-targets:
-  include: { proposer: '*' }
+  includeSteps:
+    [
+      proposal/evaluate_parent,
+      proposal/evaluate_merge_parent,
+      proposal/propose,
+      proposal_evaluation,
+    ]

@@ -121,6 +121,7 @@ function row(entry: Entry): JsonObject {
     parentCallId: _parent,
     owner: _owner,
     refs: _refs,
+    policySources: _sources,
     ...values
   } = entry.data;
   return { id: entry.id, ...values, links: entry.links };
@@ -183,6 +184,7 @@ export class SessionReader {
       scope.current ?? sessionOf(index.calls.get(scope.caller ?? '') ?? {});
     this.materials = new MemoryMaterials(context, config, selection);
     const allowed = new Set<string>();
+    const visiblePaths = new Set<string>();
     const fingerprints = new Map<string, string>();
     const candidateAllowed = config.evidenceView !== 'training-summary';
     for (const [owner, source] of selection) {
@@ -194,6 +196,8 @@ export class SessionReader {
         )
           continue;
         this.attempts.set(key, { attempt, owner });
+        if (receipt.parentCallId === 'root')
+          visiblePaths.add(string(receipt.path));
         allowed.add(key);
         fingerprints.set(key, source.fingerprint);
         for (const item of attempt.objects)
@@ -229,6 +233,19 @@ export class SessionReader {
       }
       for (const entry of session.entries.values()) {
         if (!entry.data.source) continue;
+        // A Policy can paraphrase any delivered result without citing a ref.
+        // Check that full boundary even when the text links only a public fact.
+        const { policySources, ...data } = entry.data;
+        if (
+          entry.data.source === 'PolicyMemory' &&
+          !Array.isArray(policySources)
+        )
+          continue;
+        if (
+          policySources !== undefined &&
+          strings(policySources).some((path) => !visiblePaths.has(path))
+        )
+          continue;
         const related = entry.links.map((k) => session.entries.get(k)!);
         if (related.some((e) => !allowedEntry(e, allowed))) continue;
         // Free text can reveal scores even when it contains no score-like keywords.
@@ -246,7 +263,10 @@ export class SessionReader {
         for (const key of entry.links) linked.add(key);
         entries.set(entry.id, {
           ...entry,
-          data: object(memoryProjection(entry.data, config.evidenceView)),
+          data: {
+            ...object(memoryProjection(data, config.evidenceView)),
+            ...(policySources === undefined ? {} : { policySources }),
+          },
         });
       }
       for (const key of linked)

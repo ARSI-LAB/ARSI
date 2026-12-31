@@ -22,7 +22,7 @@
 
 ## 续跑和回放使用同一个程序
 
-Recipe 可以内嵌评测配置，也可以引用独立 YAML。两种写法都遵循 [Solver 的程序选择规则](solver-matrix_zh.md)。ARSI 加载 Recipe 时，Evaluator 检查运行时配置，在首次锁定实验时解析 `latest`。ARSI 在实验记录中保存锁，续跑时将原来的程序选择和锁交给 Evaluator 校验。所需程序或解释器变化时，请恢复原文件或新建实验。
+Recipe 可以内嵌评测配置，也可以引用独立 YAML。两种写法都遵循 [Solver 的程序选择规则](solver-matrix_zh.md)。ARSI 加载 Recipe 时，Evaluator 检查运行时配置，在首次锁定实验时解析 `latest`。续跑时，ARSI 将保存的程序选择和锁交给 Evaluator 校验。仅凭实验 ID 即可续跑，无需原 Recipe 或评测文件，安装目标也会保留。所需程序或解释器变化时，请恢复原文件或新建实验。
 
 回放任一候选时，请移动完整的导出目录，保留 `evaluator.yaml` 中自动生成的发行信息和随附的 `runtime/` 或 `source/` 目录。请在回放机单独提供所需凭据。若有 `runtime-requirements.json`，先按说明准备本机依赖。ARSI 续跑可以用同一程序发起新的评测。Evaluator 自身的 `--resume` 还要确认原评测的依赖可以复现，标记为 `limited` 的运行时可能被拒绝。
 

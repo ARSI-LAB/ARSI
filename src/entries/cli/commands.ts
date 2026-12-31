@@ -18,7 +18,7 @@ import {
   registerNativeDelivery,
 } from './native-delivery.js';
 import { statSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import { aborted } from 'node:util';
 import {
   Argument,
@@ -153,9 +153,11 @@ export async function runCommand(
     );
   program
     .command('policy')
-    .description('Check Policy files and Recipe bindings')
-    .command('check <file>')
-    .description('Compile a Policy without starting an experiment')
+    .description('Check trusted Strategy directories and Recipe bindings')
+    .command('check <directory>')
+    .description(
+      'Type-check a trusted Strategy and execute its module initialization without starting an experiment',
+    )
     .option(
       '--recipe <file>',
       'Check the selected Policy, bindings and configuration',
@@ -173,28 +175,45 @@ export async function runCommand(
         runJson(command, async (runtime) => {
           if (options.cases !== undefined && !options.recipe)
             throw new Error('--cases requires --recipe');
-          const { Policy } = await import('../../runtime/policy/policy.js');
-          const policy = await Policy.load(resolve(file), runtime.registry);
-          const checked = options.recipe
-            ? await inspectRecipe(options.recipe, runtime, {
-                digest: policy.digest,
-                cases: options.cases,
-              })
-            : undefined;
+          const directory = resolve(
+            basename(file) === 'policy.ts' ? dirname(file) : file,
+          );
+          if (options.recipe) {
+            const checked = await inspectRecipe(options.recipe, runtime, {
+              directory,
+              cases: options.cases,
+            });
+            return {
+              valid: true,
+              id: checked.policy,
+              digest: checked.policyDigest,
+              ...(checked.cases && { cases: checked.cases }),
+            };
+          }
+          const { checkStrategyDirectory } = await import(
+            '../../runtime/loaders/strategy-directory.js'
+          );
           return {
             valid: true,
-            id: policy.id,
-            digest: policy.digest,
-            checkpoints: policy.checkpoints,
-            ...(checked?.cases && { cases: checked.cases }),
+            ...(await checkStrategyDirectory(directory, runtime.registry, {
+              runtimeDirectory: runtime.manager.directory,
+              signal: context.signal,
+            })),
           };
         }),
     );
 
-  installationOptions(program.command('run <recipe.yaml>'))
+  installationOptions(program.command('run [recipe.yaml]'))
     .description('Run or resume an experiment')
     .option('--id <experiment-id>', 'Set the experiment ID')
-    .option('--resume', 'Resume an experiment using a compatible Recipe')
+    .option(
+      '--resume',
+      'Resume from the sealed definition and checkpoint using --id',
+    )
+    .option(
+      '--replace-strategy <directory>',
+      'Check and replace the active Strategy on resume',
+    )
     .option(
       '--allow-native-auth-in-docker',
       'Allow personal credentials in trusted local Docker tasks during this run',
@@ -503,20 +522,21 @@ export async function runCommand(
         );
     if (kind === 'reflection')
       group
-        .command('export <revisionID>')
-        .description('Export a portable Policy strategy to a new directory')
-        .requiredOption('--to <directory>', 'New directory for strategy.json')
-        .option('--binding <alias>', 'Export one committed plugin')
+        .command('export <experiment-id>')
+        .description('Export an editable Strategy to a new directory')
+        .requiredOption('--to <directory>', 'New directory for the Strategy')
+        .option(
+          '--revision <revision-id>',
+          'Sealed Strategy revision (default: active)',
+        )
         .action(
           (
             id: string,
-            options: { to: string; binding?: string },
+            options: { to: string; revision?: string },
             command: Command,
           ) =>
             runJson(command, ({ manager }) =>
-              options.binding
-                ? manager.exportPlugin(id, options.binding, options.to)
-                : manager.exportStrategy(id, options.to),
+              manager.exportStrategy(id, options.to, options.revision),
             ),
         );
     for (const operation of ['show', 'apply'] as const) {
@@ -565,7 +585,8 @@ export async function runCommand(
     const name = commandPath(command);
     const experimentId =
       name === 'run' ? command.opts<{ id?: string }>().id : undefined;
-    const target = name === 'run' ? command.args[0] : name;
+    const target =
+      name === 'run' ? (command.args[0] ?? experimentId ?? name) : name;
     result = await context.dispatch(
       name,
       commandOptions(),
@@ -575,10 +596,11 @@ export async function runCommand(
   }
 
   function runExperiment(
-    file: string,
+    file: string | undefined,
     {
       id,
       resume = false,
+      replaceStrategy,
       allowNativeAuthInDocker,
       home,
       scope,
@@ -586,19 +608,23 @@ export async function runCommand(
     }: NativeOptions & {
       id?: string;
       resume?: boolean;
+      replaceStrategy?: string;
       allowNativeAuthInDocker?: boolean;
     },
     command: Command,
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
+    if (!resume && !file)
+      command.error("missing required argument 'recipe.yaml'");
     return runAction(command, async () => {
       const { manager } = await openRuntime();
       const { executeRun } = await import('./run/index.js');
-      const experiment = await executeRun(manager, resolve(file), {
+      const experiment = await executeRun(manager, file ? resolve(file) : '', {
         native: overrides({ home, scope, executable }),
         ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
         id,
         resume,
+        ...(replaceStrategy ? { replaceStrategy } : {}),
         signal: context.signal,
         logging: context.dispatch !== undefined,
       });
@@ -677,16 +703,17 @@ export async function runCommand(
   async function inspectRecipe(
     file: string,
     { registry, manager }: Runtime,
-    check?: { digest: string; cases: string | undefined },
+    check?: { directory: string; cases: string | undefined },
   ) {
     const { Recipe } = await import('../../runtime/loaders/recipe.js');
     const recipe = await Recipe.load(resolve(file), registry, {
       rootDirectory: manager.rootDirectory,
       runtimeDirectory: manager.directory,
+      expectedStrategyDirectory: check?.directory,
+      checkStrategy: !!check,
+      signal: context.signal,
     });
     try {
-      if (check && check.digest !== recipe.policy.digest)
-        throw new Error('The Recipe selects a different Policy');
       const cases =
         check?.cases !== undefined
           ? await (

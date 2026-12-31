@@ -41,32 +41,7 @@ test('Manager records partial Policy output when elapsedWallMs is exhausted', as
     {
       budget: { elapsedWallMs },
       policy: {
-        state_schema: { type: 'object' },
-        state: { best: null },
-        steps: [
-          { id: 'measure', type: 'invoke', use: 'driver' },
-          {
-            id: 'search',
-            type: 'if',
-            if: true,
-            then: {
-              steps: [
-                {
-                  id: 'adopt',
-                  type: 'state',
-                  state: {
-                    best: '${{ steps.measure.output.measurementRef }}',
-                  },
-                },
-                { id: 'next', type: 'invoke', use: 'driver' },
-              ],
-            },
-          },
-        ],
-        output: {
-          best: '${{ state.best }}',
-          first: '${{ steps.measure.output.measurementRef }}',
-        },
+        body: "const first=(await ctx.invoke('driver',{})).measurementRef;ctx.state.partialOutput={best:first,first};await ctx.checkpoint();return ctx.invoke('driver',{});",
       },
     },
   );
@@ -105,13 +80,7 @@ test('Manager enforces and displays an explicit operation limit and counts resum
     {
       budget: { operations: 2, evaluationRuns: 4 },
       policy: {
-        state_schema: { type: 'object' },
-        state: {},
-        steps: [
-          { id: 'first', type: 'invoke', use: 'driver' },
-          { id: 'second', type: 'invoke', use: 'driver' },
-        ],
-        output: {},
+        body: "await ctx.once('first',()=>ctx.invoke('driver',{}));return ctx.invoke('driver',{});",
       },
     },
   );

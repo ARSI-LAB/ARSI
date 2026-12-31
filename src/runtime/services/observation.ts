@@ -13,11 +13,7 @@
 // limitations under the License.
 
 import { strategyChanges } from '../evolution/strategy-diff.js';
-import {
-  historicalSource,
-  executionTrace,
-  pluginEvidence,
-} from './revision-observation.js';
+import { executionTrace, pluginEvidence } from './revision-observation.js';
 import {
   ExperimentReader,
   compareCalls,
@@ -90,11 +86,14 @@ import {
 import { validate } from '../../shared/schema.js';
 import { measurementItemsSchema } from '../../contracts/models/measurement.js';
 import { parseFileTree } from '../../contracts/models/file-tree.js';
-import { readIterationScopes } from '../../shared/iterations.js';
 import { readWatchdog } from '../watchdog/records.js';
 import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
-import { queryPolicyStructure } from './policy-structure-query.js';
+import {
+  queryPolicyStructure,
+  strategyCheckpoint,
+  strategyReview,
+} from './policy-structure-query.js';
 import { isExecutionActive } from '../manager/execution-lock.js';
 import { revisionParameterPaths } from '../evolution/parameters.js';
 import { isEvolutionInProgress, revisionDepths } from '../evolution/records.js';
@@ -214,18 +213,14 @@ export async function includeWatchdogStartups(
 function officialScores(
   source: JsonObject,
 ): NonNullable<ExperimentOverview['official']> {
-  const { score, testScore, adoptionCount, pendingValidations } = source;
-  if (
-    typeof score !== 'number' ||
-    typeof adoptionCount !== 'number' ||
-    typeof pendingValidations !== 'number'
-  )
-    throw new Error('Invalid official summary');
+  const { status, candidateRef, score, testScore } = source;
+  if (status !== 'succeeded' && status !== 'failed' && status !== 'not-run')
+    throw new Error('Invalid acceptance status');
   return {
-    score,
-    testScore: typeof testScore === 'number' ? testScore : null,
-    adoptionCount,
-    pendingValidations,
+    status,
+    ...(typeof candidateRef === 'string' ? { candidateRef } : {}),
+    ...(typeof score === 'number' ? { score } : {}),
+    ...(typeof testScore === 'number' ? { testScore } : {}),
   };
 }
 export class ObservationQueries {
@@ -277,36 +272,14 @@ export class ObservationQueries {
     return { directory: this.directory ? resolve(this.directory) : null };
   }
 
-  /** Read only committed definitions and the selected experiment’s immutable revision. */
+  /** Query persisted Strategy facts without loading any experiment code. */
   async policyStructure(
     id: string,
     revisionRef?: string,
   ): Promise<PolicyStructure> {
     await this.experiment(id);
-    let revision: JsonObject | undefined;
-    if (revisionRef !== undefined) {
-      await this.assertRevision(id, revisionRef);
-      revision = await this.records(id).read('revisions', revisionRef);
-      if (revision.ref !== revisionRef)
-        throw new Error('Revision identity mismatch');
-    }
-    return queryPolicyStructure(id, {
-      ...(revision
-        ? {
-            applyRevision: (source) =>
-              historicalSource(source, revision!, this.artifactsFor(id)),
-          }
-        : {}),
-      readDefinition: () => this.records(id).read('definitions', id),
-      collectSecrets: async (locked) =>
-        payloadSecrets(
-          locked,
-          payloadSecrets(revision, await this.secrets(id)),
-        ),
-      clean: (value, secrets, redactKeys) =>
-        this.clean(value, secrets, redactKeys),
-      isSecretField: (field) => secretField.test(field),
-    });
+    const secrets = await this.secrets(id);
+    return queryPolicyStructure(this.records(id), secrets, revisionRef);
   }
 
   private async experiment(id: string, full = false): Promise<JsonObject> {
@@ -491,9 +464,22 @@ export class ObservationQueries {
       ]),
     );
     const byRef = new Map(snapshots.map((s) => [s.ref, s]));
+    const strategy = memory ? null : await strategyCheckpoint(this.records(id));
+    const reviews = new Map(
+      memory
+        ? []
+        : [...attempts.values()].map(
+            (run) => [run, strategyReview(run, strategy)] as const,
+          ),
+    );
+    const activated = new Set(
+      [...reviews.values()]
+        .filter((review) => review.status === 'activated')
+        .map((review) => review.revision),
+    );
     const traces = new Map<string, JsonObject[]>();
     const firstCalls = new Map<string, Map<string, JsonObject>>();
-    if (!memory && snapshots.length) {
+    if (!memory && (snapshots.length || activated.size)) {
       const journal = this.records(id).journal;
       const calls = journal
         ? [...(await journal.index()).attempts.values()]
@@ -503,7 +489,7 @@ export class ObservationQueries {
         const policyRef = call.policyRevisionRef ?? call.revisionRef ?? initial;
         if (
           typeof policyRef === 'string' &&
-          artifacts.has(policyRef) &&
+          (artifacts.has(policyRef) || activated.has(policyRef)) &&
           call.parentCallId === 'root' &&
           String(call.path).startsWith('steps/')
         ) {
@@ -632,6 +618,7 @@ export class ObservationQueries {
         String((await this.experiment(id)).status),
       );
     for (const run of attempts.values()) {
+      const update = reviews.get(run);
       const interrupted = ended && isEvolutionInProgress(run.status);
       records.push({
         id: run.evolutionId ?? null,
@@ -664,6 +651,22 @@ export class ObservationQueries {
               .join(' ')
           : (run.reason ?? null),
         status: run.status ?? 'unknown',
+        ...(update?.revision
+          ? {
+              status: update.status,
+              reason: update.reason,
+              inProgress: update.status === 'pending',
+              parentRef: update.parent,
+              strategyVersion: update.revision,
+              ...(update.status === 'activated'
+                ? { executions: traces.get(update.revision) ?? [] }
+                : {}),
+              strategyChanges: update.changes.map((path) => ({
+                path,
+                action: 'changed',
+              })),
+            }
+          : {}),
         path: run.triggerPath ?? null,
         callId: run.callId ?? null,
         startedAt: run.startedAt ?? null,
@@ -688,15 +691,11 @@ export class ObservationQueries {
       status: experiment.status ?? 'unknown',
       revisions,
       official:
-        typeof official.score === 'number'
+        typeof official.status === 'string'
           ? {
-              score: official.score,
-              testScore: official.testScore ?? null,
-              incumbentRef: official.incumbentRef ?? null,
-              adoptionCount: official.adoptionCount ?? 0,
-              pendingValidations: official.pendingValidations ?? null,
-              receipts: official.receipts ?? [],
-              testReceipts: official.testReceipts ?? [],
+              ...officialScores(official),
+              reports: official.reports ?? [],
+              protocolDigest: official.protocolDigest ?? null,
             }
           : null,
       usage: Object.fromEntries(
@@ -1123,7 +1122,7 @@ export class ObservationQueries {
           }
         : {}),
       usage,
-      ...(record.official && typeof object(record.official).score === 'number'
+      ...(record.official && typeof object(record.official).status === 'string'
         ? { official: officialScores(object(record.official)) }
         : {}),
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),
@@ -1152,6 +1151,10 @@ export class ObservationQueries {
         for (const key of [
           'experimentId',
           'callId',
+          'strategyCall',
+          'sessionId',
+          'sessionAttemptId',
+          'stepPath',
           'attemptId',
           'parentCallId',
           'bindingId',
@@ -1220,6 +1223,19 @@ export class ObservationQueries {
         ? metadata.memory
         : undefined;
     return {
+      ...(typeof record.sessionId === 'string'
+        ? { sessionId: redactText(record.sessionId, secrets) }
+        : {}),
+      ...(typeof record.sessionAttemptId === 'string'
+        ? { sessionAttemptId: redactText(record.sessionAttemptId, secrets) }
+        : {}),
+      ...(Array.isArray(record.stepPath)
+        ? {
+            stepPath: record.stepPath.map((step) =>
+              redactText(string(step), secrets),
+            ),
+          }
+        : {}),
       callId: string(record.callId),
       ...(memory &&
       typeof memory === 'object' &&
@@ -1609,7 +1625,14 @@ export class ObservationQueries {
         const receipt = lineage.attempts.get(key);
         if (!receipt) break;
         const path = optionalText(receipt.path);
-        if (path && readIterationScopes(path).length) originPath ??= path;
+        if (
+          path &&
+          (receipt.parentCallId === 'root' || receipt.parentCallId == null) &&
+          (receipt.strategyCall === true ||
+            path.startsWith('steps/') ||
+            path.startsWith('loop/'))
+        )
+          originPath ??= path;
         const batch = object(
           receipt.outputLinks ?? candidateLinks(receipt.output),
         ).candidateRefs;

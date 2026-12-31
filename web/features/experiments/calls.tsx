@@ -21,7 +21,7 @@ import {
   ownerCallId,
   isAgentCall,
 } from '../../../src/shared/observation/call-labels.js';
-import { useExperimentView, useRoundLabels } from './experiment-view';
+import { useExperimentView, useSessionLabels } from './experiment-view';
 import React from 'react';
 import {
   parseCallDetail,
@@ -246,7 +246,7 @@ function CallPayload({
     finished,
   );
   const current = selected ?? result.data;
-  const stages = callStages(measurements, useRoundLabels().harness);
+  const stages = callStages(measurements, useSessionLabels().harness);
   if (unresolved)
     return history.data ? (
       <p role="alert" className="error-notice">
@@ -267,8 +267,8 @@ function CallPayload({
           <div className="section-heading">
             <h3>
               {identity?.title}
-              {identity?.round ? (
-                <span className="call-round">{identity.round}</span>
+              {identity?.session ? (
+                <span className="call-round">{identity.session}</span>
               ) : null}
             </h3>
             <Status value={current.status} />
@@ -330,11 +330,11 @@ function CallPayload({
               {current.policyRevisionRef &&
               current.policyRevisionRef !== current.revisionRef ? (
                 <>
-                  <dt>Policy revision</dt>
+                  <dt>Strategy revision</dt>
                   <dd>
                     <a
                       className="text-link"
-                      href={route(id, 'evolution', undefined, undefined, {
+                      href={route(id, 'policy', undefined, undefined, {
                         revision: current.policyRevisionRef,
                       })}
                     >
@@ -440,19 +440,19 @@ export function Calls({
   call?: string;
 }): React.JSX.Element {
   const location = useRoute();
-  const roundFilter = location.round ?? '',
+  const sessionFilter = location.session ?? '',
     search = location.search ?? '',
     status = location.status ?? '';
   const setOffset = (value: number): void =>
     replaceRouteSelection({ offset: value });
   const { page } = useExperimentView();
   const { calls, measurements } = page;
-  const stages = callStages(measurements, useRoundLabels().harness);
+  const stages = callStages(measurements, useSessionLabels().harness);
   const byId = new Map(calls.map((item) => [item.callId, item]));
   const identities = new Map(
     calls.map((item) => [item.callId, callLabels(item, calls, stages, byId)]),
   );
-  const { statuses, rounds, components, offset: pageOffset, total } = page;
+  const { statuses, sessions, components, offset: pageOffset, total } = page;
   const selectedComponents = location.components
     ? location.components.split(',').filter(Boolean)
     : components.filter((plugin) => !plugin.startsWith('application.'));
@@ -482,21 +482,21 @@ export function Calls({
           <div className="call-filters">
             <>
               <label>
-                Round
+                Session
                 <select
-                  value={roundFilter}
+                  value={sessionFilter}
                   onChange={(event) => {
                     replaceRouteSelection({
-                      round: event.target.value,
+                      session: event.target.value,
                       offset: 0,
                       call: undefined,
                       attempt: undefined,
                     });
                   }}
                 >
-                  <option value="">All rounds</option>
-                  {rounds.map((round) => (
-                    <option key={round}>{round}</option>
+                  <option value="">All sessions</option>
+                  {sessions.map((session) => (
+                    <option key={session}>{session}</option>
                   ))}
                 </select>
               </label>
@@ -643,7 +643,7 @@ export function Calls({
                           : undefined
                       }
                       href={route(id, 'calls', undefined, undefined, {
-                        round: location.round,
+                        session: location.session,
                         components: location.components,
                         call: item.callId,
                         search,
@@ -653,9 +653,9 @@ export function Calls({
                     >
                       <div className="compact-call-heading">
                         <strong>{identities.get(item.callId)!.title}</strong>
-                        {identities.get(item.callId)!.round ? (
+                        {identities.get(item.callId)!.session ? (
                           <span className="call-round">
-                            {identities.get(item.callId)!.round}
+                            {identities.get(item.callId)!.session}
                           </span>
                         ) : null}
                         {item.status !== 'succeeded' ? (

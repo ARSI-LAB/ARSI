@@ -41,7 +41,7 @@ test('Policy bindings cannot select registered Policies as child plugins', async
     }),
   );
   registry.registerPolicy('policy.child', '/unread-child.yaml');
-  const policy = new Policy(
+  const policy = Policy.fromStrategy(
     {
       schemaVersion: 'rsi.policy/v1',
       id: 'policy.parent',
@@ -49,10 +49,12 @@ test('Policy bindings cannot select registered Policies as child plugins', async
       output_schema: true,
       require: { child: { contract: 'contract.child' } },
       defaults: { bindings: { child: { plugin: 'policy.child' } } },
-      steps: [],
-      output: null,
+      async run() {
+        return null;
+      },
     },
-    { contracts: registry },
+    'policy.ts',
+    registry,
   );
   await assert.rejects(
     Recipe.fromJSON(

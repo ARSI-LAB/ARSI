@@ -189,29 +189,11 @@ Read context/input.json and context/measurements.json. Treat context and sources
       message,
       cwd,
       capture,
-      ...(delivery?.inspectFiles || delivery?.development || delivery?.query
+      ...(delivery?.development || delivery?.query
         ? {
             tools: [
               ...(delivery.query ? [delivery.query.tool] : []),
               ...(delivery.development?.tools ?? []),
-              ...(delivery.inspectFiles
-                ? Object.entries({
-                    policy_inspect:
-                      'Read the authorized Policy boundary and editable categories.',
-                    policy_validate:
-                      'Validate the current complete candidate without activating it.',
-                    policy_diff:
-                      'Preview changed files, skipped steps and the continuation of each active block.',
-                  }).map(([name, description]) => ({
-                    name,
-                    description,
-                    inputSchema: {
-                      type: 'object',
-                      properties: {},
-                      additionalProperties: false,
-                    },
-                  }))
-                : []),
             ],
           }
         : {}),
@@ -233,7 +215,6 @@ export async function editResource(
   roles?: readonly AgentRole[],
 ): Promise<{
   resourceRef: string | null;
-  changeRef: string | null;
   reason: string;
 }> {
   const original = ref
@@ -246,8 +227,6 @@ export async function editResource(
 
   const before = filesByPath(original);
   const constraints = object(input.editConstraints ?? {});
-  const directories =
-    context.validateResourceEdit?.directoryRootsFor?.(constraints) ?? [];
   const allowed =
     constraints.allowedPaths === undefined
       ? null
@@ -257,7 +236,7 @@ export async function editResource(
       parseFileTree(await context.artifacts.readJson(artifactRef)).files,
     );
     signal.throwIfAborted();
-    const edits: { path: string; content: string | null }[] = [];
+    let changed = 0;
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     let bytes = 0;
     for (const path of changedFilePaths(before, after)) {
@@ -265,17 +244,13 @@ export async function editResource(
         throw new OperationRejectedError(
           'Cannot modify read-only context: ' + path,
         );
-      if (
-        allowed &&
-        !allowed.some((pattern) => matchesGlob(path, pattern)) &&
-        !directories.some((root) => path.startsWith(root + '/'))
-      )
+      if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
         throw new OperationRejectedError(
           `Resource edit path is not authorized: ${path}`,
         );
       if (
         typeof constraints.maxChangedFiles === 'number' &&
-        edits.length >= constraints.maxChangedFiles
+        changed >= constraints.maxChangedFiles
       )
         throw new OperationRejectedError(
           'Resource edit maxChangedFiles exceeded: ' + path,
@@ -290,24 +265,21 @@ export async function editResource(
         throw new OperationRejectedError(
           'Resource edit exceeds byte limit: ' + path,
         );
-      let text: string | null = null;
       if (content) {
         try {
-          text = decoder.decode(content);
+          decoder.decode(content);
         } catch (cause) {
           throw new OperationRejectedError('Invalid UTF-8 resource: ' + path, {
             cause,
           });
         }
       }
-      edits.push({ path, content: text });
+      changed++;
     }
-    return edits;
+    return changed > 0;
   }
 
-  let validated:
-    | { artifactRef: string; edits: Awaited<ReturnType<typeof resourceEdits>> }
-    | undefined;
+  let validated: { artifactRef: string; changed: boolean } | undefined;
   const snapshot = await requestFileEdit(
     config,
     input,
@@ -320,13 +292,10 @@ export async function editResource(
       ...(context.validateResourceEdit?.development
         ? { development: context.validateResourceEdit.development }
         : {}),
-      ...(context.validateResourceEdit?.preview
-        ? { inspectFiles: context.validateResourceEdit.preview }
-        : {}),
       async validateFile(_path, artifactRef, signal) {
-        const edits = await resourceEdits(artifactRef, signal);
+        const changed = await resourceEdits(artifactRef, signal);
         await context.validateResourceEdit?.(artifactRef);
-        validated = { artifactRef, edits };
+        validated = { artifactRef, changed };
       },
     },
   );
@@ -335,26 +304,15 @@ export async function editResource(
   if ('error' in item) throw new OperationRejectedError(item.error);
 
   context.signal.throwIfAborted();
-  const edits =
+  const changed =
     validated?.artifactRef === item.artifactRef
-      ? validated.edits
+      ? validated.changed
       : await resourceEdits(item.artifactRef, context.signal);
-
   const reason = item.reason || snapshot.text.trim();
-  if (!edits.length)
-    return {
-      resourceRef: ref,
-      changeRef: null,
-      reason: reason || 'No resource files changed.',
-    };
-  const changeRef = await context.artifacts.putJson({
-    before: ref,
-    after: item.artifactRef,
-    edits,
-  });
   return {
-    resourceRef: item.artifactRef,
-    changeRef,
-    reason: reason || 'Updated resource files.',
+    resourceRef: changed ? item.artifactRef : ref,
+    reason:
+      reason ||
+      (changed ? 'Updated resource files.' : 'No resource files changed.'),
   };
 }

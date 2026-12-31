@@ -55,6 +55,7 @@ export function revisionDepths(
 }
 
 const terminalStatuses = [
+  'submitted',
   'activated',
   'updated',
   'no-change',
@@ -74,7 +75,7 @@ export interface RuntimeEvolutionResult extends JsonObject {
   evolutionId: string;
   status: RuntimeEvolutionTerminalStatus;
   reason: string;
-  revisionRefs: Record<string, string>;
+  revision: string | null;
   memoryRef: string | null;
 }
 export const runtimeEvolutionResultSchema: JsonSchema = {
@@ -84,9 +85,9 @@ export const runtimeEvolutionResultSchema: JsonSchema = {
     status: { enum: [...terminalStatuses] },
     reason: { type: 'string' },
     memoryRef: { type: ['string', 'null'] },
-    revisionRefs: { type: 'object', additionalProperties: { type: 'string' } },
+    revision: { type: ['string', 'null'] },
   },
-  required: ['evolutionId', 'status', 'reason', 'revisionRefs', 'memoryRef'],
+  required: ['evolutionId', 'status', 'reason', 'revision', 'memoryRef'],
   additionalProperties: false,
 };
 export interface RuntimeEvolutionRecord extends JsonObject {

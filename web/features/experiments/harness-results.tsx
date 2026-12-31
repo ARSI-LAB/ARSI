@@ -15,7 +15,7 @@
 import {
   primaryMetric,
   primaryScore,
-  roundAverage,
+  sessionAverage,
 } from '../../../src/shared/observation/measurement-score.js';
 import React from 'react';
 import type { MeasurementSummary } from '../../api/observation-client';
@@ -29,7 +29,7 @@ import {
   TableRow,
 } from '../../components/ui/table';
 import { Status } from '../../components/observation-feedback';
-import { useRoundLabels } from './experiment-view';
+import { useSessionLabels } from './experiment-view';
 import type { Delivery } from '../../../src/contracts/dashboard.js';
 import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 import { route } from '../../app/routing';
@@ -46,7 +46,7 @@ export function HarnessResults({
   measurements: MeasurementSummary[];
   deliveries: Delivery;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
+  const labels = useSessionLabels();
   return (
     <HarnessResultsView
       id={id}
@@ -66,14 +66,14 @@ export function HarnessResultsView({
   id: string;
   measurements: MeasurementSummary[];
   deliveries: Delivery;
-  labels: Pick<ReturnType<typeof useRoundLabels>, 'harness' | 'task'>;
+  labels: Pick<ReturnType<typeof useSessionLabels>, 'harness' | 'task'>;
 }): React.JSX.Element {
   const groups = new Map<string, MeasurementSummary[]>();
   for (const measurement of measurements) {
     const stage = labels.harness(measurement.ref);
     if (stage)
-      groups.set(stage.round, [
-        ...(groups.get(stage.round) ?? []),
+      groups.set(stage.session, [
+        ...(groups.get(stage.session) ?? []),
         measurement,
       ]);
   }
@@ -90,13 +90,13 @@ export function HarnessResultsView({
     [...groups.values()].flat().flatMap((item) => item.metrics),
   );
   const averages = columns.map((variant) => {
-    const rounds = [...groups.values()].map((items) =>
+    const sessions = [...groups.values()].map((items) =>
       items.filter((item) => matches(item, variant)),
     );
     return {
       variant,
-      value: roundAverage(rounds, metric),
-      count: rounds.filter((items) =>
+      value: sessionAverage(sessions, metric),
+      count: sessions.filter((items) =>
         items.some((item) => primaryScore(item, metric) !== null),
       ).length,
     };
@@ -108,7 +108,7 @@ export function HarnessResultsView({
           <h2>Harness comparison</h2>
           <p>
             Compare each harness stage and the saved selection across recorded
-            task rounds.
+            task sessions.
           </p>
         </div>
       </div>
@@ -121,7 +121,7 @@ export function HarnessResultsView({
             <span>{variant}</span>
             <strong>{value === null ? '—' : scoreLabel(value)}</strong>
             <small>
-              Average score · {count}/{groups.size} rounds
+              Average score · {count}/{groups.size} sessions
             </small>
           </div>
         ))}
@@ -129,15 +129,15 @@ export function HarnessResultsView({
       <Card>
         <CardHeader>
           <div className="section-heading">
-            <h2>Results by round</h2>
-            <span className="muted">{groups.size} rounds</span>
+            <h2>Results by session</h2>
+            <span className="muted">{groups.size} sessions</span>
           </div>
         </CardHeader>
         <CardContent className="policy-results-table-content">
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead>Round</TableHead>
+                <TableHead>Session</TableHead>
                 <TableHead>Task</TableHead>
                 {columns.map((variant) => (
                   <TableHead key={variant}>{variant}</TableHead>
@@ -149,7 +149,7 @@ export function HarnessResultsView({
                 .sort(([a], [b]) =>
                   a.localeCompare(b, undefined, { numeric: true }),
                 )
-                .map(([round, records]) => {
+                .map(([session, records]) => {
                   const tasks = [
                     ...new Set(
                       records
@@ -158,9 +158,11 @@ export function HarnessResultsView({
                     ),
                   ];
                   return (
-                    <TableRow key={round}>
+                    <TableRow key={session}>
                       <TableCell>
-                        <strong className="harness-round-label">{round}</strong>
+                        <strong className="harness-round-label">
+                          {session}
+                        </strong>
                       </TableCell>
                       <TableCell>
                         <div className="harness-result-task">
@@ -200,7 +202,7 @@ export function HarnessResultsView({
                                         undefined,
                                         { measurement: item.ref },
                                       )}
-                                      aria-label={`${round} · ${variant} · ${score === null ? 'Score unavailable' : scoreLabel(score)}`}
+                                      aria-label={`${session} · ${variant} · ${score === null ? 'Score unavailable' : scoreLabel(score)}`}
                                     >
                                       {score === null ? '—' : scoreLabel(score)}
                                     </a>
@@ -248,7 +250,7 @@ export function HarnessResultsView({
                         {count < groups.size ? (
                           <small className="muted">
                             {' '}
-                            · {count}/{groups.size} rounds
+                            · {count}/{groups.size} sessions
                           </small>
                         ) : null}
                       </TableCell>
@@ -259,7 +261,7 @@ export function HarnessResultsView({
             </TableBody>
           </Table>
           {!groups.size ? (
-            <p className="empty-state">No round evaluations recorded.</p>
+            <p className="empty-state">No session evaluations recorded.</p>
           ) : null}
           {deliveries.missingMeasurements.length ? (
             <p className="filter-note">

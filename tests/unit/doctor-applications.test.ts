@@ -104,14 +104,16 @@ async function fixture(t: TestContext) {
     format: 'triton-ascend',
     entryFile: 'input.py',
   };
-  const policy = new Policy({
-    schemaVersion: 'rsi.policy/v1',
-    id: 'doctor.fixture',
-    input_schema: { type: 'object' },
-    output_schema: { type: 'object' },
-    steps: [],
-    output: {},
-  });
+  const policy = Policy.fromStrategy(
+    {
+      id: 'doctor.fixture',
+      async run() {
+        return {};
+      },
+    },
+    join(root, 'policy.ts'),
+    registry,
+  );
   const recipe = await Recipe.fromJSON(
     {
       schemaVersion: 'rsi.recipe/v1',

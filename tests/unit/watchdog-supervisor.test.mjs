@@ -16,7 +16,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -210,9 +217,10 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
   const pid = await trackChild(t, join(root, 'descendant'));
   const result = await pending;
   assert.equal(result.status, 'succeeded');
-  assert.equal(result.recipe.bindings.step.config.timeout, 100);
+  assert.equal(result.recipe.budget.operations, 100);
   const definition = await manager.facts.read('definitions', 'wd');
   assert.equal(definition.recipeSourcePath, join(root, 'recipe.yaml'));
+  assert.equal(definition.watchdogInstructions, 'Test instructions');
   process.kill(pid, 0);
   const registrations = (await read('registrations'))
     .trim()
@@ -290,10 +298,11 @@ test('Cancellation after a recorded retry finalizes the incident and explicit re
   assert.equal(incidents[0].outcome, 'cancelled');
   assert.ok(incidents[0].finishedAt);
   assert.equal(await read('business.log'), 'prepare\nevaluate\n');
-  declaration.bindings.step.config.scenario = 'healthy';
-  declaration.bindings.agent.config.executable = join(root, 'absent-agent');
+  declaration.budget = { operations: 200 };
   await writeFile(path, JSON.stringify(declaration));
-  assert.equal((await run({ resume: true })).status, 'succeeded');
+  const resumed = await run({ resume: true });
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(resumed.recipe.budget.operations, 200);
   assert.equal(await read('diagnosis.log'), 'call-failed\n');
   assert.equal(await read('business.log'), 'prepare\nevaluate\nevaluate\n');
 });
@@ -414,3 +423,124 @@ test(
     await waitForProcessExit(pid, 5000);
   },
 );
+
+for (const cancel of [false, true])
+  test(
+    cancel
+      ? 'Cancellation during a blocked handoff joins the worker without starting recovery'
+      : 'Watchdog ends a blocked Strategy handoff before recovery and releases its timer for the new Policy',
+    async (t) => {
+      const { root, path, manager, declaration, run, read } = await experiment(
+        t,
+        'healthy',
+        `
+    export function register(registry) {
+      registry.registerOperation({
+        id:'test.swap',
+        contract:registry.get('reflection.agent').contract,
+        configSchema:{type:'object'},
+        async create(){
+          return {
+            async execute(input, ctx){
+              const tree = await ctx.artifacts.readJson(input.resourceRef);
+              const file = tree.files.find((file) => file.path === 'policy.ts');
+              const next = Buffer.from(file.base64, 'base64').toString().replace('const old = true;', 'const old = false;');
+              file.base64 = Buffer.from(next).toString('base64');
+              for(const action of ['checkStrategy','submitStrategy']){
+                const {result} = await ctx.validateResourceEdit.development.run(action, {}, tree, ctx.signal);
+                if(!result.ok) throw new Error(JSON.stringify(result));
+              }
+              return {status:'edited',reason:'submitted'};
+            },
+            async dispose(){}
+          };
+        }
+      });
+    }
+  `,
+      );
+      await mkdir(join(root, 'strategy'));
+      await writeFile(
+        join(root, 'strategy', 'policy.ts'),
+        `
+    import { definePolicy } from 'arsi/policy';
+    import { existsSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
+    import { setTimeout as delay } from 'node:timers/promises';
+    const old = true;
+    const marker = ${JSON.stringify(join(root, 'blocked.pid'))};
+    export default definePolicy({
+      id:'test.handoff',
+      require:{step:'contract.watchdog-step',agent:'contract.agent'},
+      state:{ready:false},
+      async run(ctx) {
+        if(!ctx.state.ready) {
+          await ctx.invoke('step',{name:'prepare'});
+          ctx.state.ready = true;
+        }
+        if(!old) {
+          const pid = Number(readFileSync(marker, 'utf8'));
+          let alive = true;
+          try { process.kill(pid,0); } catch { alive = false; }
+          await delay(1250);
+          return {alive,ready:ctx.state.ready};
+        }
+        try { await ctx.safePoint(); }
+        finally {
+          if(!existsSync(marker)){
+            writeFileSync(marker,String(process.pid));
+            // Simulate an expired execution lease after the supervisor joins this worker.
+            utimesSync(${JSON.stringify(join(manager.directory, 'locks', 'wd.lock'))}, 0, 0);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 60_000);
+          }
+        }
+        throw new Error('unexpected continuation');
+      }
+    });
+  `,
+      );
+      await writeFile(
+        join(root, 'reflection.yaml'),
+        'trigger: {on: coordination, every: 1}\nimplementation: {ref: test.swap}\n',
+      );
+      await writeFile(
+        path,
+        JSON.stringify({
+          ...declaration,
+          policy: { path: './strategy' },
+          reflection: { configFile: './reflection.yaml' },
+          budget: { cleanupReserveMs: 1000 },
+        }),
+      );
+      if (cancel) {
+        const controller = new AbortController();
+        const settled = assert.rejects(
+          run({
+            signal: AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(startupTimeoutMs),
+            ]),
+          }),
+          /cancelled/i,
+        );
+        const oldPid = Number(await waitForFile(t, join(root, 'blocked.pid')));
+        controller.abort(new Error('Experiment cancelled'));
+        await settled;
+        assert.throws(() => process.kill(oldPid, 0), { code: 'ESRCH' });
+        await assert.rejects(manager.facts.read('watchdog', 'wd'), {
+          code: 'ENOENT',
+        });
+        return;
+      }
+      const result = await run();
+      assert.deepEqual(result.output, { alive: false, ready: true });
+      assert.equal(await read('business.log'), 'prepare\n');
+      const { incidents } = await manager.facts.read('watchdog', 'wd');
+      assert.equal(incidents.length, 1);
+      assert.equal(incidents[0].trigger, 'process-exit');
+      assert.match(
+        incidents[0].detail,
+        /Strategy handoff did not finish within 1000 ms/,
+      );
+      assert.equal(incidents[0].outcome, 'succeeded');
+    },
+  );

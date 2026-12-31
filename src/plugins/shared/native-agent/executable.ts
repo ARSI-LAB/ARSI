@@ -26,9 +26,11 @@ export async function nativeAgentCommand(
   if (process.platform !== 'win32' || !/\.(cmd|bat)$/i.test(path))
     return { command: path, args: [] };
   const launcher = await readFile(path, 'utf8');
-  const match = /"%dp0%[\\/]([^"\r\n]+\.(?:cjs|mjs|js|exe))"\s+%\*/i.exec(
-    launcher,
-  );
+  // npm uses %dp0% and Corepack uses the batch parameter %~dp0.
+  const match =
+    /"%(?:dp0%|~dp0)[\\/]([^"\r\n]+\.(?:cjs|mjs|js|exe))"\s+%\*/i.exec(
+      launcher,
+    );
   if (!match)
     throw new Error(
       'Unsupported Windows CLI launcher; configure a native executable or JavaScript entrypoint.',

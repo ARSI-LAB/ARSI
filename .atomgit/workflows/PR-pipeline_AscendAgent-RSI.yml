@@ -119,6 +119,37 @@ stages:
     name: CodeCheck_Build_Test
     select: selected_by_default
     jobs:
+      unit-tests:
+        name: Affected unit tests
+        permissions:
+          repository: read
+        runs-on: [ self-hosted, common, x86, cpu=8 ]
+        timeout-minutes: 15
+        container:
+          image: swr.cn-north-4.myhuaweicloud.com/atlas-ci/common:latest
+          options: --init --user nobody --tmpfs /tmp:exec,mode=1777,size=3g
+        env:
+          CI: 'true'
+          HOME: /tmp/arsi-ut-home
+          NODE_COMPILE_CACHE: /tmp/arsi-node-cache
+          GOMAXPROCS: '2'
+          MALLOC_ARENA_MAX: '2'
+        steps:
+          - name: Checkout PR merge
+            uses: checkout
+            with:
+              ref: refs/merge-requests/${{ env.PR_ID }}/merge
+              fetch-depth: 2
+          - name: Restore UT dependencies
+            uses: cache
+            with:
+              path: .scratch/ut-cache
+              key: arsi-ut-linux-x64-v1-${{ hashFiles('.atomgit/ut/run.sh', 'pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
+              restore-keys: |
+                arsi-ut-linux-x64-v1-
+          - name: Install dependencies and run affected tests
+            run: sh .atomgit/ut/run.sh
+
       pre-commit:
         name: pre-commit
         runs-on: [ self-hosted, common, x86, cpu=8 ]

@@ -257,6 +257,71 @@ test('WikiSkill windows project training, candidate diffs and selection aggregat
     string(files['context/evolution/comparisons.json']),
     /Most complete delivery/,
   );
+  const infraDecisionRef = await artifacts.putJson({
+    kind: 'artifact-decision',
+    selectedIndex: 1,
+    candidates: [
+      selected,
+      { candidateRef: 'base', measurementRef: 'm-eval-base' },
+    ],
+    reason: 'Infra selector rejected the candidate',
+  });
+  const infraSelection = {
+    record: {
+      callId: 'infra-decision',
+      bindingId: 'selector',
+      pluginId: 'selector.infra-failure-aware',
+      contractId: 'contract.infra-selector',
+    },
+    input: {
+      incumbentMeasurementRef: 'm-eval-base',
+      candidateMeasurementRef: 'm-eval-train1',
+    },
+    output: {
+      selectedCandidateRef: 'base',
+      measurementRef: 'm-eval-base',
+      selectionDecisionRef: infraDecisionRef,
+    },
+    frame: '',
+    parent: '',
+  };
+  await facts.write('calls', 'infra-decision', {
+    experimentId: 'wiki',
+    callId: 'infra-decision',
+    parentCallId: 'root',
+    status: 'succeeded',
+    bindingId: 'selector',
+    pluginId: 'selector.infra-failure-aware',
+    contractId: 'contract.infra-selector',
+    path: 'steps/infra-selector',
+    finishedAt: time(14),
+    input: infraSelection.input,
+    output: infraSelection.output,
+  });
+  const infraWindow = await collectEvolutionEvidence({
+    kind: 'memory',
+    context,
+    identity: 'infra-selector-window',
+    capturedAt: time(15),
+    configDigest: 'infra-selector',
+    observe: {
+      bindings: ['selector'],
+      includeCandidateDiffs: true,
+    },
+  });
+  const infraSnapshot = await facts.read(
+    'evidence-views',
+    string(infraWindow.ref),
+  );
+  const infraFiles = object(infraSnapshot.files);
+  const infraComparisons = JSON.parse(
+    string(infraFiles['context/evolution/comparisons.json']),
+  );
+  assert.equal(infraComparisons.selections.length, 1);
+  assert.equal(infraComparisons.selections[0].callId, 'infra-decision');
+  assert.equal(infraComparisons.selections[0].selectedCandidateRef, 'base');
+  assert.equal(infraComparisons.selections[0].decisionRef, infraDecisionRef);
+  assert.equal(infraComparisons.selections[0].selectionReason, null);
   const withheld = { candidateRef: 'base', measurementRef: 'm-eval-base' };
   const hiddenRef = await artifacts.putJson({
     kind: 'artifact-decision',

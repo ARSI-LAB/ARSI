@@ -37,7 +37,6 @@ for (const example of [
   'dsh-gepa',
   'dsh-harness2',
   'dsh-wikiskill',
-  'dsh-gym-gaia',
 ]) {
   test(
     example + ' exports native DSH files through the same resource identity',

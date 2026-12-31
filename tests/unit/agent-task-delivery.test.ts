@@ -1124,6 +1124,7 @@ for (const delivery of ['skill', 'files'] as const) {
           readEvidence: async (refs, opts): Promise<JsonObject> => {
             assert.deepEqual(refs, ['measurement']);
             assert.equal(opts?.view, evidenceView);
+            assert.equal(opts?.maxBytes, 12345);
             return evidenceView === 'execution'
               ? { preview: 'public trace' }
               : { feedback: 'check inputs', score: 0.625 };
@@ -1205,7 +1206,12 @@ for (const delivery of ['skill', 'files'] as const) {
           },
         });
         const proposer = await createProposerAgent(
-          { delivery, evidenceView, prompt: 'src/policies/greedy/skill.md' },
+          {
+            delivery,
+            evidenceView,
+            evidenceMaxBytes: 12345,
+            prompt: 'src/policies/greedy/skill.md',
+          },
           services,
         );
         const run = async () =>

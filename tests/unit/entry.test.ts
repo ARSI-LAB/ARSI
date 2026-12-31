@@ -37,6 +37,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'agent.opencode',
       'agent.pi',
       'agent.trae',
+      'application.files',
       'application.harness',
       'application.inference',
       'application.kernel',

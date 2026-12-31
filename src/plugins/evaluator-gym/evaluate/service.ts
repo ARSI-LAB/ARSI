@@ -26,6 +26,7 @@ import {
   reportTaskProgress,
 } from '../../../shared/task-progress.js';
 import { expandGymEnvironment } from '../internal/config.js';
+import { GymCandidateClient } from '../internal/candidates.js';
 import {
   GymEvaluationClient,
   GymEvaluationError,
@@ -65,11 +66,19 @@ export async function createGym(
       const startedAt = new Date().toISOString();
       return context.withInstance(
         candidateRef,
-        'harness',
+        'candidate-tree',
         async (execution): Promise<AgentbenchOutput> => {
           context.signal.throwIfAborted();
-          await using transfer = await gymTransport(execution);
-          const { directory, candidateKind, candidateDigest } = transfer;
+          const candidateClient =
+            settings.candidateTransport === 'upload'
+              ? new GymCandidateClient({
+                  baseUrl: settings.baseUrl,
+                })
+              : null;
+          await using transfer = await gymTransport(execution, {
+            stagingRoot: context.dataDirectory,
+          });
+          const { directory, candidateDigest } = transfer;
           const key = submissionKey(candidateRef, settings, taskIds);
           const saved = await readGymSubmission(context.facts, key);
           const existing =
@@ -109,6 +118,18 @@ export async function createGym(
                 onPending,
               );
             } else {
+              const candidate =
+                candidateClient === null
+                  ? { directory }
+                  : {
+                      candidateStoreRef: (
+                        await candidateClient.upload(
+                          directory,
+                          candidateDigest,
+                          context.signal,
+                        )
+                      ).candidateStoreRef,
+                    };
               await context.charge('evaluationRuns', 1);
               await writeGymSubmission(
                 context.facts,
@@ -133,10 +154,7 @@ export async function createGym(
                   candidateDigest,
                   taskIds,
                   settings,
-                  {
-                    directory,
-                    kind: candidateKind,
-                  },
+                  candidate,
                 ),
                 context.signal,
                 {
@@ -236,14 +254,15 @@ function nativeRequest(
   candidateDigest: string,
   taskIds: string[],
   settings: GymConfig,
-  candidate: { directory: string; kind: string },
+  candidate: { directory: string } | { candidateStoreRef: string },
 ): GymEvalRequest {
   const defaults = settings.requestDefaults;
   return {
     candidateId: candidateRef,
     candidateDigest,
-    candidateDir: candidate.directory,
-    candidateKind: candidate.kind,
+    ...('candidateStoreRef' in candidate
+      ? { candidateStoreRef: candidate.candidateStoreRef }
+      : { candidateDir: candidate.directory }),
     adapter: defaults.adapter,
     benchmark: defaults.benchmark,
     split: defaults.split,

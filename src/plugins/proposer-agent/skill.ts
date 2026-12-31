@@ -79,6 +79,9 @@ export async function proposeSkill(
   const cwd = await prepareAgentProject(context, prompt, {}, [], []);
   const evidence = await context.readEvidence(editEvidenceRefs(input), {
     view: config.evidenceView ?? 'execution',
+    ...(config.evidenceMaxBytes === undefined
+      ? {}
+      : { maxBytes: config.evidenceMaxBytes }),
   });
   const skills = tree.files
     .filter((f) =>

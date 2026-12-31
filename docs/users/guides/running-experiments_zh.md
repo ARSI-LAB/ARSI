@@ -121,11 +121,11 @@ arsi export-harness review selected
 arsi-evaluator run selected/evaluator.yaml
 ```
 
-在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如 Policy 返回的 `output.lastCandidateRef`。Gym 只导出原生文件和回执。
+在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如 Policy 返回的 `output.lastCandidateRef`。
 
 ### 单独复测某次调用
 
-以实验 `review` 为例，打开 `.rsi/experiments/review/traces/<call-id>/`，核对 `candidate.json` 与测量记录中的调用和候选。回执记录了候选文件树、有资源时的资源摘要，以及本次 YAML 的 SHA-256。两个候选可能使用相同的相对路径，仅看 YAML 摘要无法区分文件内容。
+以实验 `review` 为例，打开 `.rsi/experiments/review/traces/<call-id>/`，核对 `candidate.json` 与测量记录中的调用和候选。回执记录了候选文件树、Gym 使用的 `candidateDigest` 或 Evaluator 资源树使用的 `resourceDigest`，以及本次 YAML 的 SHA-256。两个候选可能使用相同的相对路径，仅看 YAML 摘要无法区分文件内容。
 
 将 `evaluator.yaml` 和它引用的输入复制到新目录。计算器示例需要复制 `source/`、`resources/` 和 `dataset.csv`。准备好运行时和构建工具，在新目录运行 `arsi-evaluator run evaluator.yaml`。复测无需回执，结果写入 `runs/`。原调用中的 `evaluator.json` 用于 SDK 执行和资源清理，请留在原位置。调用目录的 YAML 保留本次实际任务切片。导出候选时请核对实际任务 ID。GEPA 使用选优集，WikiSkill 使用验证集。未选定切片时沿用模板中的任务范围。
 

@@ -31,6 +31,7 @@ export type GymRequestDefaults = {
 export type GymConfig = {
   baseUrl: string;
   requestDefaults: GymRequestDefaults;
+  candidateTransport?: 'directory' | 'upload';
   poll?: { intervalMs?: number; timeoutMs?: number };
   budget?: { maxRollouts?: number; timeoutS?: number };
 };
@@ -63,6 +64,12 @@ function schema(split: JsonObject): JsonObject {
           harnessManifest: text,
         },
         required: ['adapter', 'benchmark', 'split', 'tier', 'seed'],
+      },
+      candidateTransport: {
+        enum: ['directory', 'upload'],
+        default: 'directory',
+        description:
+          'Candidate delivery mode: local staging directory or content-addressed ZIP upload.',
       },
       poll: {
         type: 'object',

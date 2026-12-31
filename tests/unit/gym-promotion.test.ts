@@ -19,7 +19,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
@@ -31,8 +31,10 @@ import {
 } from '../../src/plugins/evaluator-gym/promotion/schema.js';
 import { validate } from '../../src/shared/schema.js';
 
-const CANDIDATE_DIGEST = `sha256:${'c'.repeat(64)}`;
-const INCUMBENT_DIGEST = `sha256:${'d'.repeat(64)}`;
+const CANDIDATE_DIGEST =
+  'sha256:b930fb28fc2c52e05611563e9ee13eac72b7e9014d5b0f4a9bba4c597aff005e';
+const INCUMBENT_DIGEST =
+  'sha256:76751659f2d270607d9a7a422455925382bbc2882db73248b4ead2de2e4e0eec';
 const HARNESS_DIGEST = `sha256:${'a'.repeat(64)}`;
 const ENVIRONMENT_DIGEST = `sha256:${'b'.repeat(64)}`;
 const EVALUATION_DIGEST = `sha256:${'e'.repeat(64)}`;
@@ -45,6 +47,7 @@ interface PostedPromotion {
 interface GymFixture {
   baseUrl: string;
   posted: PostedPromotion[];
+  uploads: Buffer[];
   close(): Promise<void>;
 }
 
@@ -65,9 +68,19 @@ interface FixtureOptions {
   dropCandidateResponseOnce?: boolean;
   candidatePassRate?: number | null;
   incumbentPassRate?: number | null;
+  candidateComponentMeans?: Record<string, number>;
+  incumbentComponentMeans?: Record<string, number>;
+  candidateTaskComponents?: Record<string, Record<string, number>>;
+  incumbentTaskComponents?: Record<string, Record<string, number>>;
   candidateWarnings?: string[];
   incumbentWarnings?: string[];
   reuseCompletedReports?: boolean;
+  candidateTaskOutcomes?: Record<string, number>;
+  incumbentTaskOutcomes?: Record<string, number>;
+  candidateTaskFamilies?: Record<string, string>;
+  incumbentTaskFamilies?: Record<string, string>;
+  omitTaskOutcomes?: boolean;
+  omitTaskFamilies?: boolean;
 }
 
 function digestFor(ref: string): string {
@@ -79,6 +92,7 @@ async function gymFixture(
   options: FixtureOptions = {},
 ): Promise<GymFixture> {
   const posted: PostedPromotion[] = [];
+  const uploads: Buffer[] = [];
   const jobs = new Map<string, PostedPromotion>();
   const running = new Set<string>();
   const completedReports = new Map<string, JsonObject>();
@@ -87,6 +101,22 @@ async function gymFixture(
   let dropCandidateResponse = options.dropCandidateResponseOnce ?? false;
   const server = createServer(
     async (request: IncomingMessage, response: ServerResponse) => {
+      if (request.method === 'POST' && request.url === '/candidates') {
+        const chunks: Buffer[] = [];
+        for await (const chunk of request) chunks.push(Buffer.from(chunk));
+        const archive = Buffer.concat(chunks);
+        uploads.push(archive);
+        const digest = archive.includes(Buffer.from('source-trace.md'))
+          ? CANDIDATE_DIGEST
+          : INCUMBENT_DIGEST;
+        json(response, 200, {
+          candidate_store_ref: `candidate-store:${digest}`,
+          candidate_digest: digest,
+          files: [],
+          reused: false,
+        });
+        return;
+      }
       if (request.method === 'POST' && request.url === '/promotion') {
         const body = object(await jsonBody(request));
         const digest = string(body.candidate_digest);
@@ -187,6 +217,7 @@ async function gymFixture(
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     posted,
+    uploads,
     close: () =>
       new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
@@ -212,6 +243,30 @@ function reportFor(
     digest === CANDIDATE_DIGEST
       ? options.candidateRolloutsAttempted
       : options.incumbentRolloutsAttempted;
+  const taskOutcomes =
+    digest === CANDIDATE_DIGEST
+      ? options.candidateTaskOutcomes
+      : options.incumbentTaskOutcomes;
+  const taskFamilies =
+    digest === CANDIDATE_DIGEST
+      ? options.candidateTaskFamilies
+      : options.incumbentTaskFamilies;
+  const taskComponents =
+    digest === CANDIDATE_DIGEST
+      ? options.candidateTaskComponents
+      : options.incumbentTaskComponents;
+  const componentMeans =
+    digest === CANDIDATE_DIGEST
+      ? options.candidateComponentMeans
+      : options.incumbentComponentMeans;
+  const passRate =
+    digest === CANDIDATE_DIGEST
+      ? options.candidatePassRate === undefined
+        ? reward
+        : options.candidatePassRate
+      : options.incumbentPassRate === undefined
+        ? reward
+        : options.incumbentPassRate;
   return {
     promotion_id: job.id,
     eval_id: `eval-${digest.slice(-8)}`,
@@ -225,10 +280,10 @@ function reportFor(
     status: 'completed',
     metrics: {
       reward_mean: reward,
-      pass_rate:
-        digest === CANDIDATE_DIGEST
-          ? (options.candidatePassRate ?? reward)
-          : (options.incumbentPassRate ?? reward),
+      pass_rate: passRate,
+      ...(componentMeans === undefined
+        ? {}
+        : { component_means: componentMeans }),
       rollouts: successful,
       rollouts_failed: failed,
       ...(attempted === null
@@ -244,12 +299,49 @@ function reportFor(
     evaluation_digest: EVALUATION_DIGEST,
     experiment_profile_id: 'gaia',
     dataset_version: 'gaia-v1',
+    ...(options.omitTaskOutcomes ||
+    (taskOutcomes === undefined && passRate === null)
+      ? {}
+      : {
+          task_outcomes:
+            taskOutcomes ?? defaultTaskOutcomes(passRate ?? reward),
+        }),
+    ...(options.omitTaskFamilies || taskFamilies === undefined
+      ? {}
+      : { task_families: taskFamilies }),
+    ...(taskComponents === undefined
+      ? {}
+      : { task_components: taskComponents }),
     warnings:
       digest === CANDIDATE_DIGEST
         ? (options.candidateWarnings ?? [])
         : (options.incumbentWarnings ?? []),
     generated_at: new Date().toISOString(),
   };
+}
+
+function defaultTaskOutcomes(passRate: number): Record<string, number> {
+  const passing = Math.max(0, Math.min(30, Math.round(passRate * 30)));
+  return Object.fromEntries(
+    Array.from({ length: 30 }, (_, index) => [
+      `hold-${index}`,
+      index < passing ? 1 : 0,
+    ]),
+  );
+}
+
+function pairedOutcomes(
+  candidateFails: readonly number[],
+  incumbentFails: readonly number[],
+  total = 30,
+): { candidate: Record<string, number>; incumbent: Record<string, number> } {
+  const candidate: Record<string, number> = {};
+  const incumbent: Record<string, number> = {};
+  for (let index = 0; index < total; index += 1) {
+    candidate[`hold-${index}`] = candidateFails.includes(index) ? 0 : 1;
+    incumbent[`hold-${index}`] = incumbentFails.includes(index) ? 0 : 1;
+  }
+  return { candidate, incumbent };
 }
 
 function harness(): {
@@ -334,16 +426,35 @@ function harness(): {
       capability: string,
       use: (execution: JsonObject) => Promise<T>,
     ): Promise<T> => {
-      assert.equal(capability, 'harness');
+      assert.equal(capability, 'candidate-tree');
       instances.push({ ref });
       const directory = await mkdtemp(join(tmpdir(), 'release-resources-'));
       try {
-        await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
+        const digest = digestFor(ref);
+        await mkdir(join(directory, 'prompt_files', 'agent'), {
+          recursive: true,
+        });
+        if (digest === CANDIDATE_DIGEST) {
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'system.md'),
+            'Use evidence only.\n',
+          );
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'source-trace.md'),
+            'Trace from source.\n',
+          );
+        } else {
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'system.md'),
+            'Use alternate evidence.\n',
+          );
+        }
         return await use({
           directory,
-          root: 'resources',
-          harness: 'dsh',
-          artifactDigest: digestFor(ref).replace('sha256:', 'artifact:'),
+          kind: 'candidate-tree',
+          candidateFormat: 'candidate-tree/v1',
+          candidateDigest: digest,
+          artifactDigest: digest.replace('sha256:', 'artifact:'),
         });
       } finally {
         await rm(directory, { recursive: true, force: true });
@@ -413,7 +524,6 @@ test('gym promotion compares both holdouts and reports each pending state', asyn
         'candidate_digest',
         'candidate_dir',
         'candidate_id',
-        'candidate_kind',
         'seed',
         'tier',
       ]);
@@ -457,7 +567,7 @@ test('gym promotion compares both holdouts and reports each pending state', asyn
   }
 });
 
-test('gym promotion carries each candidate directory and kind to every promotion', async () => {
+test('gym promotion carries each candidate directory and digest to every promotion', async () => {
   const gym = await gymFixture({
     [CANDIDATE_DIGEST]: 0.8,
     [INCUMBENT_DIGEST]: 0.5,
@@ -476,7 +586,7 @@ test('gym promotion carries each candidate directory and kind to every promotion
     );
     for (const entry of gym.posted) {
       assert.equal(typeof entry.body.candidate_dir, 'string');
-      assert.equal(entry.body.candidate_kind, 'dsh-agent-bundle');
+      assert.equal(Object.hasOwn(entry.body, 'candidate_kind'), false);
       assert.equal(Object.hasOwn(entry.body, 'split'), false);
       assert.equal(Object.hasOwn(entry.body, 'task_ids'), false);
     }
@@ -484,6 +594,39 @@ test('gym promotion carries each candidate directory and kind to every promotion
       { ref: 'candidate:final' },
       { ref: 'candidate:incumbent' },
     ]);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion can upload both candidates and submit store references', async () => {
+  const gym = await gymFixture({
+    [CANDIDATE_DIGEST]: 0.8,
+    [INCUMBENT_DIGEST]: 0.5,
+  });
+  try {
+    const { context } = harness();
+    const release = await createGymPromotion(
+      { ...config(gym.baseUrl), candidateTransport: 'upload' },
+      context,
+    );
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'promote');
+    assert.equal(gym.uploads.length, 2);
+    for (const archive of gym.uploads)
+      assert.equal(archive.subarray(0, 4).toString('hex'), '504b0304');
+    assert.deepEqual(
+      gym.posted.map((entry) => entry.body.candidate_store_ref),
+      [
+        `candidate-store:${CANDIDATE_DIGEST}`,
+        `candidate-store:${INCUMBENT_DIGEST}`,
+      ],
+    );
+    for (const entry of gym.posted)
+      assert.equal(Object.hasOwn(entry.body, 'candidate_dir'), false);
   } finally {
     await gym.close();
   }
@@ -540,12 +683,16 @@ test('gym promotion keeps the incumbent on a tie and rejects environment drift',
   try {
     const { context } = harness();
     const release = await createGymPromotion(config(drift.baseUrl), context);
-    const output = await release.execute(
-      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
-      context,
+    await assert.rejects(
+      release.execute(
+        {
+          candidateRef: 'candidate:final',
+          incumbentRef: 'candidate:incumbent',
+        },
+        context,
+      ),
+      /environment_digest differ/,
     );
-    assert.equal(output.decision, 'reject');
-    assert.match(output.reason, /environment_digest differ/);
   } finally {
     await drift.close();
   }
@@ -559,11 +706,16 @@ test('gym promotion rejects a failed candidate without spending an incumbent hol
   try {
     const { context, charges } = harness();
     const release = await createGymPromotion(config(gym.baseUrl), context);
-    const output = await release.execute(
-      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
-      context,
+    await assert.rejects(
+      release.execute(
+        {
+          candidateRef: 'candidate:final',
+          incumbentRef: 'candidate:incumbent',
+        },
+        context,
+      ),
+      /candidate report is not credible/,
     );
-    assert.equal(output.decision, 'reject');
     assert.equal(gym.posted.length, 1);
     assert.deepEqual(charges, ['evaluationRuns']);
   } finally {
@@ -583,15 +735,16 @@ test('gym promotion rejects incomplete report metrics before comparing candidate
     try {
       const { context } = harness();
       const release = await createGymPromotion(config(gym.baseUrl), context);
-      const output = await release.execute(
-        {
-          candidateRef: 'candidate:final',
-          incumbentRef: 'candidate:incumbent',
-        },
-        context,
+      await assert.rejects(
+        release.execute(
+          {
+            candidateRef: 'candidate:final',
+            incumbentRef: 'candidate:incumbent',
+          },
+          context,
+        ),
+        scenario.pattern,
       );
-      assert.equal(output.decision, 'reject');
-      assert.match(output.reason, scenario.pattern);
       assert.equal(gym.posted.length, 1);
     } finally {
       await gym.close();
@@ -714,12 +867,16 @@ test('gym promotion rejects Gym trust warnings before spending an incumbent hold
   try {
     const { context, charges } = harness();
     const release = await createGymPromotion(config(gym.baseUrl), context);
-    const output = await release.execute(
-      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
-      context,
+    await assert.rejects(
+      release.execute(
+        {
+          candidateRef: 'candidate:final',
+          incumbentRef: 'candidate:incumbent',
+        },
+        context,
+      ),
+      /trust warning/,
     );
-    assert.equal(output.decision, 'reject');
-    assert.match(output.reason, /trust warning/);
     assert.equal(gym.posted.length, 1);
     assert.deepEqual(charges, ['evaluationRuns']);
   } finally {
@@ -768,7 +925,7 @@ test('gym promotion does not charge again when Gym reuses completed reports', as
   }
 });
 
-test('gym promotion can compare dense mean reward independently of pass rate', async () => {
+test('gym promotion does not let dense mean reward bypass the binary pass gate', async () => {
   const gym = await gymFixture(
     { [CANDIDATE_DIGEST]: 0.8, [INCUMBENT_DIGEST]: 0.5 },
     { candidatePassRate: 0.5, incumbentPassRate: 0.5 },
@@ -783,17 +940,15 @@ test('gym promotion can compare dense mean reward independently of pass rate', a
       { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
       context,
     );
-    assert.equal(output.decision, 'promote');
-    const comparison = object(artifacts.get(output.promotionRef)!.comparison);
-    assert.equal(comparison.metric, 'meanReward');
-    assert.ok(Math.abs(Number(comparison.candidateValue) - 0.8) < 1e-12);
-    assert.ok(Math.abs(Number(comparison.incumbentValue) - 0.5) < 1e-12);
+    assert.equal(output.decision, 'keep-incumbent');
+    assert.match(output.reason, /binary pass rate/);
+    assert.equal(artifacts.size, 1);
   } finally {
     await gym.close();
   }
 });
 
-test('gym promotion does not require the unselected Gym metric', async () => {
+test('gym promotion requires the binary pass rate even when mean reward is selected', async () => {
   const gym = await gymFixture(
     { [CANDIDATE_DIGEST]: 0.8, [INCUMBENT_DIGEST]: 0.5 },
     { candidatePassRate: null, incumbentPassRate: null },
@@ -804,6 +959,227 @@ test('gym promotion does not require the unselected Gym metric', async () => {
       { ...config(gym.baseUrl), metric: 'meanReward' },
       context,
     );
+    await assert.rejects(
+      release.execute(
+        {
+          candidateRef: 'candidate:final',
+          incumbentRef: 'candidate:incumbent',
+        },
+        context,
+      ),
+      /pass_rate/,
+    );
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion can select a native reward component metric', async () => {
+  const candidateTaskComponents: Record<string, Record<string, number>> = {};
+  const incumbentTaskComponents: Record<string, Record<string, number>> = {};
+  for (let index = 0; index < 10; index += 1) {
+    const taskId = `hold-${index}`;
+    candidateTaskComponents[taskId] = { strict_pass: 1 };
+    incumbentTaskComponents[taskId] = { strict_pass: 0 };
+  }
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 0.8, [INCUMBENT_DIGEST]: 0.5 },
+    {
+      candidatePassRate: 0.5,
+      incumbentPassRate: 0.5,
+      candidateComponentMeans: { strict_pass: 1 },
+      incumbentComponentMeans: { strict_pass: 0 },
+      candidateTaskComponents,
+      incumbentTaskComponents,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(
+      { ...config(gym.baseUrl), metric: 'reward.strict_pass' },
+      context,
+    );
+    const output = await release.execute(
+      {
+        candidateRef: 'candidate:final',
+        incumbentRef: 'candidate:incumbent',
+      },
+      context,
+    );
+    assert.equal(output.decision, 'promote');
+    const record = [...artifacts.values()].find(
+      (value) => value.schemaVersion === 'rsi.gym-release/v1',
+    )!;
+    assert.equal(
+      (record.comparison as JsonObject).metric,
+      'reward.strict_pass',
+    );
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion rejects reports without per-task outcomes', async () => {
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 0.9, [INCUMBENT_DIGEST]: 0.5 },
+    { omitTaskOutcomes: true },
+  );
+  try {
+    const { context } = harness();
+    const release = await createGymPromotion(config(gym.baseUrl), context);
+    await assert.rejects(
+      release.execute(
+        {
+          candidateRef: 'candidate:final',
+          incumbentRef: 'candidate:incumbent',
+        },
+        context,
+      ),
+      /task outcomes/,
+    );
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion promotes only on a significant paired improvement', async () => {
+  const outcomes = pairedOutcomes([], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 1, [INCUMBENT_DIGEST]: 18 / 30 },
+    {
+      candidatePassRate: 1,
+      incumbentPassRate: 18 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(config(gym.baseUrl), context);
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'promote');
+    const paired = object(
+      object(artifacts.get(output.promotionRef)!.comparison).paired,
+    );
+    assert.equal(paired.wins, 12);
+    assert.equal(paired.losses, 0);
+    assert.ok(Number(paired.pValue) < 0.05);
+    assert.equal(paired.insufficient_power, false);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion keeps the incumbent when discordant pairs are below the gate', async () => {
+  const outcomes = pairedOutcomes([], [5, 6, 7, 8, 9, 10]);
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 1, [INCUMBENT_DIGEST]: 24 / 30 },
+    {
+      candidatePassRate: 1,
+      incumbentPassRate: 24 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(
+      { ...config(gym.baseUrl), minDiscordantPairs: 10 },
+      context,
+    );
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'keep-incumbent');
+    assert.match(output.reason, /discordant|power/);
+    const paired = object(
+      object(artifacts.get(output.promotionRef)!.comparison).paired,
+    );
+    assert.equal(paired.wins, 6);
+    assert.equal(paired.losses, 0);
+    assert.equal(paired.minDiscordantPairs, 10);
+    assert.equal(paired.insufficient_power, true);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion keeps the incumbent when a task family regresses beyond budget', async () => {
+  const outcomes = pairedOutcomes([12], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const taskFamilies = Object.fromEntries(
+    Array.from({ length: 30 }, (_, index) => [
+      `hold-${index}`,
+      index === 12 ? 'execution-sync' : 'memory',
+    ]),
+  );
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 29 / 30, [INCUMBENT_DIGEST]: 18 / 30 },
+    {
+      candidatePassRate: 29 / 30,
+      incumbentPassRate: 18 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+      candidateTaskFamilies: taskFamilies,
+      incumbentTaskFamilies: taskFamilies,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(
+      {
+        ...config(gym.baseUrl),
+        familyRegressionBudget: 0,
+        familyRegressionMinTasks: 1,
+      },
+      context,
+    );
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'keep-incumbent');
+    assert.match(output.reason, /family/);
+    const regressions = object(
+      object(artifacts.get(output.promotionRef)!.comparison).regressions,
+    );
+    const family = object(object(regressions.families)['execution-sync']);
+    assert.equal(family.losses, 1);
+    assert.equal(family.netRegressions, 1);
+    assert.equal(family.exceeded, true);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion promotes when every task-family regression is within budget', async () => {
+  const outcomes = pairedOutcomes([12], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const taskFamilies = Object.fromEntries(
+    Array.from({ length: 30 }, (_, index) => [
+      `hold-${index}`,
+      index === 12 ? 'execution-sync' : 'memory',
+    ]),
+  );
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 29 / 30, [INCUMBENT_DIGEST]: 18 / 30 },
+    {
+      candidatePassRate: 29 / 30,
+      incumbentPassRate: 18 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+      candidateTaskFamilies: taskFamilies,
+      incumbentTaskFamilies: taskFamilies,
+    },
+  );
+  try {
+    const { context } = harness();
+    const release = await createGymPromotion(
+      { ...config(gym.baseUrl), familyRegressionBudget: 1 },
+      context,
+    );
     const output = await release.execute(
       { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
       context,
@@ -812,6 +1188,153 @@ test('gym promotion does not require the unselected Gym metric', async () => {
   } finally {
     await gym.close();
   }
+});
+
+test('gym promotion applies the overall metric regression budget', async () => {
+  const outcomes = pairedOutcomes([12], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 0.5, [INCUMBENT_DIGEST]: 0.8 },
+    {
+      candidatePassRate: 29 / 30,
+      incumbentPassRate: 18 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(
+      {
+        ...config(gym.baseUrl),
+        metric: 'meanReward',
+        overallRegressionBudget: 0,
+        familyRegressionBudget: 1,
+      },
+      context,
+    );
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'keep-incumbent');
+    assert.match(output.reason, /overall/);
+    const regressions = object(
+      object(artifacts.get(output.promotionRef)!.comparison).regressions,
+    );
+    assert.equal(object(regressions.overall).exceeded, true);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('gym promotion records why the task-family gate was skipped', async () => {
+  const outcomes = pairedOutcomes([12], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  const gym = await gymFixture(
+    { [CANDIDATE_DIGEST]: 29 / 30, [INCUMBENT_DIGEST]: 18 / 30 },
+    {
+      candidatePassRate: 29 / 30,
+      incumbentPassRate: 18 / 30,
+      candidateTaskOutcomes: outcomes.candidate,
+      incumbentTaskOutcomes: outcomes.incumbent,
+      omitTaskFamilies: true,
+    },
+  );
+  try {
+    const { context, artifacts } = harness();
+    const release = await createGymPromotion(config(gym.baseUrl), context);
+    const output = await release.execute(
+      { candidateRef: 'candidate:final', incumbentRef: 'candidate:incumbent' },
+      context,
+    );
+    assert.equal(output.decision, 'promote');
+    const regressions = object(
+      object(artifacts.get(output.promotionRef)!.comparison).regressions,
+    );
+    assert.match(String(regressions.familyGateSkippedReason), /task_families/);
+  } finally {
+    await gym.close();
+  }
+});
+
+test('promotion config requires paired McNemar and validates gate thresholds', () => {
+  const base = {
+    baseUrl: 'http://127.0.0.1:8399',
+    promotionDefaults: {
+      adapter: 'dsh_candidate',
+      benchmark: 'gaia_text_validation',
+      seed: 43,
+    },
+  };
+  assert.doesNotThrow(() =>
+    validate(
+      promotionConfigSchema,
+      {
+        ...base,
+        gate: 'paired-mcnemar',
+        alpha: 0.05,
+        minDiscordantPairs: 5,
+        minPower: 0.8,
+        familyRegressionBudget: 0,
+        familyRegressionMinTasks: 5,
+        overallRegressionBudget: 0,
+      },
+      'promotion config',
+    ),
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, gate: 'mean-delta' },
+        'promotion config',
+      ),
+    /gate/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, alpha: 1.5 },
+        'promotion config',
+      ),
+    /alpha/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, minDiscordantPairs: 4 },
+        'promotion config',
+      ),
+    /minDiscordantPairs/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, minPower: 0.79 },
+        'promotion config',
+      ),
+    /minPower/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, familyRegressionBudget: -1 },
+        'promotion config',
+      ),
+    /familyRegressionBudget/,
+  );
+  assert.throws(
+    () =>
+      validate(
+        promotionConfigSchema,
+        { ...base, overallRegressionBudget: -0.01 },
+        'promotion config',
+      ),
+    /overallRegressionBudget/,
+  );
 });
 
 test('promotion config cannot express split or task ids', () => {

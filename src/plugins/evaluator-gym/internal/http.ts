@@ -48,25 +48,47 @@ export class GymHttpClient {
     body: JsonObject,
     signal: AbortSignal,
   ): Promise<JsonObject> {
-    return this.request(path, 'POST', body, signal);
+    return this.send(
+      path,
+      'POST',
+      JSON.stringify(body),
+      'application/json',
+      signal,
+    );
+  }
+
+  postBinary(
+    path: string,
+    body: Uint8Array,
+    contentType: string,
+    signal: AbortSignal,
+  ): Promise<JsonObject> {
+    return this.send(
+      path,
+      'POST',
+      body as unknown as BodyInit,
+      contentType,
+      signal,
+    );
   }
 
   get(path: string, signal: AbortSignal): Promise<JsonObject> {
-    return this.request(path, 'GET', undefined, signal);
+    return this.send(path, 'GET', undefined, undefined, signal);
   }
 
-  private async request(
+  private async send(
     path: string,
     method: 'GET' | 'POST',
-    body: JsonObject | undefined,
+    body: BodyInit | undefined,
+    contentType: string | undefined,
     signal: AbortSignal,
   ): Promise<JsonObject> {
     const timeout = AbortSignal.timeout(this.requestTimeoutMs);
     const response = await this.fetchImpl(this.baseUrl + path, {
       method,
       headers:
-        body === undefined ? undefined : { 'content-type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        contentType === undefined ? undefined : { 'content-type': contentType },
+      ...(body === undefined ? {} : { body }),
       signal: AbortSignal.any([signal, timeout]),
     });
     const text = await response.text();

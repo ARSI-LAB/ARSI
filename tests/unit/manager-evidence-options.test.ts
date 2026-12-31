@@ -151,6 +151,33 @@ test('Explicit JSON evidence budgets above the summary default remain usable and
   }
 });
 
+test('Scope evidence budgets above the summary default apply without an explicit request', async () => {
+  const fixture = await managerFixture(async (context) => {
+    await context.facts.write('evidence-views', 'evidence-scoped-summary', {
+      experimentId: context.experimentId,
+      measurementRefs: [],
+      summary: { text: 's'.repeat(70000) + 'SCOPED_SUMMARY_END' },
+    });
+    const scoped = await context
+      .extend({
+        scope: {
+          id: 'large-scoped-summary',
+          signal: context.signal,
+          limits: { evidenceBytes: 100000 },
+        },
+      })
+      .readEvidence(['evidence-scoped-summary']);
+    assert.match(JSON.stringify(scoped), /SCOPED_SUMMARY_END/);
+    assert.ok(Buffer.byteLength(JSON.stringify(scoped)) <= 100000);
+    return {};
+  });
+  try {
+    await fixture.run();
+  } finally {
+    await fixture.dispose();
+  }
+});
+
 test('evidence wrapper summaries supply sanitized execution context and stay out of delivery', async () => {
   const fixture = await managerFixture(async (context) => {
     const refs = ['evidence-wrapped'];

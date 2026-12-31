@@ -34,6 +34,7 @@ import {
   filesByPath,
 } from '../../../shared/file-tree-diff.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
+import { normalizeAgentFileTree } from './file-modes.js';
 import type { AgentEditingConfig } from './schema.js';
 export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
@@ -127,6 +128,9 @@ export async function requestFileEdit(
     readOnly?.evidence ??
     (await context.readEvidence(editEvidenceRefs(input), {
       view: config.evidenceView ?? 'execution',
+      ...(config.evidenceMaxBytes === undefined
+        ? {}
+        : { maxBytes: config.evidenceMaxBytes }),
     }));
   const sources: JsonObject[] = [];
   if (input.sources !== undefined) {
@@ -252,9 +256,15 @@ export async function editResource(
       ? null
       : strings(constraints.allowedPaths);
   async function resourceEdits(artifactRef: string, signal: AbortSignal) {
-    const after = filesByPath(
-      parseFileTree(await context.artifacts.readJson(artifactRef)).files,
+    const afterTree = parseFileTree(
+      await context.artifacts.readJson(artifactRef),
     );
+    const normalizedTree = normalizeAgentFileTree(before, afterTree);
+    const normalizedRef =
+      canonical(normalizedTree) === canonical(afterTree)
+        ? artifactRef
+        : await context.artifacts.putJson(normalizedTree);
+    const after = filesByPath(normalizedTree.files);
     signal.throwIfAborted();
     const edits: { path: string; content: string | null }[] = [];
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -301,11 +311,15 @@ export async function editResource(
       }
       edits.push({ path, content: text });
     }
-    return edits;
+    return { normalizedRef, edits };
   }
 
   let validated:
-    | { artifactRef: string; edits: Awaited<ReturnType<typeof resourceEdits>> }
+    | {
+        sourceRef: string;
+        normalizedRef: string;
+        edits: Awaited<ReturnType<typeof resourceEdits>>['edits'];
+      }
     | undefined;
   const snapshot = await requestFileEdit(
     config,
@@ -323,9 +337,9 @@ export async function editResource(
         ? { inspectFiles: context.validateResourceEdit.preview }
         : {}),
       async validateFile(_path, artifactRef, signal) {
-        const edits = await resourceEdits(artifactRef, signal);
-        await context.validateResourceEdit?.(artifactRef);
-        validated = { artifactRef, edits };
+        const inspected = await resourceEdits(artifactRef, signal);
+        await context.validateResourceEdit?.(inspected.normalizedRef);
+        validated = { sourceRef: artifactRef, ...inspected };
       },
     },
   );
@@ -334,10 +348,11 @@ export async function editResource(
   if ('error' in item) throw new OperationRejectedError(item.error);
 
   context.signal.throwIfAborted();
-  const edits =
-    validated?.artifactRef === item.artifactRef
-      ? validated.edits
+  const inspected =
+    validated?.sourceRef === item.artifactRef
+      ? validated
       : await resourceEdits(item.artifactRef, context.signal);
+  const { normalizedRef, edits } = inspected;
 
   const reason = item.reason || snapshot.text.trim();
   if (!edits.length)
@@ -348,11 +363,11 @@ export async function editResource(
     };
   const changeRef = await context.artifacts.putJson({
     before: ref,
-    after: item.artifactRef,
+    after: normalizedRef,
     edits,
   });
   return {
-    resourceRef: item.artifactRef,
+    resourceRef: normalizedRef,
     changeRef,
     reason: reason || 'Updated resource files.',
   };

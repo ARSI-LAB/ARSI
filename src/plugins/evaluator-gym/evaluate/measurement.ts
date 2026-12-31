@@ -30,7 +30,10 @@ import { validate } from '../../../shared/schema.js';
 import { sourceIdentity } from '../../shared/evaluator-adapter/identity.js';
 import { typed } from '../../shared/evaluator-adapter/measurement.js';
 import { definition } from '../../shared/evaluator-adapter/metric.js';
-import type { GymEvalOutcome } from './client.js';
+import type {
+  GymComponentAvailability,
+  GymEvalOutcome,
+} from './client.js';
 import type { GymConfig } from './schema.js';
 
 let implementationIdentity: Promise<string> | undefined;
@@ -56,6 +59,20 @@ const nullableText = { anyOf: [text, { type: 'null' }] } as JsonObject;
 const jsonData = {
   type: ['object', 'array', 'string', 'number', 'boolean', 'null'],
 } as JsonObject;
+
+function availabilityJson(
+  value: Readonly<Record<string, GymComponentAvailability>>,
+): JsonObject {
+  const result: JsonObject = {};
+  for (const [name, item] of Object.entries(value).sort(
+    ([left], [right]) => left.localeCompare(right),
+  ))
+    result[name] = {
+      available: item.available,
+      attempted: item.attempted,
+    };
+  return result;
+}
 
 const identitySchema: JsonObject = recordSchema({
   evaluator: recordSchema({ name: text, version: text }),
@@ -111,6 +128,9 @@ const gymProfileSchema: JsonObject = recordSchema({
   requestedTaskIds: { type: 'array', items: text },
   rewardMean: { anyOf: [{ type: 'number' }, { type: 'null' }] },
   passRate: { anyOf: [{ type: 'number' }, { type: 'null' }] },
+  componentMeans: { type: 'object', additionalProperties: { type: 'number' } },
+  componentAvailableMeans: { type: 'object', additionalProperties: { type: 'number' } },
+  componentAvailability: { type: 'object' },
   rollouts: { type: 'integer', minimum: 0 },
   rolloutsFailed: { type: 'integer', minimum: 0 },
   rolloutsAttempted: {
@@ -133,6 +153,9 @@ const gymItemSchema: JsonObject = recordSchema({
   perRolloutRef: nullableText,
   rewardMean: { anyOf: [{ type: 'number' }, { type: 'null' }] },
   passRate: { anyOf: [{ type: 'number' }, { type: 'null' }] },
+  componentMeans: { type: 'object', additionalProperties: { type: 'number' } },
+  componentAvailableMeans: { type: 'object', additionalProperties: { type: 'number' } },
+  componentAvailability: { type: 'object' },
   rollouts: { type: 'integer', minimum: 0 },
   rolloutsFailed: { type: 'integer', minimum: 0 },
   truncated: { type: 'boolean' },
@@ -260,6 +283,43 @@ export async function recordGymMeasurement(
       'native Gym infrastructure-failure sidecar count',
     ),
   ]);
+  const componentKeys = Object.keys(outcome?.componentMeans ?? {}).sort();
+  const componentDefinitions = await Promise.all(
+    componentKeys.map((name) =>
+      definition(
+        context.artifacts,
+        `reward.${name}`,
+        'native',
+        'scalar',
+        `gym.metrics.component_means.${name}`,
+        'Gym mean native reward component across attempted rollouts; no scenario semantics applied',
+      ),
+    ),
+  );
+  const componentAvailabilityDefinitions = await Promise.all(
+    componentKeys.map((name) =>
+      definition(
+        context.artifacts,
+        `reward.${name}.availability`,
+        'ratio',
+        'scalar',
+        `gym.metrics.component_availability.${name}`,
+        'Fraction of attempted rollouts that supplied a valid native component value',
+      ),
+    ),
+  );
+  const componentAvailableMeanDefinitions = await Promise.all(
+    componentKeys.map((name) =>
+      definition(
+        context.artifacts,
+        `reward.${name}.availableMean`,
+        'native',
+        'scalar',
+        `gym.metrics.component_available_means.${name}`,
+        'Mean native reward component across valid observations only; missing values are not zero-filled',
+      ),
+    ),
+  );
   const metrics: JsonObject = {
     meanReward: scalarMetric(
       definitions[0]!,
@@ -286,6 +346,38 @@ export async function recordGymMeasurement(
       'Gym reported no failed rollout count',
     ),
   };
+  componentKeys.forEach((name, index) => {
+    const value = effectiveMetric(
+      outcome,
+      outcome?.componentMeans[name] ?? null,
+      successfulRollouts,
+      attemptedRollouts,
+    );
+    metrics[`reward.${name}`] = scalarMetric(
+      componentDefinitions[index]!,
+      value,
+      source,
+      `Gym reported no reward component ${name}`,
+    );
+    const availability = outcome?.componentAvailability[name];
+    const availabilityValue =
+      availability && availability.attempted > 0
+        ? availability.available / availability.attempted
+        : null;
+    metrics[`reward.${name}.availability`] = scalarMetric(
+      componentAvailabilityDefinitions[index]!,
+      availabilityValue,
+      source,
+      `Gym reported no component availability for ${name}`,
+    );
+    const availableMean = outcome?.componentAvailableMeans[name] ?? null;
+    metrics[`reward.${name}.availableMean`] = scalarMetric(
+      componentAvailableMeanDefinitions[index]!,
+      availableMean,
+      source,
+      `Gym reported no available-only component mean for ${name}`,
+    );
+  });
   const evidence = [
     {
       id: 'native-result',
@@ -307,12 +399,119 @@ export async function recordGymMeasurement(
     outcome !== null &&
     outcome.rollouts + outcome.rolloutsFailed > 0
   ) {
+    const itemDefinitions = await Promise.all([
+      definition(
+        context.artifacts,
+        'score',
+        'score',
+        'scalar',
+        'gym.items.reward_mean',
+        'Gym per-item mean reward; infrastructure-failed attempts count as zero',
+      ),
+      definition(
+        context.artifacts,
+        'successRate',
+        'ratio',
+        'scalar',
+        'gym.items.pass_rate',
+        'Gym per-item pass rate; infrastructure-failed attempts count as zero',
+      ),
+    ]);
     for (const taskId of taskIds) {
       const nativeItemIndex = nativeItems.findIndex(
         (item) => item.taskId === taskId,
       );
       const nativeItem =
         nativeItemIndex >= 0 ? nativeItems[nativeItemIndex]! : null;
+      const comparisonPayload =
+        nativeItem?.comparisons
+          .filter((comparison) => comparison.matched !== true)
+          .map((comparison) => ({
+            field: comparison.field,
+            reference: comparison.reference,
+            actual: comparison.actual,
+            status: comparison.status,
+            matched: comparison.matched,
+            score: comparison.score,
+            raw_score: comparison.rawScore,
+            weight: comparison.weight,
+            reason: comparison.reason,
+            rollout: comparison.rollout,
+          })) ?? [];
+      const comparisonMessage = JSON.stringify(comparisonPayload);
+      const comparisonDiagnostics =
+        comparisonPayload.length === 0
+          ? []
+          : [
+              {
+                kind: 'optimizer-comparison',
+                code: 'field-comparisons',
+                message:
+                  comparisonMessage.length <= 8000
+                    ? comparisonMessage
+                    : JSON.stringify({
+                        comparisons: comparisonPayload.slice(0, 16),
+                        truncated: true,
+                        omitted: Math.max(
+                          0,
+                          comparisonPayload.length - 16,
+                        ),
+                      }),
+                source: {
+                  artifactRef: nativeResultRef,
+                  pointer: `/outcome/items/${nativeItemIndex}/comparisons`,
+                },
+                truncated: comparisonMessage.length > 8000,
+              },
+            ];
+      const sparseAvailability =
+        nativeItem &&
+        Object.values(nativeItem.componentAvailability).some(
+          (entry) => entry.available < entry.attempted,
+        );
+      const availabilityDiagnostics =
+        nativeItem && sparseAvailability
+          ? [
+              {
+                kind: 'optimizer-availability',
+                code: 'component-availability',
+                message: JSON.stringify(
+                  {
+                    availability: nativeItem.componentAvailability,
+                    attemptMeans: nativeItem.componentMeans,
+                    availableMeans: nativeItem.componentAvailableMeans,
+                  },
+                ),
+                source: {
+                  artifactRef: nativeResultRef,
+                  pointer: `/outcome/items/${nativeItemIndex}/component_availability`,
+                },
+                truncated: false,
+              },
+            ]
+          : [];
+      const nativeDiagnostics =
+        nativeItem?.diagnostics
+          .map((diagnostic, index) => ({ diagnostic, index }))
+          .filter(
+            ({ diagnostic }) =>
+              diagnostic.code !== 'extracted_answer',
+          )
+          .map(({ diagnostic, index }) => ({
+            kind: diagnostic.kind,
+            code: diagnostic.code,
+            message: diagnostic.message,
+            source: {
+              artifactRef: nativeResultRef,
+              pointer: `/outcome/items/${nativeItemIndex}/diagnostics/${index}`,
+            },
+            truncated: diagnostic.truncated,
+          })) ?? [];
+      const evaluationDiagnostics = [
+        ...comparisonDiagnostics,
+        ...availabilityDiagnostics,
+        ...nativeDiagnostics,
+      ];
       const evaluation =
         nativeItem === null
           ? null
@@ -333,30 +532,29 @@ export async function recordGymMeasurement(
                     : nativeItem.passRate >= 1,
                 primaryReward: 'reward',
                 passThreshold: 1,
-                checks: nativeItem.checks.map((check, index) => ({
-                  id: check.id,
-                  status: check.status,
-                  score: check.score,
-                  reason: check.reason,
-                  source: {
-                    artifactRef: nativeResultRef,
-                    pointer: `/outcome/items/${nativeItemIndex}/checks/${index}`,
-                  },
-                })),
-                checksComplete: nativeItem.rollouts > 0,
-                diagnostics: nativeItem.diagnostics.map(
-                  (diagnostic, index) => ({
-                    kind: diagnostic.kind,
-                    code: diagnostic.code,
-                    message: diagnostic.message,
-                    source: {
-                      artifactRef: nativeResultRef,
-                      pointer: `/outcome/items/${nativeItemIndex}/diagnostics/${index}`,
-                    },
-                    truncated: diagnostic.truncated,
-                  }),
+                checks: nativeItem.checks.flatMap((check, index) =>
+                  check.id.startsWith('answer-match/') ||
+                  check.status === 'failed' ||
+                  (check.score ?? 1) < 1
+                    ? [
+                        {
+                          id: check.id,
+                          status: check.status,
+                          score: check.score,
+                          reason: check.reason,
+                          source: {
+                            artifactRef: nativeResultRef,
+                            pointer: `/outcome/items/${nativeItemIndex}/checks/${index}`,
+                          },
+                        },
+                      ]
+                    : [],
                 ),
-                truncated: nativeItem.truncated,
+                checksComplete: nativeItem.rollouts > 0,
+                diagnostics: evaluationDiagnostics.slice(0, 32),
+                truncated:
+                  nativeItem.truncated ||
+                  evaluationDiagnostics.length > 32,
                 source: {
                   artifactRef: nativeResultRef,
                   pointer: `/outcome/items/${nativeItemIndex}`,
@@ -374,6 +572,12 @@ export async function recordGymMeasurement(
           perRolloutRef: outcome.perRolloutRef,
           rewardMean: nativeItem?.rewardMean ?? null,
           passRate: nativeItem?.passRate ?? null,
+          componentMeans: nativeItem?.componentMeans ?? {},
+          componentAvailableMeans:
+            nativeItem?.componentAvailableMeans ?? {},
+          componentAvailability: availabilityJson(
+            nativeItem?.componentAvailability ?? {},
+          ),
           rollouts: nativeItem?.rollouts ?? 0,
           rolloutsFailed: nativeItem?.rolloutsFailed ?? 0,
           truncated: nativeItem?.truncated ?? false,
@@ -398,6 +602,39 @@ export async function recordGymMeasurement(
       validate(measurementEvidenceSchema, itemEvidence, 'item evidence');
       const itemAttempted =
         (nativeItem?.rollouts ?? 0) + (nativeItem?.rolloutsFailed ?? 0);
+      const itemRewardMean = effectiveMetric(
+        outcome,
+        nativeItem?.rewardMean ?? null,
+        nativeItem?.rollouts ?? 0,
+        itemAttempted,
+      );
+      const itemPassRate = effectiveMetric(
+        outcome,
+        nativeItem?.passRate ?? null,
+        nativeItem?.rollouts ?? 0,
+        itemAttempted,
+      );
+      const itemSource = {
+        artifactRef: nativeResultRef,
+        pointer:
+          nativeItemIndex >= 0
+            ? `/outcome/items/${nativeItemIndex}`
+            : '/outcome/items',
+      };
+      const itemMetrics: JsonObject = {
+        score: scalarMetric(
+          itemDefinitions[0]!,
+          itemRewardMean,
+          itemSource,
+          'Gym reported no item reward',
+        ),
+        successRate: scalarMetric(
+          itemDefinitions[1]!,
+          itemPassRate,
+          itemSource,
+          'Gym reported no item pass rate',
+        ),
+      };
       items.push({
         id: taskId,
         subject: { kind: 'task', id: taskId, parameters: null },
@@ -405,7 +642,7 @@ export async function recordGymMeasurement(
         coverage:
           nativeItem === null || itemAttempted === 0 ? 'none' : 'complete',
         comparisonKey,
-        metrics: {},
+        metrics: itemMetrics,
         evaluation,
         evidenceIndexRef: await context.artifacts.putJson(itemEvidence),
         details,
@@ -513,6 +750,11 @@ export async function recordGymMeasurement(
       requestedTaskIds: taskIds,
       rewardMean: outcome?.rewardMean ?? null,
       passRate: outcome?.passRate ?? null,
+      componentMeans: outcome?.componentMeans ?? {},
+      componentAvailableMeans: outcome?.componentAvailableMeans ?? {},
+      componentAvailability: availabilityJson(
+        outcome?.componentAvailability ?? {},
+      ),
       rollouts: outcome?.rollouts ?? 0,
       rolloutsFailed: outcome?.rolloutsFailed ?? 0,
       rolloutsAttempted: outcome?.rolloutsAttempted ?? null,

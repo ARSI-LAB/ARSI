@@ -18,6 +18,7 @@ import {
   fileConfigProperties,
   type FileApplicationConfig,
 } from '../shared/file-application/files.js';
+
 export type HarnessConfig = Pick<FileApplicationConfig, 'target'> & {
   baseline?: FileApplicationConfig['baseline'];
   root?: 'resources' | 'source' | 'project';

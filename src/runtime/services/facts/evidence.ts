@@ -47,6 +47,31 @@ export interface EvidenceProjectionOptions {
   /** Skip execution previews when the caller supplies the full files alongside training feedback. */
   includeExecutionPreviews?: boolean;
 }
+
+function feedbackPriority(
+  feedback: JsonObject | null,
+): readonly [number, number] {
+  if (!feedback) return [1, 0];
+  const checks = Array.isArray(feedback.checks) ? feedback.checks : [];
+  let failedChecks = 0;
+  for (const raw of checks) {
+    if (!isObject(raw)) continue;
+    if (
+      raw.status === 'failed' ||
+      (typeof raw.score === 'number' && raw.score < 1)
+    )
+      failedChecks++;
+  }
+  if (
+    feedback.passed === false ||
+    feedback.executionStatus !== 'completed' ||
+    feedback.scoreStatus === 'invalid'
+  )
+    return [2, failedChecks];
+  if (feedback.passed === null || failedChecks > 0) return [1, failedChecks];
+  return [0, failedChecks];
+}
+
 /** Projects normalized feedback from an authorized Measurement, independently of its execution entries. */
 export async function projectMeasurementTrainingFeedback(
   measurement: JsonObject,
@@ -88,22 +113,38 @@ export async function projectMeasurementTrainingFeedback(
   const catalog = object(await artifacts.readJson(measurement.itemsRef));
   if (!Array.isArray(catalog.items))
     throw new Error('Invalid Measurement items');
-  const projected = output.items as JsonObject[];
-  for (let index = 0; index < catalog.items.length; index++) {
-    const item = object(catalog.items[index]);
+  const ranked: {
+    index: number;
+    item: JsonObject;
+    evaluation: JsonObject | null;
+    feedback: JsonObject | null;
+    rank: number;
+    failedChecks: number;
+  }[] = [];
+  for (const [index, rawItem] of catalog.items.entries()) {
+    const item = object(rawItem);
     const evaluation =
       item.evaluation === null || item.evaluation === undefined
         ? null
         : object(item.evaluation);
-    const rawFeedback = evaluation
+    const feedback = evaluation
       ? object(await artifacts.readJson(string(evaluation.artifactRef)))
       : null;
-    if (rawFeedback)
+    if (feedback)
       validate(
         evaluationFeedbackSchema,
-        rawFeedback,
+        feedback,
         'training evaluation feedback',
       );
+    const [rank, failedChecks] = feedbackPriority(feedback);
+    ranked.push({ index, item, evaluation, feedback, rank, failedChecks });
+  }
+  ranked.sort(
+    (a, b) =>
+      b.rank - a.rank || b.failedChecks - a.failedChecks || a.index - b.index,
+  );
+  const projected = output.items as JsonObject[];
+  for (const { item, evaluation, feedback: rawFeedback } of ranked) {
     const feedback =
       rawFeedback && object(redactJsonSecrets(rawFeedback, secrets));
     if (feedback?.truncated === true) output.itemsTruncated = true;
@@ -145,7 +186,7 @@ export async function projectMeasurementTrainingFeedback(
     if (exceedsBudget()) {
       projected.pop();
       output.metricDefinitions = priorDefinitions;
-      output.omittedItems = catalog.items.length - index;
+      output.omittedItems = ranked.length - projected.length;
       output.itemsTruncated = true;
       break;
     }

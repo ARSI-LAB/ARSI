@@ -504,7 +504,11 @@ test('training Proposer receives complete runs, authorized feedback and metric e
       },
       readEvidence: async (refs, options) => {
         assert.deepEqual(refs, ['evidence-window', 'm']);
-        assert.deepEqual(options, { format: 'files', view: 'training' });
+        assert.deepEqual(options, {
+          format: 'files',
+          view: 'training',
+          maxBytes: 12345,
+        });
         return projectEvidenceFiles({
           artifacts,
           measurements: [measurement, measurement],
@@ -571,6 +575,7 @@ test('training Proposer receives complete runs, authorized feedback and metric e
       {
         prompt: 'src/policies/harness2/prompts/invariant.md',
         evidenceView: 'training',
+        evidenceMaxBytes: 12345,
       },
       context,
     );

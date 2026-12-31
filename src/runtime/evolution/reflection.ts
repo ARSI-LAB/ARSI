@@ -31,6 +31,10 @@ import {
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
 import {
+  normalizeContentFileMode,
+  normalizeFileTreeModes,
+} from '../../shared/file-tree-modes.js';
+import {
   applyParameterEdits,
   parameterPath,
   selectParameters,
@@ -722,23 +726,54 @@ async function reviseResources(
     if (prepared?.change.finalOutput !== undefined)
       await options.checkDelivery?.(prepared.change.finalOutput);
     for (const file of workspace?.files ?? []) files.delete(file.path);
-    let configs = changedConfigs(options, roots, parameters, oldFiles, files);
+    const normalizedOldFiles = new Map<string, FileTreeFile>(
+      [...oldFiles.entries()].map(([path, file]) => [
+        path,
+        { ...file, mode: normalizeContentFileMode(file.mode) },
+      ]),
+    );
+    const rawTree: FileTreeArtifact = {
+      kind: 'file-tree',
+      files: [...files.values()].sort(byPath),
+    };
+    const normalizedTree = normalizeFileTreeModes(normalizedOldFiles, rawTree, {
+      stripExecutable: true,
+    });
+    const modesNormalized = canonical(normalizedTree) !== canonical(rawTree);
+    files.clear();
+    for (const file of normalizedTree.files) files.set(file.path, file);
+    let configs = changedConfigs(
+      options,
+      roots,
+      parameters,
+      normalizedOldFiles,
+      files,
+    );
     let after = artifactRef;
     if (prepared?.rollback) {
       if (
         pluginChanges.length ||
         configs.size ||
         canonical([...files.values()].sort(byPath)) !==
-          canonical([...oldFiles.values()].sort(byPath))
+          canonical([...normalizedOldFiles.values()].sort(byPath))
       )
         throw new Error('Rollback cannot include resource edits');
       after = string(prepared.rollback.resourceRef);
+      const rollbackFiles = parseFiles(await artifacts.readJson(after));
+      const rollbackTree = normalizeFileTreeModes(
+        normalizedOldFiles,
+        {
+          kind: 'file-tree',
+          files: [...rollbackFiles.values()].sort(byPath),
+        },
+        { stripExecutable: true },
+      );
       configs = changedConfigs(
         options,
         roots,
         parameters,
-        oldFiles,
-        parseFiles(await artifacts.readJson(after)),
+        normalizedOldFiles,
+        parseFiles(rollbackTree),
         true,
       );
     } else if (workspace && !tree) {
@@ -746,6 +781,8 @@ async function reviseResources(
         kind: 'file-tree',
         files: [...files.values()].sort(byPath),
       });
+    } else if (modesNormalized) {
+      after = await artifacts.putJson(normalizedTree);
     }
     for (const [name, config] of configs) {
       const schema = options.bindingSchemas?.[name];

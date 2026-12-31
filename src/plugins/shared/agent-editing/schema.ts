@@ -26,13 +26,14 @@ export type AgentEditingConfig = {
   prompt: string;
   agentRef?: string;
   evidenceView?: RuntimeEvolutionEvidenceView;
+  evidenceMaxBytes?: number;
   skills?: string[];
   messageTemplates?: MessageTemplates;
 };
 
 export type RuntimeEvolutionAgentConfig = Omit<
   AgentEditingConfig,
-  'evidenceView'
+  'evidenceView' | 'evidenceMaxBytes'
 >;
 
 export const agentConfigSchema = {
@@ -48,6 +49,10 @@ export const agentConfigSchema = {
     evidenceView: {
       enum: [...runtimeEvolutionEvidenceViews],
       default: 'execution',
+    },
+    evidenceMaxBytes: {
+      type: 'integer',
+      minimum: 1,
     },
     skills: {
       type: 'array',

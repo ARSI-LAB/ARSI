@@ -22,6 +22,7 @@ import {
 } from '../../../contracts/index.js';
 import { digest } from '../../../shared/json.js';
 import { optionalFact } from '../../../shared/optional-fact.js';
+import { normalizeAgentArtifact } from './file-modes.js';
 
 export function candidateEditDelivery(
   context: RuntimeContext,
@@ -30,11 +31,16 @@ export function candidateEditDelivery(
 ): AgentDeliveryOptions {
   return {
     async validateFile(_path, artifactRef, signal) {
-      if (artifactRef === parent.artifactRef) return;
+      const normalized = await normalizeAgentArtifact(
+        context,
+        parent.artifactRef,
+        artifactRef,
+      );
+      if (normalized === parent.artifactRef) return;
       await context.extend({ signal }).application({
         action: 'validate',
         parentCandidateRef: parent.ref,
-        artifactRef,
+        artifactRef: normalized,
         ...(editConstraints && { editConstraints }),
       });
     },
@@ -56,7 +62,12 @@ export async function commitEdit(
     )
 > {
   const parentCandidateRef = parent.ref;
-  if (item.artifactRef === parent.artifactRef)
+  const artifactRef = await normalizeAgentArtifact(
+    context,
+    parent.artifactRef,
+    item.artifactRef,
+  );
+  if (artifactRef === parent.artifactRef)
     return {
       action: 'commit',
       status: 'no-change',
@@ -76,7 +87,7 @@ export async function commitEdit(
   if (typeof outcome?.error === 'string')
     throw new OperationRejectedError(outcome.error);
   const workspace = await context.workspaces.create(
-    item.artifactRef,
+    artifactRef,
     parentCandidateRef,
     ref,
   );

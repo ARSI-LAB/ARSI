@@ -26,7 +26,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext } from '../../src/contracts/index.js';
+import { parseFileTree, RuntimeContext } from '../../src/contracts/index.js';
 import {
   agentConfigSchema,
   editResource,
@@ -42,7 +42,7 @@ import {
   FileFacts,
   removePrivateTree,
 } from '../../src/runtime/storage/index.js';
-import { string } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 
 test('file edit snapshots require a reason on accepted entries', async (t) => {
@@ -117,6 +117,7 @@ test('editor rejects removed context configuration and preserves large instructi
     const content = 'context '.repeat(20000);
     await writeFile(prompt, content);
     validate(agentConfigSchema, { prompt }, 'config');
+    validate(agentConfigSchema, { prompt, evidenceMaxBytes: 65536 }, 'config');
     assert.throws(() =>
       validate(
         agentConfigSchema,
@@ -316,6 +317,90 @@ test('Reflection preserves explicit allowed paths alongside its Runtime resource
   assert.deepEqual(await resourceFiles(result.resourceRef, context), {
     'notes.md': 'corrected',
   });
+});
+
+test('resource editing normalizes host-only file modes before validation and commit', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-resource-mode-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prompt = join(root, 'prompt.md');
+  await writeFile(prompt, 'Edit notes.md');
+  const artifacts = new FileArtifacts(join(root, 'artifacts'));
+  const mode = process.platform === 'win32' ? 0o666 : 0o644;
+  const manifest = Buffer.from('{"manifest":true}').toString('base64');
+  const parent = await artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      { path: 'manifest.json', mode, base64: manifest },
+      {
+        path: 'notes.md',
+        mode,
+        base64: Buffer.from('old').toString('base64'),
+      },
+    ],
+  });
+  let validated = false;
+  const context: RuntimeContext = new RuntimeContext().extend({
+    directory: root,
+    experimentId: 'mode-normalization',
+    signal: new AbortController().signal,
+    artifacts,
+    facts: new FileFacts(join(root, 'facts')),
+    readEvidence: async () => ({}),
+    validateResourceEdit: async (ref: string) => {
+      validated = true;
+      const tree = parseFileTree(await artifacts.readJson(ref));
+      assert.deepEqual(
+        new Map(tree.files.map((file) => [file.path, file.mode])),
+        new Map([
+          ['manifest.json', mode],
+          ['notes.md', mode],
+        ]),
+      );
+    },
+    invokeAgent: async (_binding, _request, delivery) => {
+      const raw = await artifacts.putJson({
+        kind: 'file-tree',
+        files: [
+          { path: 'manifest.json', mode: 0o777, base64: manifest },
+          {
+            path: 'notes.md',
+            mode: 0o777,
+            base64: Buffer.from('new').toString('base64'),
+          },
+        ],
+      });
+      const snapshotRef = await artifacts.putJson({
+        text: 'Update notes',
+        items: [{ artifactRef: raw, reason: 'Update notes' }],
+      });
+      await delivery?.validateFile?.('candidate', raw, context.signal);
+      return { text: 'Update notes', snapshotRef };
+    },
+  });
+  const result = await editResource(
+    { prompt },
+    {
+      goal: 'Improve',
+      editConstraints: { allowedPaths: ['notes.md'] },
+    },
+    parent,
+    context,
+    'Update notes',
+  );
+  assert.equal(validated, true);
+  assert.ok(result.resourceRef);
+  const accepted = parseFileTree(await artifacts.readJson(result.resourceRef));
+  assert.deepEqual(
+    new Map(accepted.files.map((file) => [file.path, file.mode])),
+    new Map([
+      ['manifest.json', mode],
+      ['notes.md', mode],
+    ]),
+  );
+  assert.ok(result.changeRef);
+  assert.deepEqual(object(await artifacts.readJson(result.changeRef)).edits, [
+    { path: 'notes.md', content: 'new' },
+  ]);
 });
 
 for (const failure of [

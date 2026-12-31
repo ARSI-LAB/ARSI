@@ -119,6 +119,42 @@ stages:
     name: CodeCheck_Build_Test
     select: selected_by_default
     jobs:
+      unit-tests:
+        name: Affected unit tests
+        permissions:
+          repository: read
+        runs-on: [ self-hosted, common, x86, cpu=8 ]
+        timeout-minutes: 7
+        container:
+          # Pin this repository variable to the preloaded image digest.
+          image: ${{ vars.ARSI_UT_IMAGE }}
+          options: --init --user nobody --tmpfs /tmp:exec,mode=1777,size=3g
+        env:
+          CI: 'true'
+          HOME: /opt/ut-home
+          NODE_COMPILE_CACHE: /tmp/arsi-node-cache
+          GOMAXPROCS: '2'
+          MALLOC_ARENA_MAX: '2'
+        steps:
+          - name: Checkout PR merge
+            uses: checkout
+            with:
+              ref: refs/merge-requests/${{ env.PR_ID }}/merge
+              fetch-depth: 2
+          - name: Verify cached inputs and run affected tests
+            run: |
+              set -eu
+              export PATH="/opt/node/bin:$PATH"
+              grep -E '  pnpm-(lock|workspace)\.yaml$' "$HOME/ut-inputs.sha256" | sha256sum --check - || {
+                echo 'Refresh ARSI_UT_IMAGE for the reviewed lockfile and workspace configuration.' >&2
+                exit 1
+              }
+              rg --version
+              timeout --kill-after=3s 415s sh -ec '
+                pnpm install --offline --frozen-lockfile --package-import-method=copy
+                node scripts/run-related.mjs
+              '
+
       pre-commit:
         name: pre-commit
         runs-on: [ self-hosted, common, x86, cpu=8 ]

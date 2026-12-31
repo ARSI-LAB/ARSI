@@ -17,7 +17,13 @@ import {
   runtimeEvolutionEvidenceViews,
   type RuntimeEvolutionEvidenceView,
 } from '../../../contracts/runtime-evolution.js';
-import { canonical, digest, object } from '../../../shared/json.js';
+import {
+  canonical,
+  digest,
+  object,
+  string,
+  strings,
+} from '../../../shared/json.js';
 import { prepareDocumentPreviews } from './document-previews.js';
 import { agentInputPath, type ReadOnlyEditContext } from './index.js';
 
@@ -54,6 +60,7 @@ export async function evolutionContext(
   const files: Record<string, string> = {};
   const indexes: JsonObject[] = [];
   const sources: JsonObject[] = [];
+  const training = new Map<string, ReadonlySet<string>>();
   const limit = context.scope?.limits.evidenceBytes ?? Infinity;
   let evidenceView: RuntimeEvolutionEvidenceView | null = null;
   let bytes = 0;
@@ -62,8 +69,9 @@ export async function evolutionContext(
     const view = runtimeEvolutionEvidenceViews.find(
       (v) => v === snapshot.evidenceView,
     );
+    const pinned = /^evidence-[a-f0-9]{64}$/.test(ref);
     if (
-      (/^evidence-[a-f0-9]{64}$/.test(ref) &&
+      (pinned &&
         (ref !== 'evidence-' + digest(snapshot) ||
           (context.scope !== undefined &&
             snapshot.boundaryId !== context.scope.id))) ||
@@ -75,6 +83,18 @@ export async function evolutionContext(
     )
       throw new Error(`${kind} evidence snapshot ownership or format mismatch`);
     evidenceView = view;
+    if (
+      kind === 'reflection' &&
+      view !== 'execution' &&
+      snapshot.trainingItems &&
+      pinned
+    ) {
+      const items = object(snapshot.trainingItems);
+      for (const measurement of strings(snapshot.measurementRefs)) {
+        if (Object.hasOwn(items, measurement))
+          training.set(measurement, new Set(strings(items[measurement])));
+      }
+    }
     for (const [path, content] of Object.entries(object(snapshot.files))) {
       if (!path.startsWith('context/evolution/') || typeof content !== 'string')
         throw new Error('Invalid runtime evolution evidence file');
@@ -130,6 +150,41 @@ export async function evolutionContext(
   return {
     files,
     evidence: { indexPath, views: evidenceRefs.length },
+    ...(training.size ? { query: trainingQuery(context, training) } : {}),
     input: { evidenceIndex: indexPath, evidenceView },
+  };
+}
+
+/** Focus a single immutable training item without granting a live experiment query. */
+function trainingQuery(
+  context: RuntimeContext,
+  training: ReadonlyMap<string, ReadonlySet<string>>,
+): NonNullable<ReadOnlyEditContext['query']> {
+  return {
+    tool: {
+      name: 'evidence_read',
+      description:
+        'Inspect one training item, including checks and diagnostics omitted from the summary. Use the measurementRef and itemSummaries[].id in context/evolution/training-summary.json.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          measurementRef: { type: 'string', minLength: 1 },
+          itemId: { type: 'string', minLength: 1 },
+        },
+        required: ['measurementRef', 'itemId'],
+        additionalProperties: false,
+      },
+    },
+    async execute(input, signal) {
+      signal.throwIfAborted();
+      const ref = string(input.measurementRef);
+      const item = string(input.itemId);
+      if (!training.get(ref)?.has(item))
+        throw new Error('Item outside this Reflection evidence snapshot');
+      return context.extend({ signal }).readEvidence([ref], {
+        view: 'training-summary',
+        itemIds: [item],
+      });
+    },
   };
 }

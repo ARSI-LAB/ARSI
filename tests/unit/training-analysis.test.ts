@@ -23,7 +23,8 @@ import {
   type OperationDefinition,
   type JsonObject,
 } from '../../src/contracts/index.js';
-import { object, strings } from '../../src/shared/json.js';
+import { collectEvolutionEvidence } from '../../src/runtime/evolution/evidence.js';
+import { object, string, strings } from '../../src/shared/json.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
@@ -135,10 +136,12 @@ test('a local analyzer must actually read its cited training measurements before
       policy: {
         body: `
         const parent=ctx.application.initialCandidate;
-        const {measurementRef}=await ctx.invoke('evaluator',{candidateRef:parent,taskIds:['t1']});
-        const evidenceRefs=[measurementRef];
-        const {trainingAnalysis}=await ctx.invoke('analyze',{measurementRef});
-        await ctx.invoke('proposer',{parent,goal:'Improve ordering',evidenceRefs,observations:{trainingAnalysis}});
+        await ctx.step('proposal', async ()=>{
+          const {measurementRef}=await ctx.step('evaluate_parent',()=>ctx.invoke('evaluator',{candidateRef:parent,taskIds:['t1']}));
+          const evidenceRefs=[measurementRef];
+          const {trainingAnalysis}=await ctx.invoke('analyze',{measurementRef});
+          await ctx.step('propose',()=>ctx.invoke('proposer',{parent,goal:'Improve ordering',evidenceRefs,observations:{trainingAnalysis}}));
+        });
         return {candidateRef:parent};`,
       },
     });
@@ -160,8 +163,41 @@ test('a local analyzer must actually read its cited training measurements before
     const recipe = parse(await readFile(path, 'utf8'));
     recipe.evaluationProtocol = protocol();
     await writeFile(path, stringify(recipe));
-    if (reads) assert.equal((await f.run()).status, 'succeeded');
-    else await assert.rejects(f.run(), /unverified trainingAnalysis/);
+    if (reads) {
+      const preset = parse(
+        await readFile(
+          new URL('../../src/policies/gepa/reflection.yaml', import.meta.url),
+          'utf8',
+        ),
+      ).evidence.includeSteps;
+      assert.equal((await f.run()).status, 'succeeded');
+      const snapshot = await f.manager.withSavedExperiment(
+        'test',
+        undefined,
+        async ({ context, recipe }) => {
+          const evidence = await collectEvolutionEvidence({
+            context,
+            kind: 'reflection',
+            identity: 'inspect-analyzer',
+            capturedAt: new Date().toISOString(),
+            window: 'cumulative',
+            observe: { steps: preset },
+            dataset: recipe.evidenceDataset,
+          });
+          return context.facts.read('evidence-views', string(evidence.ref));
+        },
+      );
+      const calls = object(snapshot.index).calls;
+      assert.ok(Array.isArray(calls));
+      const rows = calls.map((row) => object(row));
+      const source = rows.find((row) => row.bindingId === 'analyze');
+      const proposal = rows.find((row) => row.bindingId === 'proposer');
+      assert.ok(source && proposal);
+      assert.equal(proposal.analysisSource, source.callId);
+      assert.deepEqual(source.deliveredTo, [proposal.callId]);
+      assert.deepEqual(source.trainingReads, proposal.trainingInputs);
+      assert.match(JSON.stringify(snapshot.files), /order mismatch/);
+    } else await assert.rejects(f.run(), /unverified trainingAnalysis/);
     assert.equal(accepted, reads ? 1 : 0);
   }
 });

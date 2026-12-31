@@ -18,7 +18,7 @@ import { rm } from 'node:fs/promises';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
-import { object, string } from '../../src/shared/json.js';
+import { object, string, strings } from '../../src/shared/json.js';
 import { runGepa, decodeTree } from '../fixtures/gepa-runtime.js';
 
 async function expectRunFailure(
@@ -823,11 +823,11 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and offers opti
     maxRounds: 1,
     maxRollouts: 20,
     feedbackTasks: ['task-a'],
-    selectionTasks: ['task-a'],
+    selectionTasks: ['validation'],
     proposals: { a: 'A1' },
     scoreTable: {
-      'A0|B0': { scores: { 'task-a': 0.2 } },
-      'A1|B0': { scores: { 'task-a': 0.6 } },
+      'A0|B0': { scores: { 'task-a': 0.2, validation: 0.3 } },
+      'A1|B0': { scores: { 'task-a': 0.6, validation: 0.7 } },
     },
   });
   t.after(async () => {
@@ -934,18 +934,201 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
       object(JSON.parse(string(project['context/input.json']))).evidenceView,
       'training',
     );
+    const proposal = observedProposal(project);
+
+    assert.equal(proposal.status, 'succeeded');
+    assert.equal(proposal.projection, 'training-receipt');
+    const training = calls.filter(
+      (c) => c.bindingId === 'evaluator' && !heldOut.includes(c),
+    );
+    const parent = object(
+      calls.find((c) => c.bindingId === 'proposer')!.input,
+    ).parent;
+    const measurementFor = (isParent: boolean) =>
+      object(
+        training.find(
+          (c) => (object(c.input).candidateRef === parent) === isParent,
+        )!.output,
+      ).measurementRef;
+    assert.equal(proposal.decision, 'created');
+    assert.equal(
+      proposal.candidateChanges,
+      'context/evolution/comparisons.json',
+    );
+    assert.deepEqual(proposal.trainingInputs, [measurementFor(true)]);
+    assert.deepEqual(proposal.trainingResults, [measurementFor(false)]);
+    assert.match(
+      string(project['context/evolution/comparisons.json']),
+      /[+]A1/,
+    );
     assert.match(evidence, /train-example/);
     assert.doesNotMatch(evidence, /held-out-example/);
     assert.ok(!evidence.includes(string(memory.callId)));
     const request = object(agent!.input);
     assert.equal(request.memory, undefined);
-    assert.ok(
-      Array.isArray(request.tools) &&
-        request.tools.some((t) => object(t).name === 'session_query'),
-    );
+    assert.ok(Array.isArray(request.tools));
+    const tools = request.tools.map((tool) => object(tool).name);
+    assert.ok(tools.includes('session_query'));
+    assert.ok(tools.includes('evidence_read'));
     for (const call of heldOut) {
       assert.ok(!evidence.includes(string(call.callId)));
       assert.ok(!evidence.includes(string(object(call.output).measurementRef)));
     }
+  }
+});
+
+function observedProposal(project: Record<string, string>): JsonObject {
+  const data = object(
+    JSON.parse(string(project['context/evolution/index.json'])),
+  );
+  assert.ok(Array.isArray(data.indexes));
+  const calls = object(data.indexes[0]).calls;
+  assert.ok(Array.isArray(calls));
+  const proposal = calls
+    .map((row) => object(row))
+    .find((row) => row.bindingId === 'proposer');
+  assert.ok(
+    proposal,
+    'The proposal must be observable after held-out selection',
+  );
+  return proposal;
+}
+
+test('Reflection without Memory can focus a training item and cannot read validation or arbitrary handles', async (t) => {
+  let observations = 0;
+  const run = await runGepa({
+    evolution: 'reflection-only',
+    seed: 11,
+    maxRounds: 1,
+    maxRollouts: 20,
+    feedbackTasks: ['train-example', 'second-example'],
+    selectionTasks: ['validation-only'],
+    proposals: { a: 'A1' },
+    scoreTable: {
+      'A0|B0': {
+        scores: {
+          'train-example': 0.2,
+          'second-example': 0.4,
+          'validation-only': 0.3,
+        },
+      },
+      'A1|B0': {
+        scores: {
+          'train-example': 0.8,
+          'second-example': 0.9,
+          'validation-only': 0.7,
+        },
+      },
+    },
+    async inspectReflection(input, context, files) {
+      assert.ok(!input.tools?.some((tool) => tool.name === 'session_query'));
+      assert.ok(input.tools?.some((tool) => tool.name === 'evidence_read'));
+      const proposal = observedProposal(files);
+      const [ref] = strings(proposal.trainingInputs);
+      const read = (measurementRef: string, itemId: string) =>
+        context.callAgentTool('evidence_read', { measurementRef, itemId });
+      const [child] = strings(proposal.trainingResults);
+      const result = object(await read(string(child), 'train-example'));
+      assert.ok(Array.isArray(result.measurements));
+      assert.equal(object(result.measurements[0]).measurementRef, child);
+      const detail = JSON.stringify(await read(string(ref), 'train-example'));
+      assert.match(detail, /TASK_INPUT_MARKER train-example/);
+      assert.doesNotMatch(detail, /TASK_INPUT_MARKER second-example/);
+      assert.match(
+        JSON.stringify(await read(string(ref), 'second-example')),
+        /TASK_INPUT_MARKER second-example/,
+      );
+      assert.doesNotMatch(detail, /validation-only/);
+      // The editable Strategy includes the configured task IDs. The evidence
+      // window and focused reads must not include the validation evaluation.
+      assert.deepEqual(
+        Object.keys(files).filter((path) =>
+          files[path]!.includes('validation-only'),
+        ),
+        ['candidate/config.json'],
+      );
+      assert.doesNotMatch(
+        JSON.stringify(files),
+        /TASK_INPUT_MARKER validation-only/,
+      );
+      const held = (await context.facts.list('calls')).find((c) =>
+        JSON.stringify(object(c.input).taskIds)?.includes('validation-only'),
+      );
+      assert.ok(held);
+      for (const [measurement, item] of [
+        [ref, 'validation-only'],
+        [object(held.output).measurementRef, 'train-example'],
+        ['artifact:forged', 'train-example'],
+      ] as const)
+        await assert.rejects(
+          read(string(measurement), item),
+          /outside this Reflection evidence snapshot/,
+        );
+      observations++;
+    },
+  });
+  t.after(async () => {
+    await run.manager.dispose();
+    await rm(run.root, { recursive: true, force: true });
+  });
+  assert.equal(observations, 1);
+});
+
+test('Reflection can inspect a previous round only in the admitted window', async (t) => {
+  for (const reflectionWindow of ['incremental', 'cumulative'] as const) {
+    const parents: string[] = [];
+    const run = await runGepa({
+      evolution: 'reflection-only',
+      reflectionWindow,
+      seed: 11,
+      maxRounds: 2,
+      maxRollouts: 40,
+      feedbackTasks: ['shared'],
+      selectionTasks: ['private-validation'],
+      proposals: { a: 'A1', b: 'B1' },
+      scoreTable: {
+        'A0|B0': { scores: { shared: 0.6, 'private-validation': 0.5 } },
+        'A1|B0': { scores: { shared: 0.4, 'private-validation': 0.3 } },
+        'A0|B1': { scores: { shared: 0.4, 'private-validation': 0.3 } },
+      },
+      async inspectReflection(_input, context, files) {
+        const indexes = object(
+          JSON.parse(string(files['context/evolution/index.json'])),
+        ).indexes;
+        assert.ok(Array.isArray(indexes));
+        const calls = object(indexes[0]).calls;
+        assert.ok(Array.isArray(calls));
+        const proposal = calls
+          .map((row) => object(row))
+          .filter((row) => row.bindingId === 'proposer')
+          .at(-1)!;
+        const ref = string(strings(proposal.trainingInputs)[0]);
+        parents.push(ref);
+        if (parents.length !== 2) return;
+        assert.notEqual(ref, parents[0]);
+        const earlier = context.callAgentTool('evidence_read', {
+          measurementRef: parents[0]!,
+          itemId: 'shared',
+        });
+        if (reflectionWindow === 'incremental')
+          await assert.rejects(
+            earlier,
+            /outside this Reflection evidence snapshot/,
+          );
+        else {
+          const result = object(await earlier);
+          assert.ok(Array.isArray(result.measurements));
+          assert.equal(
+            object(result.measurements[0]).measurementRef,
+            parents[0],
+          );
+        }
+      },
+    });
+    t.after(async () => {
+      await run.manager.dispose();
+      await rm(run.root, { recursive: true, force: true });
+    });
+    assert.equal(parents.length, 2);
   }
 });

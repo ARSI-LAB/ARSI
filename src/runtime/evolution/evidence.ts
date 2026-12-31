@@ -152,7 +152,9 @@ export async function collectEvolutionEvidence(
     withheldSelections,
     summaryIds,
     restrictedWorkspaces,
+    training,
   } = window;
+  const receipts = new Set(training.projected.values());
   const files: JsonObject = {};
   const callFiles = new Map<EvidenceCall, JsonObject>();
   const sourceTextPaths = new Map<string, string>();
@@ -397,6 +399,8 @@ export async function collectEvolutionEvidence(
       },
       role,
       path,
+      ...training.links.get(call),
+      ...(receipts.has(call) ? { projection: 'training-receipt' } : {}),
       ...origin,
     };
     entries.push(entry);
@@ -411,6 +415,19 @@ export async function collectEvolutionEvidence(
   ): Promise<void> => {
     const id = string(call.record.callId);
     const path = string(entry.path);
+    if (receipts.has(call)) {
+      const analysis = training.findings.get(call);
+      const detail =
+        analysis && analysis.inputs.every((ref) => seenMeasurements.has(ref))
+          ? {
+              ...entry,
+              verifiedTrainingReads: analysis.reads,
+              trainingAnalysis: analysis.fields,
+            }
+          : entry;
+      storeDocument(path, safeText(detail), detailLimit - bytes);
+      return;
+    }
     const summary: JsonObject = {
       callId: id,
       bindingId: call.record.bindingId ?? null,
@@ -572,6 +589,26 @@ export async function collectEvolutionEvidence(
     entry.trace = traceCount ? 'available' : 'unavailable';
   };
   for (const call of selected) await addCall(call, 'primary');
+  // A later training result can arrive in a different Policy frame or window.
+  // Follow only checked edges, without making historical calls new triggers.
+  const currentMeasurements = new Set(seenMeasurements);
+  const byObservation = new Map(
+    [...training.links.keys()].map((call) => [call.record.callId, call]),
+  );
+  for (const [proposal, link] of training.links) {
+    if (!link.trainingInputs) continue;
+    if (!included.has(string(proposal.record.callId))) {
+      if (
+        !strings(link.trainingResults).some((ref) =>
+          currentMeasurements.has(ref),
+        )
+      )
+        continue;
+      await addCall(proposal, 'training-proposal');
+    }
+    const analyzer = byObservation.get(link.analysisSource);
+    if (analyzer) await addCall(analyzer, 'training-analysis');
+  }
   const producers = calls.filter(
     (call) =>
       typeof call.output.candidateRef === 'string' &&
@@ -583,6 +620,10 @@ export async function collectEvolutionEvidence(
       admitted.has(String(call.record.callId)),
   )) {
     if (typeof source.output.candidateRef !== 'string') continue;
+    // A Strategy can repeat a Step path and candidate across Sessions. Use
+    // the verified training links above instead of guessing from the frame.
+    if (source.record.strategyCall === true && training.links.has(source))
+      continue;
     for (const result of calls) {
       if (
         !matchesPrimary(result.record, options) ||
@@ -969,6 +1010,14 @@ export async function collectEvolutionEvidence(
       detailLimit - bytes,
     );
   }
+  // Older call bodies can exhaust a cumulative window before the newest
+  // proposal and verified findings. Keep the index in chronological order.
+  for (const call of [...receipts].reverse()) {
+    const entry = callFiles.get(call);
+    if (!entry) continue;
+    await writeCallFiles(call, entry);
+    callFiles.delete(call);
+  }
   for (const [call, entry] of callFiles) await writeCallFiles(call, entry);
   await writeRevisionFiles();
   const sources: JsonObject[] = [];
@@ -1143,6 +1192,13 @@ export async function collectEvolutionEvidence(
     moduleKind: options.kind,
     configDigest: options.configDigest ?? null,
     measurementRefs: [...seenMeasurements],
+    ...(training.tasks.size
+      ? {
+          trainingItems: Object.fromEntries(
+            [...training.tasks].filter(([ref]) => seenMeasurements.has(ref)),
+          ),
+        }
+      : {}),
     index,
     files,
     sources,

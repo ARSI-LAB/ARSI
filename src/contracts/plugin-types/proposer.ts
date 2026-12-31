@@ -18,7 +18,7 @@ import { defineContract } from '../contract.js';
 const maxProposalBatchSize = 6;
 
 export const maxTrainingAnalysisBytes = 8192;
-const findingFields = [
+export const trainingFindingFields = [
   'failureClusters',
   'severeRegressions',
   'recurringFailures',
@@ -44,15 +44,15 @@ export const trainingAnalysisSchema = {
       minItems: 1,
       items: { type: 'string', pattern: '^measurement-[a-f0-9]{64}$' },
     },
-    ...Object.fromEntries(findingFields.map((key) => [key, findings])),
+    ...Object.fromEntries(trainingFindingFields.map((key) => [key, findings])),
   },
-  anyOf: findingFields.map((key) => ({ required: [key] })),
+  anyOf: trainingFindingFields.map((key) => ({ required: [key] })),
 };
 
 export type TrainingAnalysis = {
   evidenceRefs: string[];
   sourceCallId?: string;
-} & Partial<Record<(typeof findingFields)[number], string[]>>;
+} & Partial<Record<(typeof trainingFindingFields)[number], string[]>>;
 
 export type ProposerInput = {
   parent: string;

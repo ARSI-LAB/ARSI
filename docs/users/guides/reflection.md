@@ -37,6 +37,20 @@ budget:
 - The default evidence view is `training`. The other views are `training-summary` and `execution`. Include and exclude filters for bindings and Steps can only narrow authorized evidence. Exclusions win. Use `window: cumulative` for earlier material or keep the default `incremental`.
 - Set `goal` to a local instruction file. `implementation.ref` selects a Reflection plugin, defaulting to `reflection.agent`. Its `implementation.config.agentRef` selects a binding backed by a registered Agent. Reflection keeps its initial Agent configuration even when the Strategy replaces or removes that business binding. The local time and evidence limits above share the enclosing experiment budget.
 
+## Trace a training proposal
+
+GEPA includes the `proposal` Step by default so Reflection can see an analyzer called directly inside it. Custom Step filters match exact paths. Include both the parent and the relevant child paths when you need both.
+
+Start in `context/evolution/index.json`. A proposal's `trainingInputs` identify the parent’s visible AgentBench measurements. Follow `analysisSource` to the analyzer, then check `trainingReads` and `deliveredTo`. A `training-receipt` gives a limited observation when the complete call is unavailable. Its file can include verified findings from an analyzer that received only visible training measurements. Delivery alone cannot establish model use.
+
+Check the proposal’s `decision` and the candidate diff in `comparisons.json`. The Strategy supplies a history of delivered calls. `trainingResults` lists subsequent training measurements of the output candidate that list the proposal in that history within the same Session attempt and Strategy revision. This association cannot establish causality. A later Session's evaluation remains independently visible when the window includes it.
+
+When details are missing from `context/evolution/training-summary.json`, call `evidence_read` with the measurement’s `measurementRef` and an `itemSummaries[].id` as `itemId`. The tool returns a bounded projection for that item in the current snapshot. It works without Memory and is unavailable in the execution-only view. Use a cumulative window to review earlier Sessions. Compare a recurring item's scores and failed checks in the summary, then inspect the relevant measurements individually if needed.
+
+With a limited evidence budget, the Runtime writes the latest training receipts before older call bodies. The index remains chronological. Large files can still be truncated.
+
+Evidence filters apply to observations and focused reads. The editable Strategy still contains its configuration, including any task IDs declared in `config.json`.
+
 ## From evidence to activation
 
 The built-in `reflection.agent` [instructions](../../../src/plugins/reflection-agent/prompt.md) and [default goal](../../../src/plugins/reflection-agent/goals/generic/prompt.md) ask the Agent to trace a limitation to its cause and consider changes to the search algorithm, data flow or plugins. The Agent can consult the [Runtime API reference](../../../src/plugins/reflection-agent/runtime-api.md) at `context/runtime-api.md` in its project. The file stays outside the editable `candidate/` directory and its contents are loaded into the model's context only when read. A custom prompt can point to the same path.

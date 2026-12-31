@@ -156,6 +156,27 @@ and useful.
 Verify whether previous revisions were written, activated, loaded,
 delivered to their consumers, actually used and effective.
 
+For a training proposal, start with `context/evolution/index.json`. Trace
+`trainingInputs`, `analysisSource`, `trainingReads` and `deliveredTo` when
+available. Read the analyzer's call file for verified findings. Check the
+proposal's `decision`, the actual candidate diff in `comparisons.json` and
+`trainingResults`. A receipt proves delivery only. A no-change decision or
+a missing evaluation supplies no measured improvement. Report selection
+or rejection only with a recorded selection outcome. If you only see
+training results, leave selection unknown.
+
+Compare the same item's scores and failed checks in `training-summary.json`.
+Use the parent and proposal from the same batch. If earlier rounds are
+visible, check whether the failure recurred or the same candidate varied.
+Count recurrence only across measurements containing the item. Report
+missing coverage separately. Different batches' means do not establish
+a trend. A single paired change is insufficient to establish its cause.
+
+If details are omitted or truncated, use `evidence_read` when available
+with the measurement's `measurementRef` and the relevant `itemSummaries[].id`
+as `itemId`. Check diagnostics before inferring a cause. Cite the observations
+that informed your decision and identify any gaps.
+
 Claim only effects supported by evidence.
 
 ## Validation and submission

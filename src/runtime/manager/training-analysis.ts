@@ -24,6 +24,7 @@ import {
   checkAnalysisSize,
   trainingView,
 } from '../evolution/training-analysis.js';
+import { attemptKey } from '../storage/history.js';
 import { assertTraining } from './capabilities.js';
 
 export type TrainingScope = {
@@ -129,7 +130,7 @@ async function fromAnalyzer(
     digest(object(source.output).trainingAnalysis ?? null) !== digest(analysis)
   )
     return false;
-  const attempt = source.attemptId ? id + '-' + string(source.attemptId) : id;
+  const attempt = attemptKey(source);
   const reads = new Set<string>();
   for (const row of await ctx.facts.list('plugin-reads')) {
     if (
@@ -152,7 +153,7 @@ export async function verifyTrainingAnalysis(
   analysis: JsonObject,
   revisionRef: string | null | undefined,
   sources: readonly string[],
-): Promise<void> {
+): Promise<string> {
   if (
     binding.plugin === 'proposer.agent' &&
     !trainingView(binding.config.evidenceView)
@@ -180,17 +181,19 @@ export async function verifyTrainingAnalysis(
         'trainingAnalysis requires successful measurements of the proposal parent',
       );
   }
-  const proven = source
-    ? await fromAnalyzer(
-        ctx,
-        source,
-        verifier,
-        parent,
-        analysis,
-        revisionRef,
-        sources,
-        scope.protocol,
-      )
-    : false;
-  if (!proven) throw new Error('Denied unverified trainingAnalysis source');
+  if (
+    !source ||
+    !(await fromAnalyzer(
+      ctx,
+      source,
+      verifier,
+      parent,
+      analysis,
+      revisionRef,
+      sources,
+      scope.protocol,
+    ))
+  )
+    throw new Error('Denied unverified trainingAnalysis source');
+  return attemptKey(source);
 }

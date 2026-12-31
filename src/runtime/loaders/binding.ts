@@ -18,6 +18,7 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { PluginContract } from '../../contracts/contract.js';
 import type { OperationDefinition } from '../../contracts/operation.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
+import { bindingReferences } from '../../shared/config-fields.js';
 import { validate, validateResolved } from '../../shared/schema.js';
 import type { Policy } from '../policy/policy.js';
 import { injectedBindings } from '../registry/strategy-plugin.js';
@@ -151,6 +152,17 @@ export class Binding {
         throw new Error(
           'Binding ' + name + ' injects undeclared dependency ' + dependency,
         );
+    }
+    for (const [pointer, { reference, contracts }] of bindingReferences(
+      binding.definition.configSchema,
+      binding.config,
+    )) {
+      for (const contract of contracts) {
+        if (policy.requirements[reference]?.id !== contract)
+          throw new Error(
+            `Binding ${name}.config${pointer.replaceAll('/', '.')} must select a declared ${contract} binding (got ${reference})`,
+          );
+      }
     }
     if (Object.hasOwn(policy.bindingSchemas, name))
       validate(

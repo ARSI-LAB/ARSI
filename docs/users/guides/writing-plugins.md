@@ -468,6 +468,8 @@ Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(pa
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
+For an operation that must return a result during exploration, pass `operationTools` in the third argument to `invokeAgent`. Each entry provides a `tool` declaration and `execute(input, signal)`. Runtime adds the declaration before admission, validates arguments and returns the handler result directly. Choose distinct tool names. Run the operation through `context.extend({ signal }).invoke(...)` so it gets its own receipt and cancellation signal. Its effects can outlive a rejected proposal. The [Board tool adapter](../../../src/plugins/proposer-agent/board.ts) supplies the author and sequence independently of model input.
+
 For a read-only tool set in a single `capture: ['candidate']` workspace, use `inspectFiles(name, tree, signal)` instead of a delivery validator for tool calls. The Runtime supplies the current file tree and returns the query result to the Agent without recording an accepted delivery. Use `validateFile` separately for the final snapshot.
 
 When a single structured result completes the task, import `invokeAgentWithResult` from `arsi`. It appends `submit_result` for that invocation. Keep that name free and tell the Agent to submit in your own message. The helper leaves the message and existing tools intact.

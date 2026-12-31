@@ -1,0 +1,7 @@
+goal: ./prompts/reflection.md
+trigger: { on: session-completed, every: 1 }
+evidence:
+  window: cumulative
+  excludeBindings: [board, agent, reasoningAgent]
+implementation:
+  config: { agentRef: agent }

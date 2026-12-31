@@ -76,6 +76,11 @@ export function createAgentInvoker(
         : agentExecutionDeadline(this.signal, timeoutMs);
     const signal = deadline?.signal ?? this.signal;
     const request = structuredClone(input);
+    if (options?.operationTools?.length)
+      request.tools = [
+        ...(request.tools ?? []),
+        ...structuredClone(options.operationTools.map(({ tool }) => tool)),
+      ];
     signal.throwIfAborted();
     // Preserve caller order even when concurrent admission hooks settle in reverse.
     const key =

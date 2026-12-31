@@ -36,10 +36,14 @@ import type {
 } from './plugin-types/operatorbench.js';
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
 import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
-export type { JsonObject, JsonSchema, JsonValue };
+import type { BoardInput, BoardOutput } from './plugin-types/board.js';
+import type { TeamMember, TeamOutput } from './plugin-types/team.js';
+export type { JsonObject, JsonSchema, JsonValue, TeamMember, TeamOutput };
 export { jsonArray, jsonObject } from './json.js';
 
 type Contracts = {
+  'contract.team': [Record<string, never>, TeamOutput];
+  'contract.board': [BoardInput, BoardOutput];
   'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
   'contract.proposer-grid': [GridProposerInput, GridProposerOutput];

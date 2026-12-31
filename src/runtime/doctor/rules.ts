@@ -21,7 +21,7 @@ import type {
   DoctorResult,
   DoctorRule,
 } from '../../contracts/index.js';
-import { visitConfigStrings } from '../../shared/config-fields.js';
+import { bindingReferences } from '../../shared/config-fields.js';
 import {
   missingInputError,
   runDoctorProbe,
@@ -197,21 +197,9 @@ export function bindingReferenceRules({
   signal,
 }: DoctorContext): DoctorRule[] {
   signal.throwIfAborted();
-  const references = new Map<
-    string,
-    { reference: string; contracts: Set<string> }
-  >();
-  visitConfigStrings(
+  const references = bindingReferences(
     binding.definition.configSchema,
     binding.config,
-    (pointer, reference, schema) => {
-      const contract = schema['x-rsi-binding'];
-      if (typeof contract !== 'string') return;
-      const previous = references.get(pointer);
-      if (previous) previous.contracts.add(contract);
-      else
-        references.set(pointer, { reference, contracts: new Set([contract]) });
-    },
   );
   return [...references].map(([pointer, { reference, contracts }]) => {
     const field = pointer.slice(1).replaceAll('/', '.');

@@ -468,6 +468,8 @@ const result = await context.invokeAgent('agent', {
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
+需要在探索过程中立即拿到操作结果时，在 `invokeAgent` 的第三个参数中传入 `operationTools`。每项包含 `tool` 声明和 `execute(input, signal)`。Runtime 在准入前加入工具声明，校验参数后将执行结果直接返回给 Agent。工具名不能重复。通过 `context.extend({ signal }).invoke(...)` 调用插件，让操作有独立的回执并响应取消。即使最终提案被拒，已执行的操作仍然有效。[看板工具适配](../../../src/plugins/proposer-agent/board.ts) 展示了宿主如何填入作者和请求序号。
+
 若单个 `capture: ['candidate']` 工作区的工具均为只读查询，用 `inspectFiles(name, tree, signal)` 处理工具调用。Runtime 传入当前文件树，将查询结果返回 Agent，不计为已接受的交付。另用 `validateFile` 校验最终快照。
 
 需要一次性交付结构化结果时，从 `arsi` 导入 `invokeAgentWithResult`。它只为本次调用追加 `submit_result`，保留原消息和已有工具。请预留这个工具名，并在自己的提示词中说明如何提交。

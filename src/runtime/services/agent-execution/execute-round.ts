@@ -86,6 +86,18 @@ export async function executeAgentRound(
         signal.throwIfAborted();
         return result;
       }
+      const operationTool = agentDelivery?.operationTools?.find(
+        ({ tool }) => tool.name === name,
+      );
+      if (operationTool) {
+        if (confirmed)
+          throw new Error(
+            'The final result was accepted. Finish without further work.',
+          );
+        const result = await operationTool.execute(data, signal);
+        signal.throwIfAborted();
+        return result;
+      }
       const development = agentDelivery?.development;
       if (development?.tools.some((t) => t.name === name)) {
         if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')

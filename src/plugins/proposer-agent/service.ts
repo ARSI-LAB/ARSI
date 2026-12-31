@@ -41,6 +41,7 @@ import { proposeAuthored } from './authored.js';
 import { proposeSkill } from './skill.js';
 import { proposeSingleSource } from './source.js';
 import { checkProposerAgent } from './doctor.js';
+import { boardTools } from './board.js';
 
 export const createProposerAgent: OperationDefinition<
   ProposerInput,
@@ -129,6 +130,13 @@ export const createProposerAgent: OperationDefinition<
           },
         };
       }
+      if (config.boardRef)
+        delivery.operationTools = boardTools(
+          context,
+          config.boardRef,
+          view,
+          input.observations,
+        );
       const snapshot = await requestFileEdit(
         config,
         { ...input, target: metadata.target },

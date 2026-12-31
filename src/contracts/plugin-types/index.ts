@@ -14,6 +14,13 @@
 
 export * from './agent.js';
 export * from './agentbench.js';
+export {
+  boardContract,
+  type BoardInput,
+  type BoardOutput,
+  type BoardEntry,
+} from './board.js';
+export { teamContract, type TeamMember, type TeamOutput } from './team.js';
 export * from './application.js';
 export * from './gym.js';
 export * from './inferencebench.js';

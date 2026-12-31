@@ -40,6 +40,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'application.harness',
       'application.inference',
       'application.kernel',
+      'board.shared',
       'evaluator.agentbench',
       'evaluator.gym',
       'evaluator.inferencebench',
@@ -55,6 +56,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'team.roster',
       'verifier.harness',
     ]);
     assert.deepEqual(catalog.policies.sort(), [

@@ -145,3 +145,21 @@ export function visitConfigStrings(
     if (typeof current === 'string') visit(pointer, current, shape);
   });
 }
+
+export function bindingReferences(
+  schema: JsonSchema,
+  config: JsonObject,
+): Map<string, { reference: string; contracts: Set<string> }> {
+  const references = new Map<
+    string,
+    { reference: string; contracts: Set<string> }
+  >();
+  visitConfigStrings(schema, config, (pointer, reference, field) => {
+    const contract = field['x-rsi-binding'];
+    if (typeof contract !== 'string') return;
+    const previous = references.get(pointer);
+    if (previous) previous.contracts.add(contract);
+    else references.set(pointer, { reference, contracts: new Set([contract]) });
+  });
+  return references;
+}

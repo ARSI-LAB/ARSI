@@ -15,11 +15,11 @@
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import {
+  createPoll,
   GymHttpClient,
   GymHttpError,
   type GymHttpClientOptions,
   optionalObject,
-  sleep,
 } from '../internal/http.js';
 
 export interface GymPromotionRequest {
@@ -180,23 +180,23 @@ export class GymPromotionClient {
     reused: boolean,
     onPending?: GymPromoteOptions['onPending'],
   ): Promise<GymPromotionOutcome> {
-    const deadline = Date.now() + this.timeoutMs;
+    const poll = createPoll(
+      signal,
+      this.intervalMs,
+      this.timeoutMs,
+      new GymPromotionError(
+        `Gym promotion ${promotionId} did not finish within ${this.timeoutMs}ms`,
+        {
+          phase: 'poll',
+          promotionId,
+          submitted: true,
+          outcomeUnknown: true,
+        },
+      ),
+    );
     while (true) {
-      signal.throwIfAborted();
-      if (Date.now() >= deadline)
-        throw new GymPromotionError(
-          `Gym promotion ${promotionId} did not finish within ${this.timeoutMs}ms`,
-          {
-            phase: 'poll',
-            promotionId,
-            submitted: true,
-            outcomeUnknown: true,
-          },
-        );
-      await sleep(this.intervalMs, signal);
-      const raw = await this.http.get(
-        `/promotion/${encodeURIComponent(promotionId)}`,
-        signal,
+      const raw = await poll((s) =>
+        this.http.get(`/promotion/${encodeURIComponent(promotionId)}`, s),
       );
       const state = stateOf(raw.state);
       const report = reportOrNull(raw.report);

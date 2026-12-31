@@ -31,6 +31,7 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
 import {
   RuntimeContext,
@@ -44,6 +45,7 @@ import {
 } from '../../src/contracts/models/measurement.js';
 import { projectEvidence } from '../../src/runtime/services/facts/evidence.js';
 import { validate } from '../../src/shared/schema.js';
+import { GymEvaluationClient } from '../../src/plugins/evaluator-gym/evaluate/client.js';
 import {
   createGym,
   resolveGymConfig,
@@ -673,6 +675,44 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
     await gym.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('gym evaluation stops before a late poll and can resume the same evaluation', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  let polls = 0;
+  const client = new GymEvaluationClient({
+    baseUrl: 'http://gym.test',
+    intervalMs: 600,
+    timeoutMs: 1000,
+    fetch: async () =>
+      Response.json({
+        found: true,
+        result: {
+          eval_id: 'e1',
+          status: ++polls === 1 ? 'queued' : 'completed',
+        },
+      }),
+  });
+  const { signal } = new AbortController();
+  const pending = client.awaitResult('e1', signal);
+  t.mock.timers.tick(600);
+  await setImmediate();
+  t.mock.timers.tick(600);
+  await assert.rejects(pending, {
+    name: 'GymEvaluationError',
+    message: /did not finish within 1000ms/,
+    details: {
+      phase: 'poll',
+      evalId: 'e1',
+      submitted: true,
+      outcomeUnknown: true,
+    },
+  });
+  assert.equal(polls, 1);
+  const resumed = client.awaitResult('e1', signal);
+  t.mock.timers.tick(600);
+  assert.equal((await resumed).status, 'completed');
+  assert.equal(polls, 2);
 });
 
 test('gym evaluator keeps polling while a submitted result is not visible yet', async () => {

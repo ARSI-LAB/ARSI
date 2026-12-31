@@ -75,7 +75,44 @@ export class GymHttpClient {
   }
 }
 
-export function sleep(ms: number, signal: AbortSignal): Promise<void> {
+/** One deadline covers every wait and result request for an accepted Gym job. */
+export function createPoll(
+  signal: AbortSignal,
+  intervalMs: number,
+  timeoutMs: number,
+  timeoutError: Error,
+): <T>(request: (signal: AbortSignal) => Promise<T>) => Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  const remaining = () => {
+    signal.throwIfAborted();
+    const ms = deadline - Date.now();
+    if (ms <= 0) throw timeoutError;
+    return ms;
+  };
+  return async (request) => {
+    await sleep(Math.min(intervalMs, remaining()), signal);
+    const ms = remaining();
+    const controller = new AbortController();
+    const pollSignal = AbortSignal.any([signal, controller.signal]);
+    // Longer delays overflow Node timers. HTTP requests have their own shorter limit.
+    const timer =
+      ms <= 2_147_483_647
+        ? setTimeout(() => controller.abort(timeoutError), ms)
+        : undefined;
+    try {
+      const result = await request(pollSignal);
+      remaining();
+      return result;
+    } catch (error) {
+      pollSignal.throwIfAborted();
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
+
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) return reject(signal.reason);
     const timer = setTimeout(() => {

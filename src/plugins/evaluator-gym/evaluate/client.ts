@@ -15,11 +15,11 @@
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import {
+  createPoll,
   GymHttpClient,
   GymHttpError,
   type GymHttpClientOptions,
   optionalObject,
-  sleep,
 } from '../internal/http.js';
 
 /** The bounded slice of the Gym `eval_service` contract that ember-rsi consumes. */
@@ -222,14 +222,17 @@ export class GymEvaluationClient {
     signal: AbortSignal,
     onPending?: GymEvaluateOptions['onPending'],
   ): Promise<GymEvalOutcome> {
-    const deadline = Date.now() + this.timeoutMs;
+    const poll = createPoll(
+      signal,
+      this.intervalMs,
+      this.timeoutMs,
+      new GymEvaluationError(
+        `Gym evaluation ${evalId} did not finish within ${this.timeoutMs}ms`,
+        { phase: 'poll', evalId, submitted: true, outcomeUnknown: true },
+      ),
+    );
     let current = raw;
     while (current === null || statusOf(current.status) === 'queued') {
-      if (Date.now() >= deadline)
-        throw new GymEvaluationError(
-          `Gym evaluation ${evalId} did not finish within ${this.timeoutMs}ms`,
-          { phase: 'poll', evalId, submitted: true, outcomeUnknown: true },
-        );
       if (current && onPending) {
         const metrics = current.metrics;
         const attempted =
@@ -238,8 +241,7 @@ export class GymEvaluationClient {
             : null;
         onPending(evalId, attempted);
       }
-      await sleep(this.intervalMs, signal);
-      current = await this.resultOrNull(evalId, signal);
+      current = await poll((s) => this.resultOrNull(evalId, s));
     }
     return outcome(current);
   }

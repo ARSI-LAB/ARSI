@@ -10,9 +10,3 @@ indent_size = 2
 
 [*.md]
 trim_trailing_whitespace = false
-
-[experiments/instances/**/baseline/**]
-charset = unset
-end_of_line = unset
-insert_final_newline = false
-trim_trailing_whitespace = false

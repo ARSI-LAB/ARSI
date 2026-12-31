@@ -40,7 +40,6 @@ import {
   TableHeader,
   TableRow,
 } from '../../../components/ui/table';
-import { format } from './chart-controls';
 import { route } from '../../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../../app/use-route';
 import { primaryMetric as selectPrimaryMetric } from '../../../../src/shared/observation/measurement-score.js';
@@ -50,6 +49,10 @@ import {
   scorePoints,
   type ScorePoint,
 } from '../../../../src/shared/observation/metric-data.js';
+
+const formatTick = (value: number): string =>
+  value.toLocaleString(undefined, { maximumFractionDigits: 2 });
+
 const scoreConfig = {
   value: { label: 'Recorded value', color: 'var(--brand)' },
 };
@@ -643,7 +646,7 @@ export function ScorePlot({
                         tickLine={false}
                         axisLine={false}
                         width={64}
-                        tickFormatter={format}
+                        tickFormatter={formatTick}
                       />
                       <Tooltip content={tooltip} />
                       <Bar
@@ -690,7 +693,7 @@ export function ScorePlot({
                         tickLine={false}
                         axisLine={false}
                         width={64}
-                        tickFormatter={format}
+                        tickFormatter={formatTick}
                       />
                       <Tooltip content={tooltip} />
                       <Line

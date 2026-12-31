@@ -15,10 +15,10 @@
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { object } from '../../../shared/json.js';
 
-export interface GymHttpClientOptions {
+export interface GymClientOptions {
   baseUrl: string;
-  requestTimeoutMs?: number;
-  fetch?: typeof fetch;
+  intervalMs?: number;
+  timeoutMs?: number;
 }
 
 export class GymHttpError extends Error {
@@ -34,13 +34,9 @@ export class GymHttpError extends Error {
 
 export class GymHttpClient {
   private readonly baseUrl: string;
-  private readonly requestTimeoutMs: number;
-  private readonly fetchImpl: typeof fetch;
 
-  constructor(options: GymHttpClientOptions) {
-    this.baseUrl = options.baseUrl.replace(/\/+$/, '');
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 30 * 1000;
-    this.fetchImpl = options.fetch ?? fetch;
+  constructor(baseUrl: string) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
   }
 
   post(
@@ -61,8 +57,8 @@ export class GymHttpClient {
     body: JsonObject | undefined,
     signal: AbortSignal,
   ): Promise<JsonObject> {
-    const timeout = AbortSignal.timeout(this.requestTimeoutMs);
-    const response = await this.fetchImpl(this.baseUrl + path, {
+    const timeout = AbortSignal.timeout(30 * 1000);
+    const response = await fetch(this.baseUrl + path, {
       method,
       headers:
         body === undefined ? undefined : { 'content-type': 'application/json' },
@@ -94,4 +90,22 @@ export function optionalObject(
   value: JsonValue | undefined,
 ): JsonObject | null {
   return value === undefined || value === null ? null : object(value);
+}
+
+export function stringOrNull(value: JsonValue | undefined): string | null {
+  return typeof value === 'string' ? value : null;
+}
+
+export function numberOrNull(value: JsonValue | undefined): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+export function integerOrNull(value: JsonValue | undefined): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value)
+    ? value
+    : null;
+}
+
+export function booleanOrNull(value: JsonValue | undefined): boolean | null {
+  return typeof value === 'boolean' ? value : null;
 }

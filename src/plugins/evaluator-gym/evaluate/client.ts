@@ -17,12 +17,15 @@ import { object, string } from '../../../shared/json.js';
 import {
   GymHttpClient,
   GymHttpError,
-  type GymHttpClientOptions,
+  type GymClientOptions,
+  booleanOrNull,
+  integerOrNull,
+  numberOrNull,
   optionalObject,
   sleep,
+  stringOrNull,
 } from '../internal/http.js';
 
-/** The bounded slice of the Gym `eval_service` contract that ember-rsi consumes. */
 export interface GymEvalRequest {
   candidateId: string;
   candidateDigest: string;
@@ -103,11 +106,6 @@ export interface GymEvalOutcome {
   warnings: readonly string[];
 }
 
-export interface GymClientOptions extends GymHttpClientOptions {
-  intervalMs?: number;
-  timeoutMs?: number;
-}
-
 export interface GymEvaluateOptions {
   /** Persist the eval id before polling so an interrupted run is recoverable. */
   onSubmitted?: (evalId: string) => Promise<void> | void;
@@ -136,7 +134,7 @@ export class GymEvaluationClient {
   private readonly timeoutMs: number;
 
   constructor(options: GymClientOptions) {
-    this.http = new GymHttpClient(options);
+    this.http = new GymHttpClient(options.baseUrl);
     this.intervalMs = options.intervalMs ?? 2000;
     this.timeoutMs = options.timeoutMs ?? 30 * 60 * 1000;
   }
@@ -148,11 +146,13 @@ export class GymEvaluationClient {
   ): Promise<GymEvalOutcome> {
     let evalId: string | null = null;
     let submitted = false;
-    let requestDispatched = false;
     try {
-      requestDispatched = true;
-      const first = await this.post('/gym_evaluate', body(request), signal);
-      evalId = stringOf(first.eval_id, 'eval_id');
+      const first = await this.http.post(
+        '/gym_evaluate',
+        body(request),
+        signal,
+      );
+      evalId = string(first.eval_id, 'eval_id');
       if (statusOf(first.status) === 'rejected')
         throw new GymEvaluationError(
           `Gym rejected the evaluation: ${errorMessage(first)}`,
@@ -185,14 +185,13 @@ export class GymEvaluationClient {
         httpError !== null &&
         httpError.path === '/gym_evaluate' &&
         httpError.statusCode < 500;
-      const outcomeUnknown =
-        submitted || (requestDispatched && !knownRejection);
+      const outcomeUnknown = submitted || !knownRejection;
       throw new GymEvaluationError(
         error instanceof Error ? error.message : String(error),
         {
           phase: submitted ? 'poll' : 'submit',
           evalId,
-          submitted: submitted || outcomeUnknown,
+          submitted: outcomeUnknown,
           outcomeUnknown,
         },
       );
@@ -243,30 +242,13 @@ export class GymEvaluationClient {
     }
     return outcome(current);
   }
-  async result(evalId: string, signal: AbortSignal): Promise<JsonObject> {
-    const value = await this.resultOrNull(evalId, signal);
-    if (value !== null) return value;
-    throw new GymEvaluationError(`Gym has no result for ${evalId}`, {
-      phase: 'poll',
-      evalId,
-      submitted: true,
-      outcomeUnknown: true,
-    });
-  }
+
   private async resultOrNull(
     evalId: string,
     signal: AbortSignal,
   ): Promise<JsonObject | null> {
-    const body = await this.post('/results', { eval_id: evalId }, signal);
+    const body = await this.http.post('/results', { eval_id: evalId }, signal);
     return body.found === true ? object(body.result, 'result') : null;
-  }
-
-  private async post(
-    path: string,
-    body: JsonObject,
-    signal: AbortSignal,
-  ): Promise<JsonObject> {
-    return this.http.post(path, body, signal);
   }
 }
 
@@ -308,7 +290,7 @@ function outcome(raw: JsonObject): GymEvalOutcome {
   const guard = optionalObject(raw.overfit_guard);
   const error = optionalObject(raw.error);
   return {
-    evalId: stringOf(raw.eval_id, 'eval_id'),
+    evalId: string(raw.eval_id, 'eval_id'),
     candidateDigest: stringOrNull(raw.candidate_digest),
     status: statusOf(raw.status),
     rewardMean: numberOrNull(metrics?.reward_mean),
@@ -416,30 +398,8 @@ function statusOf(value: JsonValue | undefined): GymEvalStatus {
   throw new Error(`Gym returned an unknown status: ${String(value)}`);
 }
 
-function stringOf(value: JsonValue | undefined, label: string): string {
-  return string(value, label);
-}
-
-function stringOrNull(value: JsonValue | undefined): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
-function numberOrNull(value: JsonValue | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
 function integerOf(value: JsonValue | undefined): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0
     ? value
     : 0;
-}
-
-function integerOrNull(value: JsonValue | undefined): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    ? value
-    : null;
-}
-
-function booleanOrNull(value: JsonValue | undefined): boolean | null {
-  return typeof value === 'boolean' ? value : null;
 }

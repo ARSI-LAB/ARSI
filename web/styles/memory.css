@@ -214,18 +214,6 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
-.memory-context {
-  color: var(--primary-hover);
-  font-size: 13px;
-  font-weight: 600;
-  margin-right: 8px;
-  display: inline-block;
-  line-height: 1.45;
-  padding: 0 5px;
-  border: 1px solid #d4def1;
-  border-radius: 4px;
-  background: #f8faff;
-}
 .memory-detail {
   min-width: 0;
   padding: 0 24px 24px;

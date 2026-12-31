@@ -15,21 +15,6 @@
 import type { JsonObject, JsonSchema, JsonValue } from './json.js';
 import type { PluginContract } from './contract.js';
 import type { RuntimeContext } from './runtime/context.js';
-import { gridProposerContract } from './plugin-types/proposer-grid.js';
-
-/** Only a contract can say whether a validated reply exhausts the operation. */
-export function isExhaustedResult(
-  contract: PluginContract,
-  result: JsonValue,
-): boolean {
-  return (
-    contract.id === gridProposerContract.id &&
-    result !== null &&
-    typeof result === 'object' &&
-    !Array.isArray(result) &&
-    result.status === 'exhausted'
-  );
-}
 
 /** A concrete plugin uses the input and output types owned by its public contract. */
 export interface Operation<

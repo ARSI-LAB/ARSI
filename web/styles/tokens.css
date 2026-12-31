@@ -77,30 +77,22 @@
     --space-5: calc(var(--spacing) * 5);
     --space-6: calc(var(--spacing) * 6);
     --space-8: calc(var(--spacing) * 8);
-    --space-10: calc(var(--spacing) * 10);
     --page-gutter: var(--space-6);
     --page-padding: var(--space-8);
     --section-gap: var(--space-6);
     --card-padding: var(--space-5);
-    --field-gap: var(--space-4);
     --control-gap: var(--space-2);
     --sidebar-width: 224px;
     --content-width: 1600px;
 
     /* Shared aliases used by feature views. Values are owned here. */
-    --canvas: var(--background);
-    --surface: var(--card);
     --subtle: var(--muted);
-    --ink: var(--foreground);
     --line: var(--border);
-    --line-strong: var(--input);
     --accent-hover: var(--primary-hover);
-    --accent-soft: var(--accent);
     --warning: #81580d;
     --warning-soft: #fcf7e9;
     --danger: var(--destructive);
     --danger-soft: #fff3f1;
-    --shadow: none;
   }
   *,
   ::before,

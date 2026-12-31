@@ -68,7 +68,6 @@
     "htmlparser2": "10.0.0",
     "mammoth": "1.11.0",
     "node-diff3": "3.2.1",
-    "ora": "9.4.1",
     "pdfjs-dist": "5.4.449",
     "picocolors": "1.1.1",
     "proper-lockfile": "4.1.2",

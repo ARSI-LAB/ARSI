@@ -10,7 +10,6 @@ This file defines repository-wide development workflow, engineering conventions,
 | `src/contracts/plugin-types/`                                 | Abstract plugin input/output types and their Schemas                                                               |
 | `src/contracts/models/`                                       | Shared Candidate, file-tree, Measurement, metric, and evidence protocols                                            |
 | `src/contracts/runtime/`                                      | Public RuntimeContext, service interfaces, execution scope, and events                                              |
-| `src/contracts/policies/`                                     | Shared Policy input Schemas                                                                                        |
 | `src/runtime/{registry,loaders,policy}/`                      | Cordis registration, Strategy loading and locking, TypeScript execution, Sessions, checkpoints, and handoff |
 | `src/runtime/{manager,services,evolution}/`                   | Sole ownership of facts and budgets, controlled calls and leases, Memory versions, Reflection revisions, activation and recovery            |
 | `src/runtime/services/agent-execution/`                       | Agent rounds, tool validation, file capture, delivery checkpoints, and recovery                                     |

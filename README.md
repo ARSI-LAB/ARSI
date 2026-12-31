@@ -110,17 +110,17 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
       <th rowspan="3" scope="rowgroup">Infra optimization</th>
       <th rowspan="2"><a href="#operator-dataset">Representative operator dataset</a></th>
       <td rowspan="2" align="center"><a href="https://github.com/triton-lang/triton">Triton kernels</a></td>
-      <td><a href="src/policies/operator-search/policy.yaml"><code>operator-search</code></a><br><sub>Reflection disabled</sub></td>
+      <td><a href="src/policies/operator-search/policy.ts"><code>operator-search</code></a><br><sub>Reflection disabled</sub></td>
       <td align="center">100.0% → 111.0% <img src="docs/users/assets/score-delta-plus-11-0.svg" alt="+11.0 pp" width="62" height="20"></td>
     </tr>
     <tr>
-      <td><a href="src/policies/operator-search/policy.yaml"><code>operator-search</code></a><br><sub>Reflection enabled</sub></td>
+      <td><a href="src/policies/operator-search/policy.ts"><code>operator-search</code></a><br><sub>Reflection enabled</sub></td>
       <td align="center">100.0% → 113.2% <img src="docs/users/assets/score-delta-plus-13-2.svg" alt="+13.2 pp" width="62" height="20"></td>
     </tr>
     <tr>
       <th><a href="https://github.com/AISBench/benchmark">AISBench</a></th>
       <td align="center"><a href="https://github.com/vllm-project/vllm">vLLM</a> +<br><code>deepseek-v4-flash-0731</code></td>
-      <td><a href="src/policies/parameter/agent/policy.yaml"><code>parameter-agent</code></a><br><sub>Reflection and Memory enabled</sub></td>
+      <td><a href="src/policies/parameter/agent/policy.ts"><code>parameter-agent</code></a><br><sub>Reflection and Memory enabled</sub></td>
       <td align="center">100.0% → 171.0% <img src="docs/users/assets/score-delta-plus-71-0.svg" alt="+71.0 pp" width="62" height="20"></td>
     </tr>
   </tbody>
@@ -300,7 +300,7 @@ arsi dashboard
   <tbody>
     <tr>
       <td rowspan="3" align="center"><strong>Harness</strong></td>
-      <td><a href="src/policies/harness2/policy.yaml">harness2</a></td>
+      <td><a href="src/policies/harness2/policy.ts">harness2</a></td>
       <td>Proposes general and domain-specific improvements, combines them, then compares deliverables anonymously.</td>
       <td><a href="examples/harness/dsh-harness2/README.md">DSH Harness²</a></td>
       <td>
@@ -312,7 +312,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/wikiskill/policy.yaml">wikiskill</a></td>
+      <td><a href="src/policies/wikiskill/policy.ts">wikiskill</a></td>
       <td>Builds a wiki from training experience, selects skill edits by validation performance, then independently tests the final candidate after the search.</td>
       <td><a href="examples/harness/dsh-wikiskill/README.md">DSH WikiSkill</a></td>
       <td>
@@ -324,7 +324,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/gepa/policy.yaml">gepa</a></td>
+      <td><a href="src/policies/gepa/policy.ts">gepa</a></td>
       <td>Generates prompt variants from execution feedback and selects improvements through Pareto-frontier sampling and population search.</td>
       <td><a href="examples/harness/dsh-gepa/README.md">DSH GEPA</a></td>
       <td>
@@ -336,7 +336,7 @@ arsi dashboard
     </tr>
     <tr>
       <td rowspan="2" align="center"><strong>Inference engine parameters</strong></td>
-      <td><a href="src/policies/parameter/grid/policy.yaml">parameter-grid</a></td>
+      <td><a href="src/policies/parameter/grid/policy.ts">parameter-grid</a></td>
       <td>Searches a parameter grid for the highest throughput within constraints such as latency SLOs.</td>
       <td><a href="examples/artifacts/inference/parameter-grid/README.md">Inference grid search</a></td>
       <td>
@@ -346,7 +346,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/parameter/optuna/policy.yaml">parameter-optuna</a></td>
+      <td><a href="src/policies/parameter/optuna/policy.ts">parameter-optuna</a></td>
       <td>Searches inference parameters with Optuna TPE or random sampling.</td>
       <td><a href="examples/artifacts/inference/parameter-tpe/README.md">Inference TPE search</a></td>
       <td>
@@ -357,7 +357,7 @@ arsi dashboard
     </tr>
     <tr>
       <td align="center"><strong>Operators</strong></td>
-      <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
+      <td><a href="src/policies/operator-search/policy.ts">operator-search</a></td>
       <td>Optimizes Triton-Ascend and Ascend C kernels and independently evaluates candidates for delivery.</td>
       <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.md">Ascend C bias-GELU replay</a></td>
       <td>

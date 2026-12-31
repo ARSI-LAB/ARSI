@@ -50,10 +50,6 @@ import {
   validateSnapshotFile,
   validateSnapshotDestination,
 } from './snapshot-paths.js';
-export {
-  validateSnapshotDestination,
-  validateSnapshotEntry,
-} from './snapshot-paths.js';
 import {
   publishSnapshots,
   type SnapshotTarget,

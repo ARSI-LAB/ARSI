@@ -198,17 +198,4 @@
     display: block;
     color: var(--muted-foreground);
   }
-  .policy-step[data-revision-change='added'] {
-    box-shadow: 0 0 0 2px var(--success);
-  }
-  .policy-step[data-revision-change='changed'] {
-    box-shadow: 0 0 0 2px var(--primary);
-  }
-  .policy-step[data-revision-change='removed'] {
-    border-style: dashed;
-  }
-  .policy-step[data-revision-change='next'] {
-    outline: 3px double var(--primary);
-    outline-offset: 3px;
-  }
 }

@@ -23,6 +23,7 @@ import {
 } from '../shared/agent-editing/schema.js';
 
 export type AgentEditingConfig = SharedConfig & {
+  boardRef?: string;
   delivery?: 'skill' | 'files' | 'authored';
   research?: { endpoint: string; query: string };
   subagents?: AgentRole[];
@@ -30,8 +31,14 @@ export type AgentEditingConfig = SharedConfig & {
 
 export const configSchema: JsonSchema = {
   ...agentConfigSchema,
+  not: { required: ['boardRef', 'delivery'] },
   properties: {
     ...agentConfigSchema.properties,
+    boardRef: {
+      type: 'string',
+      minLength: 1,
+      'x-rsi-binding': 'contract.board',
+    },
     delivery: { enum: ['skill', 'files', 'authored'] },
     research: {
       type: 'object',

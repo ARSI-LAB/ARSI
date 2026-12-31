@@ -613,6 +613,7 @@ export function register(registry) {
       'application.harness',
       'application.inference',
       'application.kernel',
+      'board.shared',
       'evaluator.agentbench',
       'evaluator.gym',
       'evaluator.inferencebench',
@@ -628,6 +629,7 @@ export function register(registry) {
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'team.roster',
       'verifier.harness',
     ],
     'all built-in plugin definitions ship in the archive',
@@ -817,7 +819,7 @@ import {fileURLToPath} from 'node:url';
 import * as publicApi from 'arsi';
 import {register,contract,lifecycle,deliveries,admissions,creations,disposals,applicationDisposals} from './lifecycle-extension/index.mjs';
 import {createRuntime,Recipe,Policy,Binding,proposerContract,operatorProposerContract,operatorSummarizerContract,gridProposerContract,iterativeProposerContract,RuntimeContext,prepareAgentProject} from 'arsi';
-import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentDeliveryIncompleteError,OperationRejectedError,AgentSessionUnavailableError} from 'arsi/contracts';
+import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentDeliveryIncompleteError,OperationRejectedError,AgentSessionUnavailableError,teamContract,boardContract} from 'arsi/contracts';
 assert.equal(typeof publicApi.requestFileEdit,'function');
 assert.equal(typeof publicApi.backfillMemory,'function');
 assert.equal(publicApi.agentConfigSchema.type,'object');
@@ -902,6 +904,8 @@ try {
  for(const directory of ['knowledge','python','prompts'])await assert.rejects(stat(resolve(operatorDirectory,directory)),{code:'ENOENT'});
  assert.deepEqual(runtime.registry.get('proposer.operator').contract,operatorProposerContract);
  assert.deepEqual(runtime.registry.get('summarizer.operator').contract,operatorSummarizerContract);
+ assert.deepEqual(runtime.registry.get('team.roster').contract,teamContract);
+ assert.deepEqual(runtime.registry.get('board.shared').contract,boardContract);
  const {prepareDocumentPreviews}=await import(new URL('plugins/shared/agent-editing/document-previews.js',installed));
  const require=createRequire(await realpath(fileURLToPath(new URL('./node_modules/arsi/package.json',import.meta.url))));
  const ExcelJS=require('exceljs');

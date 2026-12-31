@@ -1,0 +1,7 @@
+# Review expert assignments
+
+Read the current roster in `config.json` under `bindings.team.config.members`. The evidence covers the whole experiment. Match Proposer calls by `input.observations.expert`, `attempt`, `teamRevision` and `focus`. Several experts may use the same binding. Follow candidate and measurement references to selector decisions. Count each experiment once and credit the assignment that produced it. An in-flight, stale, duplicate or unchanged proposal provides no new performance measurement. Never rank experts by response time alone.
+
+Compare hypotheses across experts. Look for repeated tests of the same mechanism, missing controls and complementary gains no one has combined. Credit experiments that rule out a direction or reveal a constraint even when the candidate loses. Preserve responsibility for combining findings when reassigning work.
+
+Edit only `bindings.team.config.members` in `config.json`. Use short, stable expert IDs beginning with a letter and containing only letters, digits, underscores or hyphens. Each value has a nonempty `focus` and a `model` profile of `standard` or `reasoning`. Keep at least one expert. Preserve IDs when refining roles. Add an expert for an uncovered hypothesis, change a redundant focus or model, or remove a consistently unproductive assignment when the evidence supports it. The new roster applies to the next Session. Leave the file unchanged when evidence is weak. Explain the observations behind each edit.

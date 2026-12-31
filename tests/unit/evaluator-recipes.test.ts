@@ -48,6 +48,11 @@ const examples = [
     'aisbench',
   ],
   [
+    'examples/artifacts/inference/parameter-experts/recipe.yaml',
+    'infer-engine',
+    'aisbench',
+  ],
+  [
     'examples/artifacts/inference/parameter-grid/recipe.yaml',
     'infer-engine',
     'agentx',

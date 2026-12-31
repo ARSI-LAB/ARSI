@@ -23,6 +23,8 @@ import { dshDefinition } from '../plugins/agent-dsh/index.js';
 import { codexDefinition } from '../plugins/agent-codex/index.js';
 import { traeDefinition } from '../plugins/agent-trae/index.js';
 import { proposerDefinition } from '../plugins/proposer-agent/index.js';
+import { teamDefinition } from '../plugins/team-roster/index.js';
+import { boardDefinition } from '../plugins/board-shared/index.js';
 import { operatorProposerDefinition } from '../plugins/proposer-operator/index.js';
 import { operatorSummaryEvidence } from '../plugins/summarizer-operator/evidence.js';
 import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/index.js';
@@ -81,6 +83,8 @@ export function builtinSourceDefinitions(): [string, OperationDefinition][] {
     ['agent-codex', codexDefinition],
     ['agent-trae', traeDefinition],
     ['proposer-agent', proposerDefinition],
+    ['team-roster', teamDefinition],
+    ['board-shared', boardDefinition],
     ['proposer-operator', operatorProposerDefinition],
     ['summarizer-operator', operatorSummarizerDefinition],
     ['verifier-harness', harnessVerifierDefinition],

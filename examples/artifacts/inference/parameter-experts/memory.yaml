@@ -1,0 +1,8 @@
+library: parameter-experts
+trigger: { on: session-completed, every: 1 }
+evidence:
+  excludeBindings: [board, agent, reasoningAgent]
+targets:
+  include: [standard, reasoning]
+implementation:
+  config: { agentRef: agent }

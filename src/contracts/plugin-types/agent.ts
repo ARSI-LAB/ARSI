@@ -34,6 +34,11 @@ export interface AgentDeliveryOptions {
     tool: AgentTool;
     execute(input: JsonObject, signal: AbortSignal): Promise<JsonValue>;
   };
+  /** Immediate queries or actions with their own operation receipts, independent of final delivery. */
+  operationTools?: {
+    tool: AgentTool;
+    execute(input: JsonObject, signal: AbortSignal): Promise<JsonValue>;
+  }[];
   /** Host-generated edits are scoped to the current captured candidate and serialized by the Agent. */
   development?: {
     tools: AgentTool[];

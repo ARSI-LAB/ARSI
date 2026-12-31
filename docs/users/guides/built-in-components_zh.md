@@ -48,6 +48,8 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Application | [`application.inference`](#application)                 | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                                                                                                             |
 | Application | [`application.kernel`](#application)                    | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。           | 优化 NPU 算子代码。                                                                                                                      |
 | Proposer    | `proposer.agent`                                        | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                                                                                                               |
+| Team | `team.roster` | 返回当前专家 ID、分工、模型档位和名单摘要值。 | Reflection 调整分工，Policy 负责调度。 |
+| Board | `board.shared` | 在同一次实验中发布和读取短消息。 | 专家独立探索时分享假设、提问或回复。 |
 | Proposer    | `proposer.operator`                                     | 根据源码分析、评测或性能分析结果生成和修复算子候选。                  | 迭代改进算子实现。                                                                                                                       |
 | Proposer    | `proposer.grid`                                         | 按预设取值逐一生成参数组合。                                          | 取值有限、组合较少的参数搜索。                                                                                                           |
 | Proposer    | `proposer.optuna`                                       | 通过 Optuna 提出参数组合并接收评测反馈。                              | 在有限预算内逐步调优。                                                                                                                   |
@@ -70,6 +72,12 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
 文件编辑型 Proposer 收到被截断的 JSON 训练摘要时，提供只读工具 `training_detail`。先查看 `itemSummaries` 的覆盖范围，再用原有的 `measurementRef` 和 `itemId` 查询单题明细。查询沿用训练授权和字节上限，不能提交提案。
+
+[多专家调参示例](../../../examples/artifacts/inference/parameter-experts/README.md) 分别使用 `contract.team` 和 `contract.board`。在 `team.roster` 的 `members` 下用专家 ID 作键，至少保留一名专家。每名专家有分工 `focus` 和模型档位 `model`，默认用 `standard`，也可选 `reasoning`。示例为每个档位绑定 Proposer 和 Agent。Policy 在启动时和新版 Strategy 生效后读取名单并派工。`maxConcurrentExperts` 默认取当前专家数。Reflection 默认关闭，启用后可以修改整个 Strategy。
+
+示例 Recipe 设两个并发名额。两位领域专家分别从执行与缓存、调度与组批入手。名额空出后，全局专家可以结合已有结果验证组合方案。`maxTrials` 统计已完成的候选比较，`maxAttempts` 限制 Proposer 调用总数。过期或重复提案消耗一次调用，释放预留的评测名额。短实验配置和复盘时机见[搜索与复盘](../../../examples/artifacts/inference/parameter-experts/README.md#search-and-review)。
+
+使用 `proposer.agent` 默认编辑模式时，将 `boardRef` 指向已声明的看板绑定。支持工具调用的后端可以同时使用 `post_board({ content })`、`read_board({ limit })` 和已启用的 Memory 工具。每条留言最多 1,000 字符。默认返回最近 10 条，最多 20 条，限定在同一实验、看板绑定和证据视图内。看板调用成功后留言立即可见，即使专家最终没有提交候选也会保留。
 
 `selector.inference` 与 `selector.metric` 使用相同的 `contract.selector-metrics` 接口和配置字段。尚有约束未满足时，只要所有约束的违反程度都不增加，且至少一项减小，就可以接受候选。违反程度完全相同时，主指标必须改善并超过配置的门槛。已满足的约束必须保持满足；全部达标后，在保持达标的前提下优化主指标，不再退回未达标候选。标记 `prerequisite: true` 的约束始终是硬性要求，并在目标值比较前执行。只有完整、可比较且包含所需指标的测量才能用于选择。
 

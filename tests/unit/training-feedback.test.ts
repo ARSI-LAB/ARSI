@@ -23,7 +23,10 @@ import {
   buildTrainingFeedback,
   aggregateTrainingMetrics,
 } from '../../src/plugins/evaluator-agentbench/training-feedback.js';
-import { projectEvidence } from '../../src/runtime/services/facts/evidence.js';
+import {
+  projectEvidence,
+  projectMeasurementTrainingFeedback,
+} from '../../src/runtime/services/facts/evidence.js';
 import { projectEvidenceFiles } from '../../src/runtime/services/facts/evidence-files.js';
 import { object } from '../../src/shared/json.js';
 
@@ -319,6 +322,103 @@ test('native quality feedback maps WorkBuddy checks and Harbor rewards without i
       }),
       /training evaluation feedback/,
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('bounded training summaries project failing items before passing prefixes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-training-priority-'));
+  const artifacts = new FileArtifacts(root);
+  try {
+    const sourceRef = await artifacts.putJson({ note: 'source' });
+    const source = (index: number) => ({
+      artifactRef: sourceRef,
+      pointer: `/checks/${index}`,
+    });
+    const passingChecks = Array.from({ length: 20 }, (_, index) => ({
+      id: `ok-${index}`,
+      status: 'passed',
+      score: 1,
+      reason: null,
+      source: source(index),
+    }));
+    const failingChecks = [
+      {
+        id: 'strict_pass',
+        status: 'recorded',
+        score: 0,
+        reason: null,
+        source: source(0),
+      },
+    ];
+    const feedback = async (itemId: string, passed: boolean) =>
+      artifacts.putJson({
+        schemaVersion: 'rsi.evaluation-feedback/v1',
+        itemId,
+        attemptId: null,
+        executionStatus: 'completed',
+        scoreStatus: 'valid',
+        passed,
+        primaryReward: 'reward',
+        passThreshold: 1,
+        checks: passed ? passingChecks : failingChecks,
+        checksComplete: true,
+        diagnostics: [],
+        truncated: false,
+        source: { artifactRef: sourceRef, pointer: '/outcome' },
+      });
+    const item = async (id: string, passed: boolean) => ({
+      id,
+      subject: { kind: 'task', id },
+      metrics: {},
+      evaluation: {
+        artifactRef: await feedback(id, passed),
+      },
+    });
+    const failItem = await item('fail', false);
+    const fullItemsRef = await artifacts.putJson({
+      schemaVersion: 'rsi.measurement-items/v1',
+      items: [
+        await item('pass-1', true),
+        await item('pass-2', true),
+        await item('fail', false),
+      ],
+    });
+    const full = await projectMeasurementTrainingFeedback(
+      { metrics: {}, itemsRef: fullItemsRef },
+      artifacts,
+      Number.POSITIVE_INFINITY,
+      [],
+    );
+    assert.deepEqual(
+      (full.items as JsonObject[]).map((value) => object(value).id),
+      ['fail', 'pass-1', 'pass-2'],
+    );
+
+    const failItemsRef = await artifacts.putJson({
+      schemaVersion: 'rsi.measurement-items/v1',
+      items: [failItem],
+    });
+    const failOnly = await projectMeasurementTrainingFeedback(
+      { metrics: {}, itemsRef: failItemsRef },
+      artifacts,
+      Number.POSITIVE_INFINITY,
+      [],
+    );
+    const budget = Buffer.byteLength(JSON.stringify(failOnly)) + 64;
+    const bounded = await projectMeasurementTrainingFeedback(
+      { metrics: {}, itemsRef: fullItemsRef },
+      artifacts,
+      budget,
+      [],
+    );
+    assert.deepEqual(
+      (bounded.items as JsonObject[]).map((value) => object(value).id),
+      ['fail'],
+    );
+    assert.equal(bounded.omittedItems, 2);
+    assert.equal(bounded.itemsTruncated, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

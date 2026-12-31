@@ -185,6 +185,21 @@ test('E04 freezes transitive dependencies of an immutable binding', () => {
     /immutable.*aux/i,
   );
 });
+test('E04 release authority bindings stay immutable without recipe scope', () => {
+  const input = {
+    plugins: { promotion: 'evaluator.gym', driver: 'test.driver' },
+    immutableBindings: ['promotion'],
+  };
+  assert.deepEqual(resolvePluginGrants(input).immutable, ['promotion']);
+  assert.throws(
+    () =>
+      resolvePluginGrants({
+        ...input,
+        scope: { plugins: { bindings: { promotion: ['replace'] } } },
+      }),
+    /immutable.*promotion/i,
+  );
+});
 
 import { PluginDraft } from '../../src/runtime/evolution/plugin-tools.js';
 import { buildPlugin } from '../../src/runtime/services/plugin-execution/build.js';

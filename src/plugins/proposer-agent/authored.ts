@@ -136,6 +136,9 @@ export async function proposeAuthored(
     );
   const evidence = await context.readEvidence(editEvidenceRefs(input), {
     view: config.evidenceView ?? 'execution',
+    ...(config.evidenceMaxBytes === undefined
+      ? {}
+      : { maxBytes: config.evidenceMaxBytes }),
   });
   const notes = await researchNotes(config.research, context.signal);
   const prompt = await loadAgentPrompt(config);

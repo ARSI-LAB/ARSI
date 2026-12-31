@@ -55,6 +55,7 @@ export interface GymPromotionReport {
   status: string;
   rewardMean: number | null;
   passRate: number | null;
+  componentMeans: Record<string, number> | null;
   rollouts: number | null;
   rolloutsFailed: number | null;
   rolloutsAttempted: number | null;
@@ -67,6 +68,8 @@ export interface GymPromotionReport {
   datasetVersion: string | null;
   /** Per-task mean holdout rewards (task_id -> reward); null when Gym did not report them. */
   taskOutcomes: Record<string, number> | null;
+  /** Per-task native reward component means (task_id -> component -> mean). */
+  taskComponents: Record<string, Record<string, number>> | null;
   /** Explicit task metadata family (task_id -> family); null when Gym did not report them. */
   taskFamilies: Record<string, string> | null;
   warnings: readonly string[];
@@ -291,6 +294,7 @@ function reportOrNull(value: JsonValue | undefined): GymPromotionReport | null {
     status: stringOf(raw.status, 'promotion report.status'),
     rewardMean: numberOrNull(metrics?.reward_mean),
     passRate: numberOrNull(metrics?.pass_rate),
+    componentMeans: numericRecordOrNull(metrics?.component_means),
     rollouts: integerOrNull(metrics?.rollouts),
     rolloutsFailed: integerOrNull(metrics?.rollouts_failed),
     rolloutsAttempted: integerOrNull(metrics?.rollouts_attempted),
@@ -302,6 +306,7 @@ function reportOrNull(value: JsonValue | undefined): GymPromotionReport | null {
     experimentProfileId: stringOrNull(raw.experiment_profile_id),
     datasetVersion: stringOrNull(raw.dataset_version),
     taskOutcomes: taskOutcomesOrNull(raw.task_outcomes),
+    taskComponents: taskComponentsOrNull(raw.task_components),
     taskFamilies: taskFamiliesOrNull(raw.task_families),
     warnings: Array.isArray(raw.warnings)
       ? raw.warnings.map((warning) => String(warning))
@@ -352,6 +357,31 @@ function taskOutcomesOrNull(
       outcomes[taskId] = reward;
   }
   return Object.keys(outcomes).length > 0 ? outcomes : null;
+}
+
+function numericRecordOrNull(
+  value: JsonValue | undefined,
+): Record<string, number> | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const values: Record<string, number> = {};
+  for (const [name, item] of Object.entries(value)) {
+    if (typeof item === 'number' && Number.isFinite(item)) values[name] = item;
+  }
+  return Object.keys(values).length > 0 ? values : null;
+}
+
+function taskComponentsOrNull(
+  value: JsonValue | undefined,
+): Record<string, Record<string, number>> | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== 'object' || Array.isArray(value)) return null;
+  const components: Record<string, Record<string, number>> = {};
+  for (const [taskId, rawComponents] of Object.entries(value)) {
+    const parsed = numericRecordOrNull(rawComponents);
+    if (parsed !== null) components[taskId] = parsed;
+  }
+  return Object.keys(components).length > 0 ? components : null;
 }
 
 function taskFamiliesOrNull(

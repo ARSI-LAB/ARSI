@@ -116,6 +116,13 @@ export function resolveTrustLock({
   }
   const grants = resolvePluginGrants({
     plugins,
+    immutableBindings: Object.entries(bindings)
+      .filter(
+        ([, binding]) =>
+          binding.definition.contract.id === 'contract.gym' &&
+          binding.config.mode === 'promote',
+      )
+      .map(([name]) => name),
     dependencies: Object.fromEntries(
       Object.entries(bindings).map(([name, b]) => [
         name,

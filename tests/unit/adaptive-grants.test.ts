@@ -15,6 +15,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { processRuntime, trustFixture } from '../helpers/adaptive-trust.js';
+import { Binding } from '../../src/runtime/loaders/binding.js';
+import { resolveTrustLock } from '../../src/runtime/loaders/trust.js';
+import { Registry } from '../../src/runtime/registry/index.js';
+import { gymDefinition } from '../../src/plugins/evaluator-gym/index.js';
+import { gymContract, type PluginRuntime } from '../../src/contracts/index.js';
 test('locks execution and editing independently', async (t) => {
   const f = await trustFixture({ pluginRuntime: processRuntime() });
   t.after(f.dispose);
@@ -24,6 +29,63 @@ test('legacy Recipe still runs without adaptive options', async (t) => {
   const f = await trustFixture({});
   t.after(f.dispose);
   assert.equal((await f.run()).status, 'succeeded');
+});
+
+test('promotion-mode Gym bindings are immutable release authorities', async () => {
+  const registry = new Registry();
+  const base = {
+    baseUrl: 'http://127.0.0.1:8411',
+  };
+  const binding = (name: string, mode: 'evaluate' | 'promote') =>
+    Binding.resolve({
+      name,
+      required: gymContract,
+      registry,
+      override: {
+        declaration: {
+          plugin: 'evaluator.gym',
+          config:
+            mode === 'evaluate'
+              ? {
+                  mode,
+                  ...base,
+                  requestDefaults: {
+                    adapter: 'fixture',
+                    benchmark: 'fixture',
+                    split: 'train_full',
+                    tier: 'full',
+                    seed: 1,
+                  },
+                }
+              : {
+                  mode,
+                  ...base,
+                  promotionDefaults: {
+                    adapter: 'fixture',
+                    benchmark: 'fixture',
+                    seed: 1,
+                  },
+                },
+        },
+        directory: process.cwd(),
+      },
+    });
+  try {
+    registry.registerOperation(gymDefinition);
+    const lock = resolveTrustLock({
+      options: {
+        pluginRuntime: processRuntime() as unknown as PluginRuntime,
+      },
+      bindings: {
+        evaluator: binding('evaluator', 'evaluate'),
+        promotion: binding('promotion', 'promote'),
+      },
+      registry,
+    });
+    assert.deepEqual(lock?.grants.immutable, ['promotion']);
+  } finally {
+    await registry.dispose();
+  }
 });
 import { join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';

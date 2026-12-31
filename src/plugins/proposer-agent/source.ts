@@ -66,6 +66,9 @@ export async function proposeSingleSource(
   const cwd = await prepareAgentProject(context, prompt, {}, [], []);
   const evidence = await context.readEvidence(editEvidenceRefs(input), {
     view: config.evidenceView ?? 'execution',
+    ...(config.evidenceMaxBytes === undefined
+      ? {}
+      : { maxBytes: config.evidenceMaxBytes }),
   });
   return requestJsonProposal(
     config,

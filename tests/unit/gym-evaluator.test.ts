@@ -44,6 +44,7 @@ import {
 } from '../../src/contracts/models/measurement.js';
 import { projectEvidence } from '../../src/runtime/services/facts/evidence.js';
 import { validate } from '../../src/shared/schema.js';
+import { object } from '../../src/shared/json.js';
 import {
   createGym,
   resolveGymConfig,
@@ -224,6 +225,12 @@ interface FakeGymOptions {
   rolloutsAttempted?: number | null;
   rewardMean?: number;
   passRate?: number;
+  componentMeans?: Record<string, number>;
+  componentAvailableMeans?: Record<string, number>;
+  componentAvailability?: Record<
+    string,
+    { available: number; attempted: number }
+  >;
   resultCandidateDigest?: string | null;
   warnings?: string[];
   evaluationDigest?: string;
@@ -365,6 +372,15 @@ async function fakeGym(options: FakeGymOptions = {}): Promise<{
           metrics: {
             reward_mean: rewardMean,
             pass_rate: passRate,
+            ...(options.componentMeans === undefined
+              ? {}
+              : { component_means: options.componentMeans }),
+            ...(options.componentAvailableMeans === undefined
+              ? {}
+              : { component_available_means: options.componentAvailableMeans }),
+            ...(options.componentAvailability === undefined
+              ? {}
+              : { component_availability: options.componentAvailability }),
             rollouts: successful,
             rollouts_failed: failed,
             ...(attempted === null ? {} : { rollouts_attempted: attempted }),
@@ -686,6 +702,18 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
             truncated: false,
           },
         ],
+        comparisons: [
+          {
+            field: 'answer',
+            reference: '42',
+            actual: '17000',
+            status: 'mismatch',
+            matched: false,
+            score: 0,
+            weight: 1,
+            reason: 'normalized values differ',
+          },
+        ],
         truncated: false,
       },
       {
@@ -715,6 +743,11 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
     const catalog = stored.get(String(measurement.itemsRef)) as JsonObject;
     const catalogItems = catalog.items as JsonObject[];
     const failed = catalogItems.find((item) => item.id === 'task/a')!;
+    const failedMetrics = object(failed.metrics);
+    assert.equal(object(failedMetrics.score).status, 'available');
+    assert.equal(object(object(failedMetrics.score).value).value, 0);
+    assert.equal(object(failedMetrics.successRate).status, 'available');
+    assert.equal(object(object(failedMetrics.successRate).value).value, 0);
     assert.notEqual(failed.evaluation, null);
     const evaluation = failed.evaluation as JsonObject;
     const feedback = stored.get(String(evaluation.artifactRef)) as JsonObject;
@@ -725,6 +758,28 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
       String((feedback.checks as JsonObject[])[0]!.reason),
       /expected normalized answer/,
     );
+    assert.equal(Object.hasOwn(feedback, 'comparisons'), false);
+    const comparison = (feedback.diagnostics as JsonObject[]).find(
+      (diagnostic) => diagnostic.kind === 'optimizer-comparison',
+    );
+    assert.ok(comparison);
+    assert.equal(comparison.code, 'field-comparisons');
+    assert.deepEqual(JSON.parse(String(comparison.message)), [
+      {
+        field: 'answer',
+        reference: '42',
+        actual: '17000',
+        status: 'mismatch',
+        matched: false,
+        score: 0,
+        raw_score: null,
+        weight: 1,
+        reason: 'normalized values differ',
+        rollout: null,
+      },
+    ]);
+    const passed = catalogItems.find((item) => item.id === 'task/b')!;
+    assert.equal(object(object(object(passed.metrics).score).value).value, 1);
 
     const projected = await projectEvidence({
       measurements,
@@ -734,7 +789,242 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
     });
     const evidence = JSON.stringify(projected);
     assert.match(evidence, /answer-match\/0/);
-    assert.match(evidence, /Extracted answer: 17000/);
+    assert.match(evidence, /17000/);
+    assert.doesNotMatch(evidence, /Extracted answer:/);
+  } finally {
+    await gym.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('gym evaluator exposes sparse reward components without zero filling', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-gym-components-'));
+  const gym = await fakeGym({
+    rollouts: 2,
+    rolloutsFailed: 1,
+    rolloutsAttempted: 2,
+    rewardMean: 0.5,
+    passRate: 0.5,
+    componentMeans: {
+      rubric_score: 0.45,
+      strict_pass: 0,
+    },
+    componentAvailableMeans: {
+      rubric_score: 0.9,
+      strict_pass: 0,
+    },
+    componentAvailability: {
+      rubric_score: { available: 1, attempted: 2 },
+      strict_pass: { available: 1, attempted: 2 },
+    },
+    items: [
+      {
+        task_id: 'task/a',
+        rollouts: 2,
+        reward_mean: 0.5,
+        pass_rate: 0.5,
+        rollouts_failed: 1,
+        component_means: {
+          rubric_score: 0.45,
+          strict_pass: 0,
+        },
+        component_available_means: {
+          rubric_score: 0.9,
+          strict_pass: 0,
+        },
+        component_availability: {
+          rubric_score: { available: 1, attempted: 2 },
+          strict_pass: { available: 1, attempted: 2 },
+        },
+        checks: [
+          {
+            id: 'reward.rubric_score',
+            status: 'recorded',
+            score: 0.9,
+            reason: 'fixture component',
+          },
+        ],
+        diagnostics: [],
+        truncated: false,
+      },
+    ],
+  });
+  const execution = await resources(root);
+  const { services, measurements, stored } = harness(root, execution);
+  try {
+    const operation = await createGym(config(gym.baseUrl), services);
+    await operation.execute(
+      { candidateRef: 'candidate:a', taskIds: ['task/a'] },
+      context(root, services),
+    );
+
+    const measurement = measurements[0]!;
+    const metrics = measurement.metrics as JsonObject;
+    const rewardScore = metrics['reward.rubric_score'] as JsonObject;
+    const strictPass = metrics['reward.strict_pass'] as JsonObject;
+    const availability = metrics[
+      'reward.rubric_score.availability'
+    ] as JsonObject;
+    const availableMean = metrics[
+      'reward.rubric_score.availableMean'
+    ] as JsonObject;
+    assert.deepEqual(rewardScore.value, { kind: 'scalar', value: 0.45 });
+    assert.deepEqual(strictPass.value, { kind: 'scalar', value: 0 });
+    assert.deepEqual(availability.value, { kind: 'scalar', value: 0.5 });
+    assert.deepEqual(availableMean.value, { kind: 'scalar', value: 0.9 });
+    const definition = stored.get(
+      String(rewardScore.definitionRef),
+    ) as JsonObject;
+    assert.equal(definition.id, 'reward.rubric_score');
+
+    const catalog = stored.get(String(measurement.itemsRef)) as JsonObject;
+    const item = (catalog.items as JsonObject[])[0]!;
+    const itemMetrics = object(item.metrics);
+    assert.equal(Object.hasOwn(itemMetrics, 'reward.rubric_score'), false);
+    assert.equal(Object.hasOwn(itemMetrics, 'reward.strict_pass'), false);
+    const itemDetails = stored.get(
+      String(object(item.details).artifactRef),
+    ) as JsonObject;
+    assert.deepEqual(object(itemDetails.componentMeans), {
+      rubric_score: 0.45,
+      strict_pass: 0,
+    });
+    assert.deepEqual(object(itemDetails.componentAvailableMeans), {
+      rubric_score: 0.9,
+      strict_pass: 0,
+    });
+    const evaluation = item.evaluation as JsonObject;
+    const feedback = stored.get(String(evaluation.artifactRef)) as JsonObject;
+    const diagnostics = feedback.diagnostics as JsonObject[];
+    const availabilityDiagnostic = diagnostics.find(
+      (diagnostic) => diagnostic.kind === 'optimizer-availability',
+    );
+    assert.ok(availabilityDiagnostic);
+    const availabilityMessage = JSON.parse(
+      String(availabilityDiagnostic.message),
+    ) as {
+      availability: Record<string, { available: number; attempted: number }>;
+      attemptMeans: Record<string, number>;
+      availableMeans: Record<string, number>;
+    };
+    assert.deepEqual(availabilityMessage.availability.rubric_score, {
+      available: 1,
+      attempted: 2,
+    });
+    assert.equal(availabilityMessage.attemptMeans.rubric_score, 0.45);
+    assert.equal(availabilityMessage.availableMeans.rubric_score, 0.9);
+
+    const projected = await projectEvidence({
+      measurements,
+      artifacts: services.artifacts,
+      view: 'training-summary',
+      maxBytes: 64 * 1024,
+    });
+    assert.match(JSON.stringify(projected), /reward\.rubric_score/);
+  } finally {
+    await gym.close();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('gym training summary retains all 120 compact items within 512KB', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-gym-120-items-'));
+  const taskIds = Array.from({ length: 120 }, (_, index) => `task/${index}`);
+  const items = taskIds.map((taskId, index) => ({
+    task_id: taskId,
+    rollouts: 1,
+    reward_mean: index % 5 === 0 ? 1 : 0,
+    pass_rate: index % 5 === 0 ? 1 : 0,
+    rollouts_failed: 0,
+    checks: [
+      {
+        id: 'answer-match/0',
+        status: index % 5 === 0 ? 'passed' : 'failed',
+        score: index % 5 === 0 ? 1 : 0,
+        reason:
+          index % 5 === 0 ? null : 'task answer rubric threshold was not met',
+      },
+      ...[
+        'status',
+        'root_cause_types',
+        'root_cause_targets',
+        'domains',
+        'locations',
+        'evidence_refs',
+      ].map((field, fieldIndex) => ({
+        id: `reward.rubric_field.${field}`,
+        status: 'recorded',
+        score: index % 5 === 0 ? 1 : (index + fieldIndex) % 2,
+        reason: `Mean of rubric_field.${field} across attempted rollouts; not a verdict.`,
+      })),
+    ],
+    diagnostics: [
+      {
+        kind: 'gym-rollout',
+        code: 'extracted_answer',
+        message: `Extracted answer: ${'x'.repeat(4000)}`,
+        truncated: false,
+      },
+      {
+        kind: 'verifier',
+        code: 'answer_mismatch',
+        message: 'zero_score_fields=root_cause_types',
+        truncated: false,
+      },
+    ],
+    comparisons: [
+      {
+        field: 'root_cause_types',
+        reference: ['peer_process_exit'],
+        actual: ['slow_node'],
+        status: 'mismatch',
+        matched: false,
+        score: 0,
+        raw_score: 0,
+        weight: 3,
+        reason: 'normalized value sets differ',
+      },
+      {
+        field: 'domains',
+        reference: ['D1'],
+        actual: ['D4'],
+        status: 'mismatch',
+        matched: false,
+        score: 0,
+        raw_score: 0,
+        weight: 1,
+        reason: null,
+      },
+    ],
+    truncated: false,
+  }));
+  const gym = await fakeGym({
+    items,
+    rollouts: 120,
+    rolloutsAttempted: 120,
+    rolloutsFailed: 0,
+    rewardMean: 0.24,
+    passRate: 0.24,
+  });
+  const execution = await resources(root);
+  const { services, measurements } = harness(root, execution);
+  try {
+    const operation = await createGym(config(gym.baseUrl), services);
+    await operation.execute(
+      { candidateRef: 'candidate:a', taskIds },
+      context(root, services),
+    );
+    const projected = object(
+      await projectEvidence({
+        measurements,
+        artifacts: services.artifacts,
+        view: 'training-summary',
+        maxBytes: 524288,
+      }),
+    );
+    const measurement = object((projected.measurements as JsonValue[])[0]);
+    assert.equal((measurement.items as JsonValue[]).length, 120);
+    assert.equal(measurement.omittedItems, 0);
   } finally {
     await gym.close();
     await rm(root, { recursive: true, force: true });

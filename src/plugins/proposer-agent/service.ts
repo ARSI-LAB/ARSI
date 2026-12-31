@@ -76,12 +76,23 @@ export const createProposerAgent: OperationDefinition<
           ? undefined
           : proposerExecutionContext(
               object(
-                await context.readEvidence(refs, { format: 'files', view }),
+                await context.readEvidence(refs, {
+                  format: 'files',
+                  view,
+                  ...(config.evidenceMaxBytes === undefined
+                    ? {}
+                    : { maxBytes: config.evidenceMaxBytes }),
+                }),
               ),
             );
       const evidenceContext: ReadOnlyEditContext = detailed ?? {
         files: {},
-        evidence: await context.readEvidence(refs, { view }),
+        evidence: await context.readEvidence(refs, {
+          view,
+          ...(config.evidenceMaxBytes === undefined
+            ? {}
+            : { maxBytes: config.evidenceMaxBytes }),
+        }),
         input: {},
       };
       if (

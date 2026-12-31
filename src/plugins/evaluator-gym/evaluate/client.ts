@@ -66,14 +66,36 @@ export interface GymEvalItemDiagnostic {
   truncated: boolean;
 }
 
+export interface GymComponentAvailability {
+  available: number;
+  attempted: number;
+}
+
+export interface GymFieldComparison {
+  field: string;
+  reference: JsonValue;
+  actual: JsonValue;
+  status: string;
+  matched: boolean | null;
+  score: number | null;
+  rawScore: number | null;
+  weight: number | null;
+  reason: string | null;
+  rollout: number | null;
+}
+
 export interface GymEvalItem {
   taskId: string;
   rollouts: number;
   rewardMean: number | null;
   passRate: number | null;
   rolloutsFailed: number;
+  componentMeans: Record<string, number>;
+  componentAvailableMeans: Record<string, number>;
+  componentAvailability: Record<string, GymComponentAvailability>;
   checks: readonly GymEvalItemCheck[];
   diagnostics: readonly GymEvalItemDiagnostic[];
+  comparisons: readonly GymFieldComparison[];
   truncated: boolean;
 }
 
@@ -83,6 +105,9 @@ export interface GymEvalOutcome {
   status: GymEvalStatus;
   rewardMean: number | null;
   passRate: number | null;
+  componentMeans: Record<string, number>;
+  componentAvailableMeans: Record<string, number>;
+  componentAvailability: Record<string, GymComponentAvailability>;
   rollouts: number;
   rolloutsFailed: number;
   rolloutsAttempted: number | null;
@@ -329,6 +354,11 @@ function outcome(raw: JsonObject): GymEvalOutcome {
     status: statusOf(raw.status),
     rewardMean: numberOrNull(metrics?.reward_mean),
     passRate: numberOrNull(metrics?.pass_rate),
+    componentMeans: numericRecord(metrics?.component_means),
+    componentAvailableMeans: numericRecord(
+      metrics?.component_available_means,
+    ),
+    componentAvailability: availabilityRecord(metrics?.component_availability),
     rollouts: integerOf(metrics?.rollouts),
     rolloutsFailed: integerOf(metrics?.rollouts_failed),
     rolloutsAttempted: integerOrNull(metrics?.rollouts_attempted),
@@ -368,6 +398,11 @@ function itemOf(value: JsonValue): GymEvalItem | null {
     rewardMean: numberOrNull(raw.reward_mean),
     passRate: numberOrNull(raw.pass_rate),
     rolloutsFailed: integerOf(raw.rollouts_failed),
+    componentMeans: numericRecord(raw.component_means),
+    componentAvailableMeans: numericRecord(
+      raw.component_available_means,
+    ),
+    componentAvailability: availabilityRecord(raw.component_availability),
     checks: Array.isArray(raw.checks)
       ? raw.checks
           .map(checkOf)
@@ -379,6 +414,14 @@ function itemOf(value: JsonValue): GymEvalItem | null {
           .filter(
             (diagnostic): diagnostic is GymEvalItemDiagnostic =>
               diagnostic !== null,
+          )
+      : [],
+    comparisons: Array.isArray(raw.comparisons)
+      ? raw.comparisons
+          .map(comparisonOf)
+          .filter(
+            (comparison): comparison is GymFieldComparison =>
+              comparison !== null,
           )
       : [],
     truncated: raw.truncated === true,
@@ -415,6 +458,27 @@ function diagnosticOf(value: JsonValue): GymEvalItemDiagnostic | null {
   };
 }
 
+function comparisonOf(value: JsonValue): GymFieldComparison | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return null;
+  const raw = value as JsonObject;
+  const field = stringOrNull(raw.field);
+  const status = stringOrNull(raw.status);
+  if (field === null || status === null) return null;
+  return {
+    field,
+    reference: raw.reference ?? null,
+    actual: raw.actual ?? null,
+    status,
+    matched: booleanOrNull(raw.matched),
+    score: numberOrNull(raw.score),
+    rawScore: numberOrNull(raw.raw_score),
+    weight: numberOrNull(raw.weight),
+    reason: stringOrNull(raw.reason),
+    rollout: integerOrNull(raw.rollout),
+  };
+}
+
 function errorMessage(raw: JsonObject): string {
   const error = optionalObject(raw.error);
   return stringOrNull(error?.message) ?? 'no error payload';
@@ -442,6 +506,36 @@ function stringOrNull(value: JsonValue | undefined): string | null {
 
 function numberOrNull(value: JsonValue | undefined): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function numericRecord(value: JsonValue | undefined): Record<string, number> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return {};
+  const result: Record<string, number> = {};
+  for (const [name, item] of Object.entries(value as JsonObject).sort(
+    ([left], [right]) => left.localeCompare(right),
+  ))
+    if (typeof item === 'number' && Number.isFinite(item)) result[name] = item;
+  return result;
+}
+
+function availabilityRecord(
+  value: JsonValue | undefined,
+): Record<string, GymComponentAvailability> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value))
+    return {};
+  const result: Record<string, GymComponentAvailability> = {};
+  for (const [name, raw] of Object.entries(value as JsonObject).sort(
+    ([left], [right]) => left.localeCompare(right),
+  )) {
+    if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) continue;
+    const record = raw as JsonObject;
+    result[name] = {
+      available: integerOf(record.available),
+      attempted: integerOf(record.attempted),
+    };
+  }
+  return result;
 }
 
 function integerOf(value: JsonValue | undefined): number {

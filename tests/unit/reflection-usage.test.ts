@@ -18,7 +18,14 @@ import {
 } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -37,7 +44,9 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     await rm(directory, { recursive: true, force: true });
   });
   const { registry, manager } = runtime;
-  await writeFile(join(directory, 'propose.md'), 'Propose carefully.');
+  const proposalSource = join(directory, 'propose.md');
+  await writeFile(proposalSource, 'Propose carefully.');
+  await chmod(proposalSource, 0o777);
   let generated = 0;
   const prompts: string[] = [];
   registry.registerApplication({
@@ -107,10 +116,12 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
               request.tools.map((tool) => object(tool).name).sort(),
               ['policy_diff', 'policy_inspect', 'policy_validate'],
             );
-            await writeFile(
-              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
-              'Verify applicability first.',
+            const prompt = join(
+              string(request.cwd),
+              'candidate/resources/proposer/prompt',
             );
+            await writeFile(prompt, 'Verify applicability first.');
+            await chmod(prompt, 0o777);
             return { text: 'Clarify the verification step' };
           }
           prompts.push(

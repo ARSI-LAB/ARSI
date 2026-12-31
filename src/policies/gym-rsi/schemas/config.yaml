@@ -8,6 +8,15 @@ properties:
   stopAtScore:
     type: [number, 'null']
     default: null
+  candidateFeedback:
+    type: boolean
+    default: false
+  proposerGoal:
+    type: string
+    minLength: 1
+    default: >-
+      Improve reusable skills using observed training outcomes and Wiki evidence,
+      while preserving unrelated behavior.
   dataset:
     type: object
     properties:

@@ -196,7 +196,8 @@ export class ExperimentFacts {
       }
       return result;
     }
-    const maxBytes = Math.min(evidenceLimit, requestedBytes ?? 60000);
+    const fallbackBytes = ctx.scope?.limits.evidenceBytes ?? 60000;
+    const maxBytes = Math.min(evidenceLimit, requestedBytes ?? fallbackBytes);
     const result = await projectEvidence({
       measurements,
       artifacts: this.artifacts,

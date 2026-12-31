@@ -35,6 +35,10 @@ state_schema:
       type:
         - string
         - 'null'
+    feedbackMeasurement:
+      type:
+        - string
+        - 'null'
     round:
       type: integer
       minimum: 0
@@ -53,6 +57,7 @@ state_schema:
     - incumbent
     - measurement
     - initialMeasurement
+    - feedbackMeasurement
     - round
     - score
     - initial
@@ -62,6 +67,7 @@ state:
   incumbent: ${{ input.candidateRef }}
   measurement: null
   initialMeasurement: null
+  feedbackMeasurement: null
   round: 0
   score: null
   initial: ${{ input.candidateRef }}
@@ -157,11 +163,8 @@ steps:
         use: proposer
         with:
           parent: ${{ state.incumbent }}
-          goal:
-            Improve reusable skills using observed training outcomes and Wiki
-            evidence, while preserving unrelated behavior.
-          evidenceRefs:
-            - ${{ steps.train.output.measurementRef }}
+          goal: ${{ config.proposerGoal }}
+          evidenceRefs: ${{ compact(concat(append(range(0, 0), steps.train.output.measurementRef), append(range(0, 0), state.feedbackMeasurement))) }}
       - id: no_change
         type: if
         if: ${{ steps.propose.output.status == 'no-change' }}
@@ -170,8 +173,27 @@ steps:
             - id: next_round
               type: control
               control: continue
-      # Validation ties advance the candidate to the Gym holdout gate; only a
-      # strictly worse candidate is rejected here.
+      # Candidate feedback is opt-in because one-shot benchmarks and the
+      # last round have no later proposal that can consume it.
+      - id: candidate_feedback
+        type: if
+        if: ${{ get(config, 'candidateFeedback', false) && loop.index + 1 < config.maxRounds }}
+        then:
+          steps:
+            - id: candidate_train
+              type: invoke
+              use: evaluator
+              with:
+                action: evaluate
+                candidateRef: ${{ steps.propose.output.candidateRef }}
+                taskIds: ${{ config.dataset.trainTaskIds }}
+            - id: save_candidate_feedback
+              type: state
+              state:
+                feedbackMeasurement: ${{ steps.candidate_train.output.measurementRef }}
+      # A feasible validation tie may advance only in the final search round so
+      # the Gym holdout gate can decide it. Intermediate rounds retain the
+      # incumbent.
       - id: validate
         type: invoke
         use: evaluator
@@ -191,7 +213,7 @@ steps:
           score: ${{ steps.select.output.selectedValue }}
       - id: adopt
         type: if
-        if: ${{ steps.select.output.accepted || (steps.select.output.candidateFeasible && steps.select.output.candidateValue == steps.select.output.incumbentValue) }}
+        if: ${{ steps.select.output.accepted || (loop.index + 1 == config.maxRounds && steps.select.output.candidateFeasible && steps.select.output.candidateValue == steps.select.output.incumbentValue) }}
         then:
           steps:
             - id: save
@@ -199,6 +221,7 @@ steps:
               state:
                 incumbent: ${{ steps.propose.output.candidateRef }}
                 measurement: ${{ steps.validate.output.measurementRef }}
+                feedbackMeasurement: null
   - id: promotion
     type: invoke
     use: promotion

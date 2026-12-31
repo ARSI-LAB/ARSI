@@ -54,7 +54,8 @@ next incumbent.
    reused rather than executed twice.
 7. `evaluator.gym (mode: promote)` repeats the same flow for the original incumbent, compares
    the two completed reports, and writes a promotion artifact. The decision is
-   `promote`, `keep-incumbent` or `reject`; no shared profile is mutated.
+   `promote` or `keep-incumbent`; malformed, incomplete or untrusted reports fail
+   the call instead of producing a release decision. No shared profile is mutated.
 
 The Policy output records `candidateRef`, `searchCandidateRef`, `effectiveRef`,
 `promotionDecision`, `promotionReason` and `promotionRef`. `searchCandidateRef` is
@@ -257,8 +258,8 @@ records:
 - Harness manifest, environment, evaluation, profile and dataset identities.
 
 It does not contain holdout task rows or per-task answers. The two holdout
-reports must share environment identity; otherwise `evaluator.gym (mode: promote)` returns
-`reject` rather than comparing incomparable scores.
+reports must share environment identity; otherwise `evaluator.gym (mode: promote)`
+fails the promotion call rather than comparing incomparable scores.
 
 ## Observability and recovery
 

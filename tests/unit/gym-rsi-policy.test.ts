@@ -104,6 +104,64 @@ test('WikiSkill and Gym defaults exclude held-out evidence without granting Prop
   }
 });
 
+test('Gym recipe overrides Proposer evidence budget without replacing policy defaults', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  await registerBuiltins(registry);
+  const sourcePath = 'examples/harness/dsh-gym-gaia/recipe.yaml';
+  const declaration = await readYaml(sourcePath);
+  object(declaration.bindings).proposer = {
+    config: { evidenceMaxBytes: 262144 },
+  };
+  const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
+  assert.equal(recipe.bindings.proposer!.pluginId, 'proposer.agent');
+  assert.equal(
+    recipe.bindings.proposer!.config.evidenceView,
+    'training-summary',
+  );
+  assert.equal(recipe.bindings.proposer!.config.agentRef, 'agent');
+  assert.equal(recipe.bindings.proposer!.config.evidenceMaxBytes, 262144);
+});
+
+test('gym-rsi reflection can consume validation and target the proposer prompt', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  await registerBuiltins(registry);
+  const root = await mkdtemp(join(tmpdir(), 'rsi-gym-reflection-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'reflection-goal.md'),
+    'Improve validation results.',
+  );
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    [
+      'goal: ./reflection-goal.md',
+      'evidence:',
+      '  excludeSteps: [baseline, baseline_score, promotion]',
+      'targets:',
+      '  include:',
+      '    proposer: [prompt]',
+      '',
+    ].join('\n'),
+  );
+  const declaration = await readYaml(
+    'examples/harness/dsh-gym-gaia/recipe.yaml',
+  );
+  declaration.reflection = { configFile: join(root, 'reflection.yaml') };
+  const recipe = await Recipe.fromJSON(declaration, registry, {
+    sourcePath: 'examples/harness/dsh-gym-gaia/recipe.yaml',
+  });
+  assert.equal(recipe.reflection?.evidenceView, 'training');
+  assert.ok((recipe.reflection?.targets.proposer?.resources.length ?? 0) > 0);
+  const excluded = new Set(
+    recipe.reflection?.observe.excludeSteps?.map((path) =>
+      path.split('/').at(-1),
+    ),
+  );
+  assert.ok(!excluded.has('validate'));
+});
+
 test('policy.gym-rsi keeps promotion as a top-level post-search step', async () => {
   const policy = await loadGymPolicy();
   const definition = policy.toJSON();
@@ -157,6 +215,7 @@ test('policy.gym-rsi keeps promotion as a top-level post-search step', async () 
 function policyConfig(): JsonObject {
   return {
     maxRounds: 1,
+    proposerGoal: 'fixture proposer goal',
     dataset: {
       trainTaskIds: ['train'],
       validationTaskIds: ['val'],
@@ -230,6 +289,8 @@ test('policy.gym-rsi promotes after search and exposes the effective candidate',
   );
 
   assert.equal(calls.at(-1)!.name, 'promotion');
+  const proposerCall = calls.find((call) => call.name === 'proposer');
+  assert.equal(proposerCall?.input.goal, 'fixture proposer goal');
   assert.equal(result.searchCandidateRef, 'c1');
   assert.equal(result.effectiveRef, 'c1');
   assert.equal(result.candidateRef, 'c1');
@@ -476,6 +537,217 @@ test('policy.gym-rsi does not advance an infeasible tie to holdout', async () =>
   });
   assert.equal(result.searchCandidateRef, 'h0');
   assert.equal(result.effectiveRef, 'h0');
+});
+
+test('policy.gym-rsi advances validation ties only on the final search round', async () => {
+  const policy = await loadGymPolicy();
+  const proposerParents: string[] = [];
+  let proposals = 0;
+  let promotionInput: JsonObject | null = null;
+  const result = object(
+    await policy.execute({
+      input: { candidateRef: 'h0' },
+      config: { ...policyConfig(), maxRounds: 2 },
+      application: {},
+      context: new RuntimeContext().extend({
+        signal: new AbortController().signal,
+      }),
+      checkpoint: async () => {},
+      invoke: async (name, raw): Promise<JsonObject> => {
+        const input = object(raw);
+        if (name === 'evaluator') {
+          const taskId = (input.taskIds as string[])[0];
+          return {
+            action: 'evaluate',
+            measurementRef: taskId === 'train' ? 'm-train' : 'm-val',
+          };
+        }
+        if (name === 'proposer') {
+          proposerParents.push(string(input.parent));
+          proposals++;
+          return {
+            status: 'created',
+            candidateRef: `c${proposals}`,
+            diffRef: `diff-${proposals}`,
+            rationale: 'Improve the skill.',
+          };
+        }
+        if (name === 'selector')
+          return {
+            accepted: false,
+            candidateFeasible: true,
+            selectedCandidateRef: 'h0',
+            measurementRef: 'm-val',
+            decisionRef: 'decision',
+            reason: 'Validation tied.',
+            metric: 'successRate',
+            incumbentValue: 1,
+            candidateValue: 1,
+            selectedValue: 1,
+          };
+        if (name === 'promotion') {
+          promotionInput = input;
+          return {
+            action: 'promote',
+            decision: 'promote',
+            reason: 'Candidate wins the final holdout gate.',
+            promotionRef: 'artifact:promotion',
+          };
+        }
+        throw new Error(`unexpected binding ${name}`);
+      },
+    }),
+  );
+
+  assert.deepEqual(proposerParents, ['h0', 'h0']);
+  assert.deepEqual(promotionInput, {
+    action: 'promote',
+    candidateRef: 'c2',
+    incumbentRef: 'h0',
+  });
+  assert.equal(result.searchCandidateRef, 'c2');
+  assert.equal(result.effectiveRef, 'c2');
+  assert.equal(result.promotionDecision, 'promote');
+});
+
+test('policy.gym-rsi keeps candidate feedback disabled by default', async () => {
+  const policy = await loadGymPolicy();
+  const candidateTrainCalls: string[] = [];
+  let proposals = 0;
+
+  await policy.execute({
+    input: { candidateRef: 'h0' },
+    config: { ...policyConfig(), maxRounds: 2 },
+    application: {},
+    context: new RuntimeContext().extend({
+      signal: new AbortController().signal,
+    }),
+    checkpoint: async () => {},
+    invoke: async (name, raw): Promise<JsonObject> => {
+      const input = object(raw);
+      if (name === 'evaluator') {
+        const taskId = (input.taskIds as string[])[0];
+        const candidateRef = string(input.candidateRef);
+        if (taskId === 'train' && candidateRef !== 'h0')
+          candidateTrainCalls.push(candidateRef);
+        return {
+          action: 'evaluate',
+          measurementRef: `m-${taskId}-${candidateRef}`,
+        };
+      }
+      if (name === 'proposer') {
+        proposals++;
+        return {
+          status: 'created',
+          candidateRef: `c${proposals}`,
+          diffRef: `diff-${proposals}`,
+          rationale: 'Improve the skill.',
+        };
+      }
+      if (name === 'selector')
+        return {
+          accepted: false,
+          candidateFeasible: false,
+          selectedCandidateRef: 'h0',
+          measurementRef: 'm-val',
+          decisionRef: 'decision',
+          reason: 'Validation regressed.',
+          metric: 'successRate',
+          incumbentValue: 1,
+          candidateValue: 0.8,
+          selectedValue: 1,
+        };
+      if (name === 'promotion')
+        return {
+          action: 'promote',
+          decision: 'keep-incumbent',
+          reason: 'No accepted candidate.',
+          promotionRef: 'artifact:promotion',
+        };
+      throw new Error(`unexpected binding ${name}`);
+    },
+  });
+
+  assert.deepEqual(candidateTrainCalls, []);
+});
+
+test('policy.gym-rsi consumes candidate feedback and skips the final round', async () => {
+  const policy = await loadGymPolicy();
+  const candidateTrainCalls: string[] = [];
+  const proposerEvidence: unknown[] = [];
+  let proposals = 0;
+
+  await policy.execute({
+    input: { candidateRef: 'h0' },
+    config: {
+      ...policyConfig(),
+      maxRounds: 2,
+      candidateFeedback: true,
+    },
+    application: {},
+    context: new RuntimeContext().extend({
+      signal: new AbortController().signal,
+    }),
+    checkpoint: async () => {},
+    invoke: async (name, raw): Promise<JsonObject> => {
+      const input = object(raw);
+      if (name === 'evaluator') {
+        const taskId = (input.taskIds as string[])[0];
+        const candidateRef = string(input.candidateRef);
+        if (taskId === 'train') {
+          if (candidateRef === 'h0') {
+            return {
+              action: 'evaluate',
+              measurementRef: 'm-current-train',
+            };
+          }
+          candidateTrainCalls.push(candidateRef);
+          return {
+            action: 'evaluate',
+            measurementRef: `m-feedback-${candidateRef}`,
+          };
+        }
+        return { action: 'evaluate', measurementRef: 'm-val' };
+      }
+      if (name === 'proposer') {
+        proposerEvidence.push(input.evidenceRefs);
+        proposals++;
+        return {
+          status: 'created',
+          candidateRef: `c${proposals}`,
+          diffRef: `diff-${proposals}`,
+          rationale: 'Improve the skill.',
+        };
+      }
+      if (name === 'selector')
+        return {
+          accepted: false,
+          candidateFeasible: false,
+          selectedCandidateRef: 'h0',
+          measurementRef: 'm-val',
+          decisionRef: 'decision',
+          reason: 'Validation regressed.',
+          metric: 'successRate',
+          incumbentValue: 1,
+          candidateValue: 0.8,
+          selectedValue: 1,
+        };
+      if (name === 'promotion')
+        return {
+          action: 'promote',
+          decision: 'keep-incumbent',
+          reason: 'No accepted candidate.',
+          promotionRef: 'artifact:promotion',
+        };
+      throw new Error(`unexpected binding ${name}`);
+    },
+  });
+
+  assert.deepEqual(candidateTrainCalls, ['c1']);
+  assert.deepEqual(proposerEvidence, [
+    ['m-current-train'],
+    ['m-current-train', 'm-feedback-c1'],
+  ]);
 });
 
 test('policy.gym-rsi keeps the incumbent when validation regresses', async () => {

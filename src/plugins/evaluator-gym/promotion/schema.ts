@@ -14,7 +14,10 @@
 
 import type { JsonObject } from '../../../contracts/index.js';
 
-export type GymReleaseMetric = 'successRate' | 'meanReward';
+export type GymReleaseMetric =
+  | 'successRate'
+  | 'meanReward'
+  | `reward.${string}`;
 
 export type GymReleaseGate = 'paired-mcnemar';
 
@@ -96,10 +99,12 @@ export const promotionConfigSchema: JsonObject = {
     },
     minDelta: { type: 'number', minimum: 0, default: 0 },
     metric: {
-      enum: ['successRate', 'meanReward'],
+      type: 'string',
+      minLength: 1,
+      pattern: '^(?:successRate|meanReward|reward\\..+)$',
       default: 'successRate',
       description:
-        'Holdout metric recorded for aggregate audit and regression checks; every release still requires a strict binary pass-rate improvement and paired McNemar significance.',
+        'Holdout metric recorded for aggregate audit and regression checks. A reward.<name> metric must be present in the holdout report and is compared per task for paired gates.',
     },
     gate: {
       enum: ['paired-mcnemar'],

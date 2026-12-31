@@ -64,13 +64,13 @@ type GymPromotionInput = {
 };
 
 type GymPromotionOutput = {
-  decision: 'promote' | 'keep-incumbent' | 'reject';
+  decision: 'promote' | 'keep-incumbent';
   reason: string;
   promotionRef: string;
 };
 
 interface Comparison {
-  decision: 'promote' | 'keep-incumbent' | 'reject';
+  decision: 'promote' | 'keep-incumbent';
   reason: string;
   reasons: string[];
   delta: number | null;
@@ -187,23 +187,19 @@ export async function createGymPromotion(
         context,
       );
       const candidateIssues = reportIssues(candidate, 'candidate', settings);
-      const incumbent =
-        candidateIssues.length === 0
-          ? await evaluateRole(
-              'incumbent',
-              incumbentRef,
-              settings,
-              client,
-              candidateClient,
-              context,
-            )
-          : null;
-      const comparison = compare(
-        candidate,
-        incumbent,
-        candidateIssues,
+      if (candidateIssues.length > 0)
+        throw new Error(
+          `Gym promotion candidate report is not credible: ${candidateIssues.join('; ')}`,
+        );
+      const incumbent = await evaluateRole(
+        'incumbent',
+        incumbentRef,
         settings,
+        client,
+        candidateClient,
+        context,
       );
+      const comparison = compare(candidate, incumbent, settings);
 
       const record = {
         schemaVersion: 'rsi.gym-release/v1',
@@ -221,10 +217,7 @@ export async function createGymPromotion(
         familyRegressionMinTasks: settings.familyRegressionMinTasks,
         overallRegressionBudget: settings.overallRegressionBudget,
         candidate: summarize(candidate, 'candidate', settings),
-        incumbent:
-          incumbent === null
-            ? null
-            : summarize(incumbent, 'incumbent', settings),
+        incumbent: summarize(incumbent, 'incumbent', settings),
         comparison:
           comparison.delta === null &&
           comparison.paired === undefined &&
@@ -412,10 +405,55 @@ function effectiveMetric(
   const attempted = report.rolloutsAttempted ?? successful + failed;
   if (attempted <= 0) return null;
   if (successful === 0) return 0;
-  const value = metric === 'successRate' ? report.passRate : report.rewardMean;
+  const componentName = metric.startsWith('reward.')
+    ? metric.slice('reward.'.length)
+    : null;
+  const componentValues =
+    componentName !== null && report.taskComponents !== null
+      ? Object.values(report.taskComponents)
+          .map((components) => components[componentName])
+          .filter(
+            (value): value is number =>
+              typeof value === 'number' && Number.isFinite(value),
+          )
+      : [];
+  const value =
+    metric === 'successRate'
+      ? report.passRate
+      : metric === 'meanReward'
+        ? report.rewardMean
+        : componentName !== null
+          ? (report.componentMeans?.[componentName] ??
+            (componentValues.length > 0
+              ? componentValues.reduce((sum, item) => sum + item, 0) /
+                componentValues.length
+              : null))
+          : null;
   if (value === null) return null;
   if (report.rolloutsAttempted !== null) return value;
   return (value * successful) / attempted;
+}
+
+function metricLabel(metric: GymReleaseMetric): string {
+  if (metric === 'successRate') return 'effective holdout pass rate';
+  if (metric === 'meanReward') return 'effective holdout mean reward';
+  return `effective holdout ${metric}`;
+}
+
+function taskOutcomesForMetric(
+  report: GymPromotionReport,
+  metric: GymReleaseMetric,
+): Record<string, number> | null {
+  if (!metric.startsWith('reward.')) return report.taskOutcomes;
+  const name = metric.slice('reward.'.length);
+  if (report.taskComponents === null) return null;
+  const outcomes: Record<string, number> = {};
+  for (const [taskId, components] of Object.entries(report.taskComponents)) {
+    const value = components[name];
+    if (typeof value === 'number' && Number.isFinite(value))
+      outcomes[taskId] = value;
+  }
+  return Object.keys(outcomes).length > 0 ? outcomes : null;
 }
 
 function trustWarning(warning: string): boolean {
@@ -427,94 +465,51 @@ function trustWarning(warning: string): boolean {
 
 function compare(
   candidate: RoleResult,
-  incumbent: RoleResult | null,
-  candidateIssues: string[],
+  incumbent: RoleResult,
   settings: ResolvedPromotionConfig,
 ): Comparison {
   const candidateReport = candidate.outcome.report;
   const candidateValue = effectiveMetric(candidateReport, settings.metric);
-  if (candidateIssues.length > 0)
-    return {
-      decision: 'reject',
-      reason: candidateIssues[0]!,
-      reasons: candidateIssues,
-      delta: null,
-      metric: settings.metric,
-      candidateValue,
-      incumbentValue: null,
-    };
-  if (incumbent === null)
-    return {
-      decision: 'reject',
-      reason: 'incumbent promotion report is unavailable',
-      reasons: ['incumbent promotion report is unavailable'],
-      delta: null,
-      metric: settings.metric,
-      candidateValue,
-      incumbentValue: null,
-    };
-
   const incumbentReport = incumbent.outcome.report;
   const incumbentValue = effectiveMetric(incumbentReport, settings.metric);
   const issues = reportIssues(incumbent, 'incumbent', settings);
   if (candidateReport !== null && incumbentReport !== null)
     issues.push(...identityMismatches(candidateReport, incumbentReport));
-  const metricLabel =
-    settings.metric === 'successRate'
-      ? 'effective holdout pass rate'
-      : 'effective holdout mean reward';
+  const selectedMetricLabel = metricLabel(settings.metric);
   if (
     candidateValue === null ||
     incumbentValue === null ||
     !Number.isFinite(candidateValue) ||
     !Number.isFinite(incumbentValue)
-  ) {
-    const valueIssues = [
-      ...issues,
-      `holdout reports do not provide a comparable ${metricLabel}`,
-    ];
-    return {
-      decision: 'reject',
-      reason: valueIssues[0]!,
-      reasons: valueIssues,
-      delta: null,
-      metric: settings.metric,
-      candidateValue,
-      incumbentValue,
-    };
-  }
+  )
+    throw new Error(
+      [
+        ...issues,
+        `holdout reports do not provide a comparable ${selectedMetricLabel}`,
+      ].join('; '),
+    );
   if (issues.length > 0)
-    return {
-      decision: 'reject',
-      reason: issues[0]!,
-      reasons: issues,
-      delta: null,
-      metric: settings.metric,
-      candidateValue,
-      incumbentValue,
-    };
+    throw new Error(
+      `Gym promotion incumbent report is not credible: ${issues.join('; ')}`,
+    );
 
   const delta = candidateValue - incumbentValue;
-  const candidatePassRate = effectiveMetric(candidateReport, 'successRate');
-  const incumbentPassRate = effectiveMetric(incumbentReport, 'successRate');
+  const gateMetric =
+    settings.metric === 'meanReward' ? 'successRate' : settings.metric;
+  const gateLabel = metricLabel(gateMetric);
+  const gateDescription =
+    gateMetric === 'successRate' ? 'binary pass rate' : gateLabel;
+  const candidatePassRate = effectiveMetric(candidateReport, gateMetric);
+  const incumbentPassRate = effectiveMetric(incumbentReport, gateMetric);
   if (
     candidatePassRate === null ||
     incumbentPassRate === null ||
     !Number.isFinite(candidatePassRate) ||
     !Number.isFinite(incumbentPassRate)
   )
-    return {
-      decision: 'reject',
-      reason:
-        'holdout reports do not provide comparable binary pass rates required by the release gate',
-      reasons: [
-        'holdout reports do not provide comparable binary pass rates required by the release gate',
-      ],
-      delta: null,
-      metric: settings.metric,
-      candidateValue,
-      incumbentValue,
-    };
+    throw new Error(
+      `holdout reports do not provide comparable ${gateLabel} required by the release gate`,
+    );
   const regressions = regressionAudit(
     candidateReport!,
     incumbentReport!,
@@ -529,11 +524,11 @@ function compare(
       settings.alpha,
       settings.minDiscordantPairs,
       settings.minPower,
+      settings.metric,
     );
     return {
       decision: 'keep-incumbent',
-      reason:
-        'candidate binary pass rate does not strictly exceed the incumbent; dense scores cannot bypass the release gate',
+      reason: `candidate ${gateDescription} does not strictly exceed the incumbent; dense scores cannot bypass the release gate`,
       reasons: [],
       delta,
       metric: settings.metric,
@@ -583,6 +578,7 @@ function compare(
     settings.alpha,
     settings.minDiscordantPairs,
     settings.minPower,
+    settings.metric,
   );
   return {
     decision: paired.decision,
@@ -598,7 +594,7 @@ function compare(
 }
 
 interface PairedGateResult {
-  decision: 'promote' | 'keep-incumbent' | 'reject';
+  decision: 'promote' | 'keep-incumbent';
   reason: string;
   stats: PairedStats | null;
 }
@@ -627,8 +623,8 @@ function regressionAudit(
       'task_families are unavailable in one or both holdout reports';
     return audit;
   }
-  const candidateOutcomes = candidate.taskOutcomes;
-  const incumbentOutcomes = incumbent.taskOutcomes;
+  const candidateOutcomes = taskOutcomesForMetric(candidate, settings.metric);
+  const incumbentOutcomes = taskOutcomesForMetric(incumbent, settings.metric);
   if (candidateOutcomes === null || incumbentOutcomes === null) {
     audit.familyGateSkippedReason =
       'paired task outcomes are unavailable for task-family regression checks';
@@ -689,9 +685,10 @@ function pairedMcnemarGate(
   alpha: number,
   minDiscordantPairs: number,
   minPower: number,
+  metric: GymReleaseMetric,
 ): PairedGateResult {
-  const candidateOutcomes = candidate.taskOutcomes;
-  const incumbentOutcomes = incumbent.taskOutcomes;
+  const candidateOutcomes = taskOutcomesForMetric(candidate, metric);
+  const incumbentOutcomes = taskOutcomesForMetric(incumbent, metric);
   if (candidateOutcomes === null || incumbentOutcomes === null) {
     const missing =
       candidateOutcomes === null && incumbentOutcomes === null
@@ -699,11 +696,9 @@ function pairedMcnemarGate(
         : candidateOutcomes === null
           ? 'candidate holdout report has'
           : 'incumbent holdout report has';
-    return {
-      decision: 'reject',
-      reason: `paired gate requires per-task outcomes; ${missing} no task outcomes`,
-      stats: null,
-    };
+    throw new Error(
+      `paired gate requires per-task outcomes; ${missing} no task outcomes`,
+    );
   }
   const candidateKeys = Object.keys(candidateOutcomes).sort();
   const incumbentKeys = Object.keys(incumbentOutcomes).sort();
@@ -712,12 +707,9 @@ function pairedMcnemarGate(
     candidateKeys.length !== incumbentKeys.length ||
     candidateKeys.some((key, index) => key !== incumbentKeys[index])
   )
-    return {
-      decision: 'reject',
-      reason:
-        'paired gate requires identical non-empty task outcomes key sets in both holdout reports',
-      stats: null,
-    };
+    throw new Error(
+      'paired gate requires identical non-empty task outcomes key sets in both holdout reports',
+    );
   let wins = 0;
   let losses = 0;
   for (const key of candidateKeys) {

@@ -336,6 +336,28 @@ test('C05 derived branch, state, memory and prompt observations stay excluded af
     assert.equal(blocked.size, calls.length);
   }
 });
+test('C05 promotion calls stay restricted without a split configuration', async () => {
+  const promotion = {
+    path: 'steps/promotion',
+    callId: 'promotion',
+    parentCallId: 'root',
+    bindingId: 'promotion',
+    contractId: 'contract.gym',
+    input: {
+      action: 'promote',
+      candidateRef: 'candidate-final',
+      incumbentRef: 'candidate-initial',
+    },
+  };
+  const excluded = new Set<string>();
+  await restrictDerivedObservations(
+    { context: new RuntimeContext(), kind: 'reflection' },
+    [promotion],
+    excluded,
+    () => true,
+  );
+  assert.deepEqual([...excluded], ['promotion']);
+});
 test('C05 an auxiliary grader cannot relabel an unowned handle as execution evidence', async (t) => {
   const f = await managerFixture(async (ctx) => {
     const parent = string(

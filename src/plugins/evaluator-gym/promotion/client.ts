@@ -17,9 +17,13 @@ import { object, string } from '../../../shared/json.js';
 import {
   GymHttpClient,
   GymHttpError,
-  type GymHttpClientOptions,
+  type GymClientOptions,
+  booleanOrNull,
+  integerOrNull,
+  numberOrNull,
   optionalObject,
   sleep,
+  stringOrNull,
 } from '../internal/http.js';
 
 export interface GymPromotionRequest {
@@ -78,11 +82,6 @@ export interface GymPromotionOutcome {
   errorMessage: string | null;
 }
 
-export interface GymPromotionClientOptions extends GymHttpClientOptions {
-  intervalMs?: number;
-  timeoutMs?: number;
-}
-
 export interface GymPromoteOptions {
   /** Called after Gym accepts or reuses a promotion, before polling begins. */
   onAccepted?: (accepted: {
@@ -113,8 +112,8 @@ export class GymPromotionClient {
   private readonly intervalMs: number;
   private readonly timeoutMs: number;
 
-  constructor(options: GymPromotionClientOptions) {
-    this.http = new GymHttpClient(options);
+  constructor(options: GymClientOptions) {
+    this.http = new GymHttpClient(options.baseUrl);
     this.intervalMs = options.intervalMs ?? 5000;
     this.timeoutMs = options.timeoutMs ?? 60 * 60 * 1000;
   }
@@ -126,11 +125,9 @@ export class GymPromotionClient {
   ): Promise<GymPromotionOutcome> {
     let promotionId: string | null = null;
     let submitted = false;
-    let requestDispatched = false;
     try {
-      requestDispatched = true;
       const first = await this.http.post('/promotion', body(request), signal);
-      promotionId = stringOf(first.promotion_id, 'promotion_id');
+      promotionId = string(first.promotion_id, 'promotion_id');
       const state = stateOf(first.state);
       const reused = first.reused === true;
       submitted = true;
@@ -145,14 +142,11 @@ export class GymPromotionClient {
       if (error instanceof GymHttpError) {
         const conflictId = conflictPromotionId(error.statusCode, error.body);
         if (conflictId !== null) {
-          promotionId = conflictId;
-          submitted = true;
-          await options.onAccepted?.({ promotionId, reused: true });
-          return await this.poll(promotionId, signal, true, options.onPending);
+          await options.onAccepted?.({ promotionId: conflictId, reused: true });
+          return await this.poll(conflictId, signal, true, options.onPending);
         }
         const phase = error.path === '/promotion' ? 'submit' : 'poll';
-        const requestSubmitted =
-          phase === 'poll' || (requestDispatched && error.statusCode >= 500);
+        const requestSubmitted = phase === 'poll' || error.statusCode >= 500;
         throw new GymPromotionError(error.message, {
           phase,
           promotionId,
@@ -161,14 +155,13 @@ export class GymPromotionClient {
         });
       }
       if (error instanceof GymPromotionError) throw error;
-      const outcomeUnknown = submitted || requestDispatched;
       throw new GymPromotionError(
         error instanceof Error ? error.message : String(error),
         {
           phase: submitted ? 'poll' : 'submit',
           promotionId,
-          submitted: submitted || outcomeUnknown,
-          outcomeUnknown,
+          submitted: true,
+          outcomeUnknown: true,
         },
       );
     }
@@ -256,19 +249,19 @@ function reportOrNull(value: JsonValue | undefined): GymPromotionReport | null {
   const metrics = optionalObject(raw.metrics);
   const overfitGuard = optionalObject(raw.overfit_guard);
   return {
-    promotionId: stringOf(raw.promotion_id, 'promotion report.promotion_id'),
-    evalId: stringOf(raw.eval_id, 'promotion report.eval_id'),
-    candidateId: stringOf(raw.candidate_id, 'promotion report.candidate_id'),
-    candidateDigest: stringOf(
+    promotionId: string(raw.promotion_id, 'promotion report.promotion_id'),
+    evalId: string(raw.eval_id, 'promotion report.eval_id'),
+    candidateId: string(raw.candidate_id, 'promotion report.candidate_id'),
+    candidateDigest: string(
       raw.candidate_digest,
       'promotion report.candidate_digest',
     ),
-    adapter: stringOf(raw.adapter, 'promotion report.adapter'),
-    benchmark: stringOf(raw.benchmark, 'promotion report.benchmark'),
-    split: stringOf(raw.split, 'promotion report.split'),
-    tier: stringOf(raw.tier, 'promotion report.tier'),
+    adapter: string(raw.adapter, 'promotion report.adapter'),
+    benchmark: string(raw.benchmark, 'promotion report.benchmark'),
+    split: string(raw.split, 'promotion report.split'),
+    tier: string(raw.tier, 'promotion report.tier'),
     seed: integerOrNull(raw.seed),
-    status: stringOf(raw.status, 'promotion report.status'),
+    status: string(raw.status, 'promotion report.status'),
     rewardMean: numberOrNull(metrics?.reward_mean),
     passRate: numberOrNull(metrics?.pass_rate),
     rollouts: integerOrNull(metrics?.rollouts),
@@ -305,28 +298,6 @@ function stateOf(value: JsonValue | undefined): GymPromotionState {
   )
     return value;
   throw new Error(`Gym returned an unknown promotion state: ${String(value)}`);
-}
-
-function stringOf(value: JsonValue | undefined, label: string): string {
-  return string(value, label);
-}
-
-function stringOrNull(value: JsonValue | undefined): string | null {
-  return typeof value === 'string' ? value : null;
-}
-
-function numberOrNull(value: JsonValue | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) ? value : null;
-}
-
-function integerOrNull(value: JsonValue | undefined): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value)
-    ? value
-    : null;
-}
-
-function booleanOrNull(value: JsonValue | undefined): boolean | null {
-  return typeof value === 'boolean' ? value : null;
 }
 
 function conflictPromotionId(status: number, text: string): string | null {

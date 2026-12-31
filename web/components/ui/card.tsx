@@ -61,48 +61,6 @@ function CardHeader({
   );
 }
 
-function CardTitle({
-  className,
-  ...props
-}: React.ComponentProps<'div'>): React.JSX.Element | null {
-  return (
-    <div
-      data-slot="card-title"
-      className={cn('leading-snug font-semibold', className)}
-      {...props}
-    />
-  );
-}
-
-function CardDescription({
-  className,
-  ...props
-}: React.ComponentProps<'div'>): React.JSX.Element | null {
-  return (
-    <div
-      data-slot="card-description"
-      className={cn('text-sm text-muted-foreground', className)}
-      {...props}
-    />
-  );
-}
-
-function CardAction({
-  className,
-  ...props
-}: React.ComponentProps<'div'>): React.JSX.Element | null {
-  return (
-    <div
-      data-slot="card-action"
-      className={cn(
-        'col-start-2 row-span-2 row-start-1 self-start justify-self-end',
-        className,
-      )}
-      {...props}
-    />
-  );
-}
-
 function CardContent({
   className,
   ...props
@@ -116,25 +74,4 @@ function CardContent({
   );
 }
 
-function CardFooter({
-  className,
-  ...props
-}: React.ComponentProps<'div'>): React.JSX.Element | null {
-  return (
-    <div
-      data-slot="card-footer"
-      className={cn('ui-card-footer', className)}
-      {...props}
-    />
-  );
-}
-
-export {
-  Card,
-  CardAction,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-};
+export { Card, CardContent, CardHeader };

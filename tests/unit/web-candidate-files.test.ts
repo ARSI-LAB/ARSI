@@ -14,7 +14,6 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { candidateGraph } from '../../web/features/experiments/candidate-graph.js';
 import {
   fileEntries,
   parentDirectory,
@@ -22,78 +21,6 @@ import {
 } from '../../web/features/experiments/file-browser-model.js';
 import { readAllObservationPages } from '../../web/api/read-all-pages.js';
 import { route, parseRoute } from '../../web/app/routing.js';
-import type { CandidateSummary } from '../../web/api/observation-client.js';
-
-const candidate = (
-  ref: string,
-  parentRef: string | null = null,
-): CandidateSummary => ({ ref, parentRef, artifactRef: `artifact:${ref}` });
-
-test('candidate graph keeps forks, disconnected roots and exact recorded edges without mutating input', () => {
-  const records = [
-    candidate('a'),
-    candidate('b', 'a'),
-    candidate('c', 'a'),
-    candidate('d', 'b'),
-    candidate('e'),
-  ];
-  const before = structuredClone(records);
-  const graph = candidateGraph(records);
-  assert.equal(graph.nodes.length, 5);
-  assert.equal(graph.cyclic, false);
-  assert.deepEqual(graph.edges, [
-    { source: 'a', target: 'b' },
-    { source: 'a', target: 'c' },
-    { source: 'b', target: 'd' },
-  ]);
-  const nodes = new Map(graph.nodes.map((node) => [node.ref, node]));
-  assert.ok(nodes.get('d')!.x > nodes.get('b')!.x);
-  assert.ok(nodes.get('b')!.x > nodes.get('a')!.x);
-  assert.notEqual(nodes.get('b')!.y, nodes.get('c')!.y);
-  assert.equal(
-    new Set(graph.nodes.map((node) => `${node.x}:${node.y}`)).size,
-    5,
-  );
-  assert.deepEqual(records, before);
-});
-
-test('graph bounds retain selection and distinguish missing parents from undisplayed records; cycles terminate', () => {
-  const records = [
-    candidate('a'),
-    candidate('b', 'a'),
-    candidate('c', 'b'),
-    candidate('d', 'missing'),
-  ];
-  const graph = candidateGraph(records, 'c', 2);
-  assert.equal(graph.shown, 2);
-  assert.equal(graph.total, 4);
-  assert.ok(graph.nodes.some((node) => node.ref === 'c' && !node.missing));
-  assert.ok(
-    graph.nodes.some(
-      (node) => node.ref === 'b' && node.missing && node.outside,
-    ),
-  );
-  const orphan = candidateGraph(records);
-  assert.ok(
-    orphan.nodes.some(
-      (node) => node.ref === 'missing' && node.missing && !node.outside,
-    ),
-  );
-  const cycles = candidateGraph([
-    candidate('a', 'b'),
-    candidate('b', 'a'),
-    candidate('c', 'a'),
-    candidate('self', 'self'),
-  ]);
-  assert.equal(cycles.cyclic, true);
-  assert.equal(cycles.edges.length, 4);
-  assert.ok(
-    cycles.nodes.every(
-      (node) => Number.isFinite(node.x) && Number.isFinite(node.y),
-    ),
-  );
-  assert.equal(candidateGraph([]).nodes.length, 0);
-});
 
 test('file browsing uses directory segments, keeps full paths and searches outside the current directory', () => {
   const files = [

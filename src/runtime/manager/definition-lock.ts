@@ -66,22 +66,6 @@ export function definitionArchiveId(id: string, locked: JsonObject): string {
   return digest({ id, definition: locked.digest });
 }
 
-export function readResourceOrigins(
-  locked: JsonObject,
-): Record<string, Record<string, string>> {
-  return Object.fromEntries(
-    Object.entries(object(locked.resourceOrigins)).map(([name, paths]) => [
-      name,
-      Object.fromEntries(
-        Object.entries(object(paths)).map(([pointer, path]) => [
-          pointer,
-          string(path),
-        ]),
-      ),
-    ]),
-  );
-}
-
 function resourceSnapshots(
   locked: JsonObject,
 ): Map<string, { directory: string; artifactRef: string }> {

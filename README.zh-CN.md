@@ -110,17 +110,17 @@
       <th rowspan="3" scope="rowgroup">Infra 优化</th>
       <th rowspan="2"><a href="#operator-dataset">算子典型数据集</a></th>
       <td rowspan="2" align="center"><a href="https://github.com/triton-lang/triton">Triton kernel</a></td>
-      <td><a href="src/policies/operator-search/policy.yaml"><code>operator-search</code></a><br><sub>关闭 Reflection</sub></td>
+      <td><a href="src/policies/operator-search/policy.ts"><code>operator-search</code></a><br><sub>关闭 Reflection</sub></td>
       <td align="center">100.0% → 111.0% <img src="docs/users/assets/score-delta-plus-11-0.svg" alt="+11.0 pp" width="62" height="20"></td>
     </tr>
     <tr>
-      <td><a href="src/policies/operator-search/policy.yaml"><code>operator-search</code></a><br><sub>开启 Reflection</sub></td>
+      <td><a href="src/policies/operator-search/policy.ts"><code>operator-search</code></a><br><sub>开启 Reflection</sub></td>
       <td align="center">100.0% → 113.2% <img src="docs/users/assets/score-delta-plus-13-2.svg" alt="+13.2 pp" width="62" height="20"></td>
     </tr>
     <tr>
       <th><a href="https://github.com/AISBench/benchmark">AISBench</a></th>
       <td align="center"><a href="https://github.com/vllm-project/vllm">vLLM</a> +<br><code>deepseek-v4-flash-0731</code></td>
-      <td><a href="src/policies/parameter/agent/policy.yaml"><code>parameter-agent</code></a><br><sub>开启 Reflection 和 Memory</sub></td>
+      <td><a href="src/policies/parameter/agent/policy.ts"><code>parameter-agent</code></a><br><sub>开启 Reflection 和 Memory</sub></td>
       <td align="center">100.0% → 171.0% <img src="docs/users/assets/score-delta-plus-71-0.svg" alt="+71.0 pp" width="62" height="20"></td>
     </tr>
   </tbody>
@@ -300,7 +300,7 @@ arsi dashboard
   <tbody>
     <tr>
       <td rowspan="3" align="center"><strong>Harness</strong></td>
-      <td><a href="src/policies/harness2/policy.yaml">harness2</a></td>
+      <td><a href="src/policies/harness2/policy.ts">harness2</a></td>
       <td>进行通用、领域的改进，再进行组合，最后匿名评测比较交付物。</td>
       <td><a href="examples/harness/dsh-harness2/README.md">DSH Harness²</a></td>
       <td>
@@ -312,7 +312,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/wikiskill/policy.yaml">wikiskill</a></td>
+      <td><a href="src/policies/wikiskill/policy.ts">wikiskill</a></td>
       <td>将训练经验汇总到 Wiki，按验证集表现筛选 Skill 修改，搜索结束后独立测试最终方案。</td>
       <td><a href="examples/harness/dsh-wikiskill/README.md">DSH WikiSkill</a></td>
       <td>
@@ -324,7 +324,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/gepa/policy.yaml">gepa</a></td>
+      <td><a href="src/policies/gepa/policy.ts">gepa</a></td>
       <td>根据执行反馈生成提示词变异版本，通过 Pareto 前沿采样和种群搜索选择改进方案。</td>
       <td><a href="examples/harness/dsh-gepa/README.md">DSH GEPA</a></td>
       <td>
@@ -336,7 +336,7 @@ arsi dashboard
     </tr>
     <tr>
       <td rowspan="2" align="center"><strong>推理引擎相关参数</strong></td>
-      <td><a href="src/policies/parameter/grid/policy.yaml">parameter-grid</a></td>
+      <td><a href="src/policies/parameter/grid/policy.ts">parameter-grid</a></td>
       <td>在参数网格中寻找满足延迟 SLO 等约束的最高吞吐配置。</td>
       <td><a href="examples/artifacts/inference/parameter-grid/README.md">推理参数网格搜索</a></td>
       <td>
@@ -346,7 +346,7 @@ arsi dashboard
       </td>
     </tr>
     <tr>
-      <td><a href="src/policies/parameter/optuna/policy.yaml">parameter-optuna</a></td>
+      <td><a href="src/policies/parameter/optuna/policy.ts">parameter-optuna</a></td>
       <td>用 Optuna TPE 或随机采样搜索推理参数。</td>
       <td><a href="examples/artifacts/inference/parameter-tpe/README.md">推理参数 TPE 搜索</a></td>
       <td>
@@ -357,7 +357,7 @@ arsi dashboard
     </tr>
     <tr>
       <td align="center"><strong>算子</strong></td>
-      <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
+      <td><a href="src/policies/operator-search/policy.ts">operator-search</a></td>
       <td>优化 Triton-Ascend 和 Ascend C 算子，并独立评测候选以决定交付结果。</td>
       <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md">Ascend C bias-GELU 实录回放</a></td>
       <td>

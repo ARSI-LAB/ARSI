@@ -137,15 +137,6 @@ export class MemorySync {
       this.pulled = { head, remote, base: this.conflicts.size ? base : head };
     });
   }
-  /** The conflict ref hashes all three sides. resolveShared rechecks the current local objects. */
-  restoreResolution({ conflictRef, resolution }: JsonObject): void {
-    if (
-      typeof conflictRef === 'string' &&
-      this.conflicts.has(conflictRef) &&
-      (resolution === 'local' || resolution === 'remote')
-    )
-      this.resolve(conflictRef, resolution);
-  }
   resolve(ref: string, choice: 'local' | 'remote'): void {
     const conflict = this.conflicts.get(ref);
     if (!conflict) throw new Error('Missing shared conflict. Read it again.');
@@ -157,9 +148,7 @@ export class MemorySync {
     });
     this.conflicts.delete(ref);
   }
-  async publish(
-    organize?: (sync: MemorySync) => Promise<void>,
-  ): Promise<'skipped' | 'unchanged' | 'pushed'> {
+  async publish(): Promise<'skipped' | 'unchanged' | 'pushed'> {
     for (;;) {
       const state = this.pulled;
       if (!state || this.conflicts.size) return 'skipped';
@@ -199,7 +188,6 @@ export class MemorySync {
         throw new Error('Concurrent Memory sync. Local changes retained.');
       this.retried = true;
       await this.pull();
-      if (this.conflicts.size) await organize?.(this);
     }
   }
 }

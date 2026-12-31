@@ -61,41 +61,37 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerOperation(harnessDefinition);
-  registry.registerOperation(inferenceDefinition);
-  registry.registerOperation(kernelApplicationDefinition);
-  for (const [, definition] of builtinSourceDefinitions())
-    registry.registerOperation(definition);
-  registry.registerOperation(reflectionDefinition);
+  const definitions: OperationDefinition[] = [
+    harnessDefinition,
+    inferenceDefinition,
+    kernelApplicationDefinition,
+    piDefinition,
+    claudeCodeDefinition,
+    openCodeDefinition,
+    dshDefinition,
+    codexDefinition,
+    traeDefinition,
+    proposerDefinition,
+    operatorProposerDefinition,
+    operatorSummarizerDefinition,
+    harnessVerifierDefinition,
+    gridProposerDefinition,
+    optunaProposerDefinition,
+    paretoEvolutionProposerDefinition,
+    memoryDefinition,
+    agentbenchDefinition,
+    gymDefinition,
+    inferencebenchDefinition,
+    inferenceSelectorDefinition,
+    metricSelectorDefinition,
+    artifactSelectorDefinition,
+    operatorbenchDefinition,
+    reflectionDefinition,
+  ];
+  for (const definition of definitions) registry.registerOperation(definition);
   registry.registerContract(memoryStageContract);
   for (const [directory, { id }] of builtinPolicies)
     registry.registerPolicy(id, directory);
-}
-
-export function builtinSourceDefinitions(): [string, OperationDefinition][] {
-  return [
-    ['agent-pi', piDefinition],
-    ['agent-claudecode', claudeCodeDefinition],
-    ['agent-opencode', openCodeDefinition],
-    ['agent-dsh', dshDefinition],
-    ['agent-codex', codexDefinition],
-    ['agent-trae', traeDefinition],
-    ['proposer-agent', proposerDefinition],
-    ['proposer-operator', operatorProposerDefinition],
-    ['summarizer-operator', operatorSummarizerDefinition],
-    ['verifier-harness', harnessVerifierDefinition],
-    ['proposer-grid', gridProposerDefinition],
-    ['proposer-optuna', optunaProposerDefinition],
-    ['proposer-pareto-evolution', paretoEvolutionProposerDefinition],
-    ['memory-agent', memoryDefinition],
-    ['evaluator-agentbench', agentbenchDefinition],
-    ['evaluator-gym', gymDefinition],
-    ['evaluator-inferencebench', inferencebenchDefinition],
-    ['selector-inference', inferenceSelectorDefinition],
-    ['selector-metrics', metricSelectorDefinition],
-    ['selector-artifacts', artifactSelectorDefinition],
-    ['evaluator-operatorbench', operatorbenchDefinition],
-  ];
 }
 
 export { lockCodexHome } from '../plugins/agent-codex/home.js';

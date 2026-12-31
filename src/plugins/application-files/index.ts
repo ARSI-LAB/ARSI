@@ -33,5 +33,3 @@ export const filesApplicationDefinition: ApplicationDefinition<
   actions: fileApplicationActions,
   dispose: disposeFileApplication,
 };
-
-export { exportCandidateTree } from './export.js';

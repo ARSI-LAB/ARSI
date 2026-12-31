@@ -17,7 +17,7 @@ import {
   exportHarnessReplay,
   harnessBinding,
 } from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
-import { exportCandidate, exportCandidateTree } from '../builtins.js';
+import { exportCandidate } from '../builtins.js';
 import { join, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import type { Manager } from './index.js';
@@ -78,21 +78,20 @@ export async function exportHarness(
   destination: string,
   candidate?: string,
   completed?: JsonObject,
-): Promise<JsonObject> {
+) {
   const record = completed ?? (await manager.get(id));
   const locked = await manager.facts.read('definitions', id);
   const recipe = object(locked.recipe);
   const app = object(recipe.application);
-  const tree = app.plugin === 'application.files';
-  if (app.plugin !== 'application.harness' && !tree)
-    throw new Error('Expected a Harness or Tree experiment');
+  if (app.plugin !== 'application.harness')
+    throw new Error('Expected a Harness experiment');
   const ref = selectedCandidate(record, candidate);
   const facts = await manager.records(id).read('candidates', ref);
   if (facts.experimentId !== id || facts.ref !== ref)
     throw new Error('Candidate identity mismatch');
   const artifact = string(facts.artifactRef);
   const store = manager.artifactsFor(id);
-  const binding = tree ? undefined : harnessBinding(structuredClone(recipe));
+  const binding = harnessBinding(structuredClone(recipe));
   const root = resolve(destination);
   await mkdir(root, { mode: 0o700 });
   try {
@@ -107,25 +106,16 @@ export async function exportHarness(
       return { initial, original };
     };
     const { initial, original } = await originalTree();
-    const authored = authoredProposal(recipe);
-    const { execution, receipt: delivery } = tree
-      ? await exportCandidateTree({
-          store,
-          root,
-          artifact,
-          original: original.files,
-          authored,
-        })
-      : await exportCandidate({
-          store,
-          root,
-          artifact,
-          initial,
-          original,
-          config: object(app.config),
-          runtime: binding?.runtime ?? {},
-          authored,
-        });
+    const { execution, receipt: delivery } = await exportCandidate({
+      store,
+      root,
+      artifact,
+      initial,
+      original,
+      config: object(app.config),
+      runtime: binding?.runtime ?? {},
+      authored: authoredProposal(recipe),
+    });
     const evaluatorSha256 = binding
       ? await exportHarnessReplay(
           binding,
@@ -165,19 +155,11 @@ export async function saveHarnessResult(
   const directory = join(manager.directory, 'experiments', id, 'result');
   const deliver = async (destination: string, ref: string) => {
     const receipt = await exportHarness(manager, id, destination, ref, record);
-    const source =
-      receipt.source === undefined || receipt.source === null
-        ? null
-        : object(receipt.source);
-    const patch =
-      source?.patch === undefined || source?.patch === null
-        ? null
-        : object(source.patch);
     return {
       directory: destination,
       candidateRef: ref,
-      resourceChanges: receipt.resourceChanges ?? receipt.fileChanges ?? [],
-      sourceChanges: patch?.paths === undefined ? [] : strings(patch.paths),
+      resourceChanges: receipt.resourceChanges ?? [],
+      sourceChanges: receipt.source?.patch.paths ?? [],
     };
   };
   if (output.candidateRef || output.bestCandidateRef)

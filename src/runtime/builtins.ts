@@ -121,7 +121,6 @@ export {
 } from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';
 export { exportCandidate } from '../plugins/application-harness/export.js';
-export { exportCandidateTree } from '../plugins/application-files/export.js';
 export {
   installCandidate,
   rollbackCandidate,

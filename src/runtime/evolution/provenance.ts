@@ -28,15 +28,11 @@ function split(
 ): 'train' | 'restricted' | undefined {
   if (record.bindingId === '_official') return 'restricted';
   const input = fields(record.input);
-  if (record.contractId === 'contract.gym' && input.action === 'promote')
-    return 'restricted';
   const ids = Array.isArray(input.taskIds)
     ? input.taskIds
     : input.taskId !== undefined
       ? [input.taskId]
       : [];
-  if (record.contractId === 'contract.agentbench' && ids.length === 0)
-    return 'restricted';
   const train = dataset.trainTaskIds;
   const held = [
     // GEPA can deliberately train and select on the same tasks.

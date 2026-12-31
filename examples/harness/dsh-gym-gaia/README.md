@@ -103,14 +103,13 @@ RSI data directory and removes it after the request and polling complete.
 Candidate storage contains the native DSH resources. Gym requires the staged
 directory to be accessible to its service process.
 
-## Export a native plugin
+## Inspect the selected candidate
 
-The Recipe uses `application.files` because Gym owns the runtime. Candidate
-files use `candidate-tree/v1`. Review
-`.rsi/experiments/<experiment-id>/result/candidate/plugins/gaia-base` before
-installing it in an isolated DSH profile. The candidate receipt contains the
-canonical directory digest (`candidateDigest`) and file changes. Gym owns the evaluation runtime,
-so this export contains no Evaluator replay YAML.
+The Recipe uses `application.files` because Gym owns the runtime. The selected
+candidate remains in the experiment's candidate records as a
+`candidate-tree/v1` artifact tree containing only native resource files. Gym
+owns the evaluation runtime, so this candidate does not produce a Harness replay
+configuration.
 
 ## Search versus promotion
 

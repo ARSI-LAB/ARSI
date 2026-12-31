@@ -121,7 +121,7 @@ arsi export-harness review selected
 arsi-evaluator run selected/evaluator.yaml
 ```
 
-Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when the Policy returns it. Gym exports native files and a receipt only.
+Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when the Policy returns it.
 
 ### Replay an individual call
 

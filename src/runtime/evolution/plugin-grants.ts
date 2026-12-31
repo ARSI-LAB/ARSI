@@ -25,8 +25,6 @@ export type GrantInput = {
   reflection?: ReflectionConfig;
   official?: string;
   dependencies?: Record<string, string[]>;
-  /** Trusted bindings whose contracts make them release authorities. */
-  immutableBindings?: readonly string[];
 };
 export type PluginGrants = {
   edits: PluginTargets;
@@ -40,14 +38,10 @@ export function resolvePluginGrants({
   reflection,
   official,
   dependencies,
-  immutableBindings,
 }: GrantInput): PluginGrants {
   const ceiling = scope?.plugins;
   const edits = reflection?.plugins ?? {};
-  const immutable = new Set([
-    ...(ceiling?.immutable?.bindings ?? []),
-    ...(immutableBindings ?? []),
-  ]);
+  const immutable = new Set(ceiling?.immutable?.bindings);
   const frozen = new Set(ceiling?.immutable?.implementations);
   if (official) frozen.add(official);
   for (const name of frozen)

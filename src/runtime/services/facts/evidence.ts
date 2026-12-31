@@ -117,6 +117,7 @@ export async function projectMeasurementTrainingFeedback(
     index: number;
     item: JsonObject;
     evaluation: JsonObject | null;
+    feedback: JsonObject | null;
     rank: number;
     failedChecks: number;
   }[] = [];
@@ -136,23 +137,14 @@ export async function projectMeasurementTrainingFeedback(
         'training evaluation feedback',
       );
     const [rank, failedChecks] = feedbackPriority(feedback);
-    ranked.push({ index, item, evaluation, rank, failedChecks });
+    ranked.push({ index, item, evaluation, feedback, rank, failedChecks });
   }
   ranked.sort(
     (a, b) =>
       b.rank - a.rank || b.failedChecks - a.failedChecks || a.index - b.index,
   );
   const projected = output.items as JsonObject[];
-  for (const { item, evaluation } of ranked) {
-    const rawFeedback = evaluation
-      ? object(await artifacts.readJson(string(evaluation.artifactRef)))
-      : null;
-    if (rawFeedback)
-      validate(
-        evaluationFeedbackSchema,
-        rawFeedback,
-        'training evaluation feedback',
-      );
+  for (const { item, evaluation, feedback: rawFeedback } of ranked) {
     const feedback =
       rawFeedback && object(redactJsonSecrets(rawFeedback, secrets));
     if (feedback?.truncated === true) output.itemsTruncated = true;

@@ -48,7 +48,7 @@ optimization:
 
 使用完整 Recipe 时，Target 决定项目是否允许修改源码。如果 Evaluator 已通过 `runtime.path` 指定源码目录，可以省略 `application.config.baseline`。使用 `root: project` 时，仍可通过 `application.config.resources` 单独指定资源目录。合并时，空目录不提供额外文件。对于资源或项目基线，ARSI 在捕获初始候选前合并基线资源和 Evaluator Binding 明确指定的资源。两个来源出现相同的资源 ID 时，即使文件内容不同，也会报错，请只在一处声明。加载额外资源不会扩大 Target 的编辑权限。纯源码基线中，Binding 提供的资源保持固定。Greedy 的预检和实际评测使用相同的显式 `unitIds`。
 
-[Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，通过 `application.files` 消费经过校验的 `candidate-tree/v1` 文件树；树中可以是运行资源或 Harness 源码，由 Gym adapter 声明接受的候选范围。RSI 使用 `canonical-tree-sha256/v1` 校验候选摘要；`evaluator.gym` 可使用本地 `directory` fast path，或设置 `candidateTransport: upload`，将确定性 ZIP 上传到 Gym `/candidates` 并使用返回的 `candidate_store_ref`。候选和导出结果中不加入临时传输清单。
+[Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，通过 `application.files` 消费经过校验的 `candidate-tree/v1` 文件树；树中可以是运行资源或 Harness 源码，由 Gym adapter 声明接受的候选范围。RSI 使用 `canonical-tree-sha256/v1` 校验候选摘要；`evaluator.gym` 可使用本地 `directory` fast path，或设置 `candidateTransport: upload`，将确定性 ZIP 上传到 Gym `/candidates` 并使用返回的 `candidate_store_ref`。候选和候选存储中不加入临时传输清单。
 
 [SWE-bench Pro 示例](../../../examples/harness/README.zh-CN.md#swe-bench-pro)在 Docker 中使用 Codex 发行版和 Pi 优化 Agent 运行一道 Ansible 任务。
 

@@ -121,7 +121,7 @@ arsi export-harness review selected
 arsi-evaluator run selected/evaluator.yaml
 ```
 
-在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如 Policy 返回的 `output.lastCandidateRef`。Gym 只导出原生文件和回执。
+在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如 Policy 返回的 `output.lastCandidateRef`。
 
 ### 单独复测某次调用
 

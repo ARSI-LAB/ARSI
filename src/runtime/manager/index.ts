@@ -1626,20 +1626,16 @@ export class Manager {
       }
       if (
         result.status === 'succeeded' &&
-        (recipe.application.pluginId === 'application.harness' ||
-          recipe.application.pluginId === 'application.files')
+        recipe.application.pluginId === 'application.harness'
       ) {
         try {
           const { saveHarnessResult } = await import('./export-harness.js');
           const saved = await saveHarnessResult(this, id, complete);
-          if (saved) {
+          if (saved)
             complete.result = {
               ...saved,
-              ...(recipe.application.pluginId === 'application.harness'
-                ? { harness: recipe.application.config.harness ?? null }
-                : {}),
+              harness: recipe.application.config.harness ?? null,
             };
-          }
         } catch (error) {
           // An export error must never discard an otherwise valid selection.
           const code = (error as NodeJS.ErrnoException).code;

@@ -37,6 +37,20 @@ budget:
 - 默认的证据视图为 `training`，也可选 `training-summary` 和 `execution`。绑定与 Step 的包含和排除条件只能缩小已授权的范围，排除条件优先。需要查看更早的材料时使用 `window: cumulative`，默认值为 `incremental`。
 - `goal` 可指向本地目标说明文件。`implementation.ref` 选择 Reflection 插件，默认使用 `reflection.agent`。通过 `implementation.config.agentRef` 选择使用已注册 Agent 的绑定。即使 Strategy 替换或删除该业务绑定，Reflection 仍沿用初始的 Agent 配置。示例中的局部时间和证据上限仍受实验总预算约束。
 
+## 追溯训练提案
+
+GEPA 默认包含 `proposal` 步骤，Reflection 因此能看到直接在该步骤内调用的分析器。自定义步骤过滤条件按路径精确匹配，需要同时观察父步骤和子步骤时，请分别列出对应路径。
+
+先查看 `context/evolution/index.json`。提案的 `trainingInputs` 列出父候选可见的 AgentBench 训练测量。沿 `analysisSource` 找到分析器，通过 `trainingReads` 和 `deliveredTo` 核对读取与交付。完整调用不可见时，`training-receipt` 只提供部分记录。如果分析器的输入仅包含可见的训练测量，其调用文件还可能包含经过核验的分析结果。交付记录不能证明模型采纳了建议。
+
+核对提案的 `decision` 和 `comparisons.json` 中的候选差异。Strategy 记录已交付的历史调用。`trainingResults` 列出同一次 Session 执行、同一 Strategy 版本内评测输出候选且交付历史包含该提案的后续训练测量。这样的关联不能证明因果关系。后续 Session 中的复评在窗口覆盖时仍可单独查看。
+
+如果 `context/evolution/training-summary.json` 省略了细节，可用测量的 `measurementRef` 和 `itemSummaries[].id` 作为 `itemId` 调用 `evidence_read`，补读当前快照中该题的证据。返回内容仍受字节上限限制。关闭 Memory 后仍可使用此工具，仅执行视图不提供此工具。跨 Session 查看请使用累计窗口。先对照同一题的分数和失败检查，再按需分别补读相关测量。
+
+证据预算有限时，Runtime 优先写入最新的训练回执，再写较早的调用正文。索引仍按时间排列，过大的文件仍可能被截断。
+
+证据过滤作用于观测记录和按题读取。可编辑的 Strategy 仍包含自身配置，包括在 `config.json` 中声明的任务 ID。
+
 ## 从证据到激活
 
 内置 `reflection.agent` 的[提示词](../../../src/plugins/reflection-agent/prompt.md)和[默认目标](../../../src/plugins/reflection-agent/goals/generic/prompt.md)引导 Agent 追查问题根因，考虑调整搜索算法、数据流或插件。Agent 可以在工作区的 `context/runtime-api.md` 按需查阅 [Runtime API 参考](../../../src/plugins/reflection-agent/runtime-api.md)。该文件位于可编辑的 `candidate/` 目录之外，只有读取时才会把正文传给模型。自定义提示词也可以引用同一路径。

@@ -74,7 +74,7 @@ export async function restrictDerivedObservations(
   records: JsonObject[],
   excluded: Set<string>,
   selected: (record: JsonObject) => boolean,
-): Promise<void> {
+): Promise<Set<string>> {
   const byPath = new Map<string, string>();
   const byId = new Map<string, JsonObject>();
   const measurements = new Map<string, Set<string>>();
@@ -233,4 +233,5 @@ export async function restrictDerivedObservations(
       }
     }
   }
+  return eligible;
 }

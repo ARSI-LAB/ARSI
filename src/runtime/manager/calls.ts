@@ -660,12 +660,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
       try {
+        let analysisSourceAttempt: string | undefined;
         if (analysis) {
           if (!options.trainingScope || caller.callId !== 'root' || !path)
             throw new Error(
               'trainingAnalysis requires an authorized Policy call',
             );
-          await verifyTrainingAnalysis(
+          analysisSourceAttempt = await verifyTrainingAnalysis(
             ctx,
             options.trainingScope,
             binding,
@@ -777,6 +778,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
+          ...(analysisSourceAttempt ? { analysisSourceAttempt } : {}),
         };
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;

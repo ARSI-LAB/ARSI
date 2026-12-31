@@ -14,7 +14,14 @@
 
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import { cp, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -48,7 +55,7 @@ test(
   'experts share notes and serialize measurements. The next Session uses the revised team',
   { timeout: 90000 },
   async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'arsi-experts-'));
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'arsi-experts-'));
     const runtime = await createRuntime({
       rootDirectory: root,
       homeDirectory: false,

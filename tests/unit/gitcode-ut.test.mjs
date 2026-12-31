@@ -175,7 +175,7 @@ test('GitCode UT runs each group once and fails on an unmatched new case', (t) =
   );
 });
 
-test('GitCode checks the merge with its parents and gives affected tests a seven-minute job', () => {
+test('GitCode tests the merge in the common image with a lockfile-aware cache', () => {
   const file = new URL(
     '../../.atomgit/workflows/PR-pipeline_AscendAgent-RSI.yml',
     import.meta.url,
@@ -188,12 +188,18 @@ test('GitCode checks the merge with its parents and gives affected tests a seven
   assert.ok(
     checkout.with['fetch-depth'] >= 2 || checkout.with['fetch-depth'] === 0,
   );
-  assert.equal(job['timeout-minutes'], 7);
-  assert.deepEqual(job.permissions, { repository: 'read' });
-  assert.ok(
-    job.steps.some((step) =>
-      step.run?.includes('node scripts/run-related.mjs'),
-    ),
+  assert.equal(job['timeout-minutes'], 15);
+  assert.equal(
+    job.container.image,
+    'swr.cn-north-4.myhuaweicloud.com/atlas-ci/common:latest',
   );
+  const cache = job.steps.find((step) => step.uses === 'cache');
+  assert.equal(cache.with.path, '.scratch/ut-cache');
+  assert.match(cache.with.key, /pnpm-lock\.yaml/);
+  assert.match(cache.with.key, /pnpm-workspace\.yaml/);
+  assert.ok(job.steps.indexOf(checkout) < job.steps.indexOf(cache));
+  assert.ok(cache.with.key.startsWith(cache.with['restore-keys'].trim()));
+  assert.deepEqual(job.permissions, { repository: 'read' });
+  assert.ok(job.steps.some((step) => step.run === 'sh .atomgit/ut/run.sh'));
   assert.ok(!job.if && !job['continue-on-error']);
 });
